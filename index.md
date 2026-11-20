@@ -25,3 +25,6 @@ Memory of the chief-of-staff session for ASF (`rubenterlingen/asf-demo`). Every 
 ## Traps
 - [traps-github](traps-github.md): GitHub behaviours that cost us time.
 - [traps-vercel-next](traps-vercel-next.md): Vercel and Next.js behaviours.
+
+## Retros
+- [retro-2026-11-20-skills-install](retro-2026-11-20-skills-install.md): the skills install subagent.

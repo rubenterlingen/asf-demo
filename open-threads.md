@@ -3,7 +3,7 @@
 As of 2026-11-20 21:45 UTC:
 
 - asf-demo PR #30 (status comment voice, asf-demo#29): merged on 2026-11-20 (supersedes "awaits merge").
-- Skills PR (`chief-of-staff`, `to-spec`, `to-tickets`, `implement-spec` via `npx skills add`) waits for #30, because one code branch is available. On 2026-11-20 22:00 UTC #30 merged; a subagent started it.
+- Skills PR (`chief-of-staff`, `to-spec`, `to-tickets`, `implement-spec` via `npx skills add`) waits for #30, because one code branch is available. On 2026-11-20 22:00 UTC #30 merged; a subagent opened asf-demo PR #31 (`npx skills add mattpocock/skills`, pinned at `abeeaf9`), awaiting merge.
 - portfolio#87: plan's first round posted on 2026-11-20 21:20 (on Copilot, Opus); waiting for Ruben. Its title and body are about article navigation, its comments about a "Hello world" demo (PR portfolio#97).
 - Copilot cost: `ASF_COPILOT_MODEL=claude-opus-5.5` uses premium requests fast; Sonnet or `auto` is the fallback. See [decision-copilot](decision-copilot.md).
 - Roadmap tickets not started: review (asf-demo#6, Copilot code review recommended on 2026-11-20), retro per PR (#7), Playwright recording (#8), lint ratchet (#9), weekly retro (#10), prototype task (#12), board triggers (#13).
