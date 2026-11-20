@@ -28,6 +28,6 @@ jobs:
           repo: ${{ inputs.repo }}
           number: ${{ inputs.number }}
           interruptible: false
-          app-id: ${{ vars.ASF_APP_ID }}
+          app-client-id: ${{ vars.ASF_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.ASF_APP_PRIVATE_KEY }}
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

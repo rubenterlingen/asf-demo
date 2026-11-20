@@ -12,9 +12,9 @@ inputs:
     required: true
   interruptible:
     required: true
-  token:
+  app_client_id:
     required: true
-  app_slug:
+  app_private_key:
     required: true
   dispatch_token:
     required: true

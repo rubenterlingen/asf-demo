@@ -1,13 +1,13 @@
-// Step 6 of the composite action, run by its post step: also after a failure or cancellation.
+// After the run, from the action's post step: also after a failure or cancellation.
+// It creates its own token, because the run's may have expired by now.
 import { existsSync, readFileSync } from "node:fs";
-import { apiUrl, paths, readRun, required } from "../lib/env.ts";
 import { uploadLog } from "../lib/artifacts.ts";
+import { apiUrl, connectFromEnv, readRun, required, stepFiles } from "../lib/env.ts";
 import { connect } from "../lib/github.ts";
 import { end, type Result } from "../lib/status.ts";
 
 const run = readRun();
-const { stateFile, resultFile, logFile } = paths();
-const slug = required("ASF_APP_SLUG");
+const { stateFile, resultFile, logFile } = stepFiles();
 const errors: unknown[] = [];
 
 try {
@@ -17,18 +17,24 @@ try {
   errors.push(error);
 }
 
-const dispatcher = connect({ apiUrl: apiUrl(), token: required("ASF_DISPATCH_TOKEN") });
-const asfRepo = required("GITHUB_REPOSITORY");
-errors.push(
-  ...(await end(run, {
-    gh: connect({ apiUrl: apiUrl(), token: required("ASF_TOKEN") }),
-    // GITHUB_TOKEN is enough: a repository_dispatch it sends still starts workflows.
-    dispatch: (payload) => dispatcher.dispatch(asfRepo, "asf", payload),
-    botLogin: `${slug}[bot]`,
-    stateFile,
-    result: existsSync(resultFile) ? (readFileSync(resultFile, "utf8") as Result) : undefined,
-  })),
-);
+try {
+  const { gh, login } = await connectFromEnv(run);
+  const dispatcher = connect({ apiUrl: apiUrl(), token: required("ASF_DISPATCH_TOKEN") });
+  const asfRepo = required("GITHUB_REPOSITORY");
+  errors.push(
+    ...(await end(run, {
+      gh,
+      // GITHUB_TOKEN is enough: a repository_dispatch it sends still starts workflows.
+      dispatch: (payload) => dispatcher.dispatch(asfRepo, "asf", payload),
+      appLogin: login,
+      stateFile,
+      result: existsSync(resultFile) ? (readFileSync(resultFile, "utf8") as Result) : undefined,
+    })),
+  );
+  await gh.revokeToken();
+} catch (error) {
+  errors.push(error);
+}
 
 for (const error of errors) console.error(error);
 process.exitCode = errors.length ? 1 : 0;

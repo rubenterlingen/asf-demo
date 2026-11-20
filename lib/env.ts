@@ -1,6 +1,9 @@
 // Reads the job's environment, as the composite action sets it. Only the entry points use this.
+import { appendFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { connectAsApp } from "./github.ts";
 import type { Run } from "./status.ts";
+import { parseRepo } from "./subject.ts";
 
 export function required(name: string): string {
   const value = process.env[name];
@@ -11,18 +14,17 @@ export function required(name: string): string {
 /** The asf-demo checkout this code runs from. */
 export const ASF_ROOT = resolve(import.meta.dirname, "..");
 
+const apiUrl = () => process.env.GITHUB_API_URL ?? "https://api.github.com";
+
 export function readRun(): Run {
   const interruptible = required("ASF_INTERRUPTIBLE");
   if (interruptible !== "true" && interruptible !== "false") {
     throw new Error(`ASF_INTERRUPTIBLE must be true or false, not '${interruptible}'.`);
   }
-  const repo = required("ASF_REPO");
-  if (!/^[^/]+\/[^/]+$/.test(repo)) throw new Error(`ASF_REPO must be owner/name, not '${repo}'.`);
   const runId = required("GITHUB_RUN_ID");
   return {
     task: required("ASF_TASK"),
-    repo,
-    number: Number(required("ASF_NUMBER")),
+    subject: { repo: parseRepo(required("ASF_REPO")), number: Number(required("ASF_NUMBER")) },
     interruptible: interruptible === "true",
     runId,
     runUrl: `${required("GITHUB_SERVER_URL")}/${required("GITHUB_REPOSITORY")}/actions/runs/${runId}`,
@@ -30,7 +32,7 @@ export function readRun(): Run {
 }
 
 /** Files that pass state between the steps of one job. */
-export function paths() {
+export function stepFiles() {
   const temp = required("RUNNER_TEMP");
   return {
     checkout: join(temp, "target"),
@@ -40,4 +42,22 @@ export function paths() {
   };
 }
 
-export const apiUrl = () => process.env.GITHUB_API_URL ?? "https://api.github.com";
+/** Connects as the App, with a fresh installation token for the run's target repo. */
+export function connectFromEnv(run: Run) {
+  return connectAsApp({
+    apiUrl: apiUrl(),
+    clientId: required("ASF_APP_CLIENT_ID"),
+    privateKey: required("ASF_APP_PRIVATE_KEY"),
+    repo: run.subject.repo,
+  });
+}
+
+export { apiUrl };
+
+/** Makes a value available to the job's later steps as an environment variable, masked in logs. */
+export async function exportSecret(name: string, value: string): Promise<void> {
+  const file = process.env.GITHUB_ENV;
+  if (!file) return;
+  console.log(`::add-mask::${value}`);
+  await appendFile(file, `${name}=${value}\n`);
+}

@@ -22,7 +22,7 @@ const marker = (body: string | undefined) =>
   };
 
 test("a ticket run works on agent/<n>, reports done and marks the input it handled", async () => {
-  world.gh.addSubject(7, "issue");
+  world.gh.addSubject(7, "ticket");
   const input = world.gh.comment(7, "ruben", "Please add a page.", { eyes: true });
   const job = world.job({ number: 7, claude: { commit: { file: "page.md", content: "A page" } } });
 
@@ -47,6 +47,8 @@ test("a ticket run works on agent/<n>, reports done and marks the input it handl
   assert.deepEqual(world.gh.subject(7).labels, []);
   assert.match(job.uploadedLog() ?? "", /Agent signaled completion/);
   assert.equal(existsSync(join(job.home, ".claude/skills/grilling/SKILL.md")), true);
+  assert.match(job.exported, /^GH_TOKEN=ghs_1$/m, "the agent gets the installation token");
+  assert.match(begin.output, /::add-mask::ghs_1/);
   assert.match(readFileSync(join(job.home, ".claude/CLAUDE.md"), "utf8"), /docs\/agents\/issue-tracker\.md/);
 });
 
@@ -63,7 +65,7 @@ test("a PR run works on the PR's own branch", async () => {
 });
 
 test("without the completion signal the run fails and the input keeps its 👀", async () => {
-  world.gh.addSubject(7, "issue");
+  world.gh.addSubject(7, "ticket");
   const input = world.gh.comment(7, "ruben", "Please add a page.", { eyes: true });
   const job = world.job({ number: 7, claude: { complete: false } });
 
@@ -78,7 +80,7 @@ test("without the completion signal the run fails and the input keeps its 👀",
 });
 
 test("a cancelled run reports cancelled, uploads its log and removes agent:working", async () => {
-  world.gh.addSubject(7, "issue");
+  world.gh.addSubject(7, "ticket");
   const job = world.job({ number: 7 });
 
   assert.equal((await job.begin()).code, 0);
@@ -94,7 +96,7 @@ test("a cancelled run reports cancelled, uploads its log and removes agent:worki
 });
 
 test("input that came in during the run is dispatched as one comment response", async () => {
-  world.gh.addSubject(7, "issue");
+  world.gh.addSubject(7, "ticket");
   const job = world.job({ number: 7 });
 
   await job.begin();
@@ -111,7 +113,7 @@ test("input that came in during the run is dispatched as one comment response", 
       client_payload: {
         repo: "rubenterlingen/portfolio",
         number: 7,
-        kind: "issue",
+        kind: "ticket",
         event: "input-pending",
         action: null,
         actor: BOT_LOGIN,
@@ -125,7 +127,7 @@ test("input that came in during the run is dispatched as one comment response", 
 });
 
 test("runs add up per task until human input resets them", async () => {
-  world.gh.addSubject(7, "issue");
+  world.gh.addSubject(7, "ticket");
   world.gh.roles.set("visitor", "read");
   const runs = async (task = "implement") => {
     await world.job({ number: 7, task }).all();
@@ -162,7 +164,7 @@ test("a review on a PR is human input too", async () => {
 });
 
 test("an interruptible run sets no agent:working and leaves pending input to the router", async () => {
-  world.gh.addSubject(7, "issue");
+  world.gh.addSubject(7, "ticket");
   const job = world.job({ number: 7, task: "plan", interruptible: true });
 
   await job.begin();
@@ -176,7 +178,7 @@ test("an interruptible run sets no agent:working and leaves pending input to the
 });
 
 test("a run that ends after a newer one started leaves the newer one's status alone", async () => {
-  world.gh.addSubject(7, "issue");
+  world.gh.addSubject(7, "ticket");
   const older = world.job({ number: 7, task: "respond", interruptible: true });
   const newer = world.job({ number: 7 });
 
@@ -193,11 +195,11 @@ test("a run that ends after a newer one started leaves the newer one's status al
 });
 
 test("the prompt gets REPO, NUMBER, KIND and the task's own arguments", async () => {
-  world.gh.addSubject(7, "issue");
+  world.gh.addSubject(7, "ticket");
   const log = `${world.dir}/prompts.txt`;
   await world.job({ number: 7, claude: { promptLog: log }, promptArgs: { EXTRA: "x" } }).all();
 
-  assert.equal(readFileSync(log, "utf8"), "Work on issue 7 in rubenterlingen/portfolio. Extra: x.\n");
+  assert.equal(readFileSync(log, "utf8"), "Work on ticket 7 in rubenterlingen/portfolio. Extra: x.\n");
 });
 
 test("a job that fails before the status comment ends without touching the subject", async () => {
@@ -212,7 +214,7 @@ test("a job that fails before the status comment ends without touching the subje
 });
 
 test("begin refuses an interruptible that isn't true or false", async () => {
-  world.gh.addSubject(7, "issue");
+  world.gh.addSubject(7, "ticket");
   const job = world.job({ number: 7, interruptible: "yes" as unknown as boolean });
 
   const begin = await job.begin();
@@ -220,4 +222,57 @@ test("begin refuses an interruptible that isn't true or false", async () => {
   assert.equal(begin.code, 1);
   assert.match(begin.output, /ASF_INTERRUPTIBLE must be true or false, not 'yes'/);
   assert.equal(world.gh.statusComment(7), undefined);
+});
+
+test("input a failed run picked up gets 🚀 from the next run that succeeds", async () => {
+  world.gh.addSubject(7, "ticket");
+  const input = world.gh.comment(7, "ruben", "Please add a page.", { eyes: true });
+
+  await world.job({ number: 7, claude: { complete: false } }).all();
+  assert.deepEqual(input.reactions, [{ content: "EYES", by: BOT_LOGIN }]);
+  await world.job({ number: 7 }).all();
+
+  assert.deepEqual(input.reactions, [{ content: "ROCKET", by: BOT_LOGIN }]);
+  assert.deepEqual(marker(world.gh.statusComment(7)?.body).runs, { implement: 2 });
+});
+
+test("the cleanup creates its own token, so it still works once the run's token expired", async () => {
+  world.gh.addSubject(7, "ticket");
+  const job = world.job({ number: 7 });
+
+  await job.begin();
+  await job.run();
+  world.gh.expireTokens();
+  const end = await job.end();
+
+  assert.equal(end.code, 0, end.output);
+  assert.match(world.gh.statusComment(7)?.body ?? "", /✅ done/);
+  assert.deepEqual(world.gh.subject(7).labels, []);
+  assert.equal([...world.gh.tokens.values()].includes(true), false, "the cleanup revokes its token");
+});
+
+test("past 100 comments, reviews and review comments, all input and the one status comment are found", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
+  await world.job({ number: 8 }).all();
+  const comments = Array.from({ length: 150 }, (_, i) =>
+    world.gh.comment(8, "ruben", `Comment ${String(i)}`, { eyes: true }),
+  );
+  const reviews = Array.from({ length: 101 }, (_, i) => world.gh.review(8, "ruben", `Review ${String(i)}`));
+  const last = reviews.at(-1);
+  assert.ok(last);
+  for (let i = 0; i < 101; i++)
+    last.comments.push({ ...world.gh.comment(8, "ruben", "x"), id: 50_000 + i, nodeId: `RC_${String(i)}` });
+  world.gh.subject(8).comments.splice(1, 101);
+  const lastReviewComment = last.comments.at(-1);
+  assert.ok(lastReviewComment);
+  lastReviewComment.reactions.push({ content: "EYES", by: BOT_LOGIN });
+
+  await world.job({ number: 8 }).all();
+
+  const statusComments = world.gh.subject(8).comments.filter((c) => c.author === BOT_LOGIN);
+  assert.equal(statusComments.length, 1);
+  assert.deepEqual(marker(statusComments[0]?.body).runs, { implement: 1 });
+  assert.deepEqual(comments.at(-1)?.reactions, [{ content: "ROCKET", by: BOT_LOGIN }]);
+  assert.deepEqual(lastReviewComment.reactions, [{ content: "ROCKET", by: BOT_LOGIN }]);
 });

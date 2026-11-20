@@ -16,7 +16,7 @@ export type Task = {
   signal: AbortSignal;
 };
 
-export const MAX_ITERATIONS = 3;
+const MAX_ITERATIONS = 3;
 
 /** Succeeds only when the agent emits the completion signal within MAX_ITERATIONS. */
 export async function runTask(task: Task): Promise<{ result: Result; message?: string }> {

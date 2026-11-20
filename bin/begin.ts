@@ -1,28 +1,27 @@
-// Steps 1–4 of the composite action: the workspace and the status comment, before the agent runs.
+// Before the agent runs: the workspace and the status comment.
 import { homedir } from "node:os";
-import { ASF_ROOT, apiUrl, paths, readRun, required } from "../lib/env.ts";
-import { connect } from "../lib/github.ts";
+import { ASF_ROOT, connectFromEnv, exportSecret, readRun, required, stepFiles } from "../lib/env.ts";
 import { begin } from "../lib/status.ts";
+import { describeSubject } from "../lib/subject.ts";
 import { prepare } from "../lib/workspace.ts";
 
 const run = readRun();
-const { checkout, stateFile } = paths();
-const token = required("ASF_TOKEN");
-const slug = required("ASF_APP_SLUG");
-const gh = connect({ apiUrl: apiUrl(), token });
+const { checkout, stateFile } = stepFiles();
+const { gh, token, login } = await connectFromEnv(run);
+// The agent's own gh calls use this token; git uses the credentials prepare() sets.
+await exportSecret("GH_TOKEN", token);
 
-const view = await gh.readSubject(run.repo, run.number);
+const view = await gh.readSubject(run.subject);
 const { branch } = await prepare({
-  repo: run.repo,
-  number: run.number,
+  subject: run.subject,
   kind: view.kind,
   headRef: view.headRef,
   serverUrl: required("GITHUB_SERVER_URL"),
   token,
-  bot: { login: `${slug}[bot]`, id: await gh.botUserId(slug) },
+  app: { login, id: await gh.userId(login) },
   checkout,
   home: homedir(),
   asfRoot: ASF_ROOT,
 });
 await begin(run, gh, view, stateFile);
-console.log(`${run.task} on ${run.repo}#${String(run.number)}, branch ${branch}.`);
+console.log(`${run.task} on ${describeSubject(run.subject)}, branch ${branch}.`);

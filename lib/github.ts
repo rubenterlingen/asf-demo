@@ -1,33 +1,44 @@
 // The only module that talks to GitHub. Its methods are what ASF does, not HTTP verbs.
-import type { Item, Snapshot } from "./marker.ts";
-
-export type Kind = "issue" | "pr";
+import { createSign } from "node:crypto";
+import { isStatusComment, type Input, type Snapshot } from "./marker.ts";
+import type { Kind, SubjectRef, TargetRepo } from "./subject.ts";
+import { repoPath } from "./subject.ts";
 
 export type SubjectView = {
   kind: Kind;
   /** A PR's head branch. */
-  headRef?: string;
+  headRef: string | undefined;
   /** The human input on the subject. */
   snapshot: Snapshot;
   /** The status comment the App wrote earlier, if any. */
-  status?: { id: number; body: string };
+  status: { id: number; body: string } | undefined;
 };
 
-export type GitHub = ReturnType<typeof connect>;
+export class GitHubError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
 
 /** Roles that may direct the factory: triage or higher. */
 const DIRECTING_ROLES = new Set(["admin", "maintain", "write", "triage"]);
 
-export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
+/** The App's own account, as it appears on comments and commits. */
+export const appLogin = (slug: string): string => `${slug}[bot]`;
+
+function api(apiUrl: string, credential: string) {
   async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
     const response = await fetch(`${apiUrl}${path}`, {
       method,
       headers: {
-        authorization: `Bearer ${token}`,
+        authorization: `Bearer ${credential}`,
         accept: "application/vnd.github+json",
         "x-github-api-version": "2022-11-28",
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     if (!response.ok) {
       throw new GitHubError(
@@ -47,25 +58,107 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     return result.data;
   }
 
+  return { call, graphql };
+}
+
+/** A JWT that proves the caller is the App, valid for 9 minutes. */
+function appJwt(clientId: string, privateKey: string): string {
+  const now = Math.floor(Date.now() / 1000);
+  const encode = (part: object) => Buffer.from(JSON.stringify(part)).toString("base64url");
+  const unsigned = `${encode({ alg: "RS256", typ: "JWT" })}.${encode({ iat: now - 60, exp: now + 540, iss: clientId })}`;
+  const signature = createSign("RSA-SHA256").update(unsigned).sign(privateKey, "base64url");
+  return `${unsigned}.${signature}`;
+}
+
+/** Creates an installation token for one target repo, and connects with it. */
+export async function connectAsApp(options: {
+  apiUrl: string;
+  clientId: string;
+  privateKey: string;
+  repo: TargetRepo;
+}): Promise<{ gh: GitHub; token: string; login: string }> {
+  const app = api(options.apiUrl, appJwt(options.clientId, options.privateKey));
+  const { slug } = await app.call<{ slug: string }>("GET", "/app");
+  const installation = await app.call<{ id: number }>("GET", `/repos/${repoPath(options.repo)}/installation`);
+  const { token } = await app.call<{ token: string }>(
+    "POST",
+    `/app/installations/${String(installation.id)}/access_tokens`,
+    { repositories: [options.repo.name] },
+  );
+  return { gh: connect({ apiUrl: options.apiUrl, token }), token, login: appLogin(slug) };
+}
+
+export type GitHub = ReturnType<typeof connect>;
+
+export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
+  const { call, graphql } = api(apiUrl, token);
+  const issuePath = (subject: SubjectRef) =>
+    `/repos/${repoPath(subject.repo)}/issues/${String(subject.number)}`;
+
+  async function allPages<T>(first: Page<T>, next: (after: string) => Promise<Page<T>>): Promise<T[]> {
+    const nodes = [...first.nodes];
+    let page = first;
+    while (page.pageInfo.hasNextPage && page.pageInfo.endCursor) {
+      page = await next(page.pageInfo.endCursor);
+      nodes.push(...page.nodes);
+    }
+    return nodes;
+  }
+
+  async function readComments(subject: SubjectNode): Promise<CommentNode[]> {
+    return allPages(subject.comments, async (after) => {
+      const data = await graphql<{ node: { comments: Page<CommentNode> } }>(MORE_COMMENTS, {
+        id: subject.id,
+        after,
+      });
+      return data.node.comments;
+    });
+  }
+
+  async function readReviews(
+    subject: SubjectNode,
+  ): Promise<{ reviews: InputNode[]; reviewComments: InputNode[] }> {
+    if (!subject.reviews) return { reviews: [], reviewComments: [] };
+    const reviews = await allPages(subject.reviews, async (after) => {
+      const data = await graphql<{ node: { reviews: Page<ReviewNode> } }>(MORE_REVIEWS, {
+        id: subject.id,
+        after,
+      });
+      return data.node.reviews;
+    });
+    const reviewComments: InputNode[] = [];
+    for (const review of reviews) {
+      reviewComments.push(
+        ...(await allPages(review.comments, async (after) => {
+          const data = await graphql<{ node: { comments: Page<InputNode> } }>(MORE_REVIEW_COMMENTS, {
+            id: review.id,
+            after,
+          });
+          return data.node.comments;
+        })),
+      );
+    }
+    return { reviews, reviewComments };
+  }
+
   return {
-    async readSubject(repo: string, number: number): Promise<SubjectView> {
-      const [owner, name] = repo.split("/");
+    async readSubject(ref: SubjectRef): Promise<SubjectView> {
       const data = await graphql<{ repository: { issueOrPullRequest: SubjectNode | null } }>(SUBJECT_QUERY, {
-        owner,
-        name,
-        number,
+        owner: ref.repo.owner,
+        name: ref.repo.name,
+        number: ref.number,
       });
       const subject = data.repository.issueOrPullRequest;
-      if (!subject) throw new GitHubError(`${repo}#${String(number)} doesn't exist`, 404);
+      if (!subject) throw new GitHubError(`${repoPath(ref.repo)}#${String(ref.number)} doesn't exist`, 404);
 
       const roles = new Map<string, boolean>();
-      const directs = async (login: string | undefined): Promise<boolean> => {
+      const mayDirect = async (login: string | undefined): Promise<boolean> => {
         if (!login) return false;
         let allowed = roles.get(login);
         if (allowed === undefined) {
           const role = await call<{ role_name: string }>(
             "GET",
-            `/repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`,
+            `/repos/${repoPath(ref.repo)}/collaborators/${encodeURIComponent(login)}/permission`,
           ).then(
             (r) => r.role_name,
             (error: unknown) => {
@@ -78,73 +171,71 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
         }
         return allowed;
       };
-      const human = async (nodes: InputNode[]): Promise<Item[]> => {
-        const items: Item[] = [];
+      const humanInput = async (nodes: InputNode[]): Promise<Input[]> => {
+        const inputs: Input[] = [];
         for (const node of nodes) {
-          if (node.viewerDidAuthor || !(await directs(node.author?.login))) continue;
-          items.push({
+          if (node.viewerDidAuthor || !(await mayDirect(node.author?.login))) continue;
+          inputs.push({
             id: String(node.databaseId),
             nodeId: node.id,
             updatedAt: node.updatedAt,
             eyes: hasEyes(node),
           });
         }
-        return items;
+        return inputs;
       };
 
-      const reviews = subject.reviews?.nodes ?? [];
-      const status = subject.comments.nodes.find(
-        (c) => c.viewerDidAuthor && c.body.includes("<!-- asf-status"),
-      );
+      const comments = await readComments(subject);
+      const { reviews, reviewComments } = await readReviews(subject);
+      const status = comments.find((c) => c.viewerDidAuthor && isStatusComment(c.body));
       return {
-        kind: subject.__typename === "PullRequest" ? "pr" : "issue",
+        kind: subject.__typename === "PullRequest" ? "pr" : "ticket",
         headRef: subject.headRefName,
         snapshot: {
           subject: {
             nodeId: subject.id,
             editedAt: subject.lastEditedAt,
-            humanEdit: await directs(subject.editor?.login),
+            humanEdit: await mayDirect(subject.editor?.login),
             eyes: hasEyes(subject),
           },
-          comments: await human(subject.comments.nodes),
-          reviews: await human(reviews),
-          reviewComments: await human(reviews.flatMap((review) => review.comments.nodes)),
+          comments: await humanInput(comments),
+          reviews: await humanInput(reviews),
+          reviewComments: await humanInput(reviewComments),
         },
         status: status && { id: status.databaseId, body: status.body },
       };
     },
 
-    async botUserId(slug: string): Promise<number> {
-      return (await call<{ id: number }>("GET", `/users/${encodeURIComponent(`${slug}[bot]`)}`)).id;
+    async userId(login: string): Promise<number> {
+      return (await call<{ id: number }>("GET", `/users/${encodeURIComponent(login)}`)).id;
     },
 
-    async createComment(repo: string, number: number, body: string): Promise<number> {
-      return (
-        await call<{ id: number }>("POST", `/repos/${repo}/issues/${String(number)}/comments`, { body })
-      ).id;
+    async createComment(subject: SubjectRef, body: string): Promise<number> {
+      return (await call<{ id: number }>("POST", `${issuePath(subject)}/comments`, { body })).id;
     },
 
-    async readComment(repo: string, id: number): Promise<string> {
-      return (await call<{ body: string }>("GET", `/repos/${repo}/issues/comments/${String(id)}`)).body;
+    async readComment(repo: TargetRepo, id: number): Promise<string> {
+      return (await call<{ body: string }>("GET", `/repos/${repoPath(repo)}/issues/comments/${String(id)}`))
+        .body;
     },
 
-    async updateComment(repo: string, id: number, body: string): Promise<void> {
-      await call("PATCH", `/repos/${repo}/issues/comments/${String(id)}`, { body });
+    async updateComment(repo: TargetRepo, id: number, body: string): Promise<void> {
+      await call("PATCH", `/repos/${repoPath(repo)}/issues/comments/${String(id)}`, { body });
     },
 
-    async labels(repo: string, number: number): Promise<string[]> {
-      const labels = await call<{ name: string }[]>("GET", `/repos/${repo}/issues/${String(number)}/labels`);
+    async labels(subject: SubjectRef): Promise<string[]> {
+      const labels = await call<{ name: string }[]>("GET", `${issuePath(subject)}/labels`);
       return labels.map((label) => label.name);
     },
 
-    async addLabel(repo: string, number: number, label: string): Promise<void> {
-      await call("POST", `/repos/${repo}/issues/${String(number)}/labels`, { labels: [label] });
+    async addLabel(subject: SubjectRef, label: string): Promise<void> {
+      await call("POST", `${issuePath(subject)}/labels`, { labels: [label] });
     },
 
     /** Removes a label; a label that isn't there is fine. */
-    async removeLabel(repo: string, number: number, label: string): Promise<void> {
+    async removeLabel(subject: SubjectRef, label: string): Promise<void> {
       try {
-        await call("DELETE", `/repos/${repo}/issues/${String(number)}/labels/${encodeURIComponent(label)}`);
+        await call("DELETE", `${issuePath(subject)}/labels/${encodeURIComponent(label)}`);
       } catch (error) {
         if (!(error instanceof GitHubError && error.status === 404)) throw error;
       }
@@ -158,18 +249,15 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     async dispatch(repo: string, eventType: string, payload: Record<string, unknown>): Promise<void> {
       await call("POST", `/repos/${repo}/dispatches`, { event_type: eventType, client_payload: payload });
     },
+
+    /** Revokes the installation token this client uses. */
+    async revokeToken(): Promise<void> {
+      await call("DELETE", "/installation/token");
+    },
   };
 }
 
-export class GitHubError extends Error {
-  readonly status: number;
-
-  constructor(message: string, status: number) {
-    super(message);
-    this.status = status;
-  }
-}
-
+type Page<T> = { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: T[] };
 type Reactions = { reactionGroups: { content: string; viewerHasReacted: boolean }[] };
 type InputNode = Reactions & {
   id: string;
@@ -178,34 +266,52 @@ type InputNode = Reactions & {
   viewerDidAuthor: boolean;
   author: { login: string } | null;
 };
+type CommentNode = InputNode & { body: string };
+type ReviewNode = InputNode & { comments: Page<InputNode> };
 type SubjectNode = Reactions & {
   __typename: "Issue" | "PullRequest";
   id: string;
   headRefName?: string;
   lastEditedAt: string | null;
   editor: { login: string } | null;
-  comments: { nodes: (InputNode & { body: string })[] };
-  reviews?: { nodes: (InputNode & { comments: { nodes: InputNode[] } })[] };
+  comments: Page<CommentNode>;
+  reviews?: Page<ReviewNode>;
 };
 
 const hasEyes = (node: Reactions) =>
   node.reactionGroups.some((g) => g.content === "EYES" && g.viewerHasReacted);
 
+const PAGE = "pageInfo { hasNextPage endCursor }";
 const INPUT =
   "id databaseId updatedAt viewerDidAuthor author { login } reactionGroups { content viewerHasReacted }";
+const COMMENTS = `${PAGE} nodes { ${INPUT} body }`;
+const REVIEWS = `${PAGE} nodes { ${INPUT} comments(first: 100) { ${PAGE} nodes { ${INPUT} } } }`;
 const SUBJECT = "id lastEditedAt editor { login } reactionGroups { content viewerHasReacted }";
 
-// The first 100 of each: enough for the demo's tickets and PRs.
 const SUBJECT_QUERY = `query AsfSubject($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issueOrPullRequest(number: $number) {
       __typename
-      ... on Issue { ${SUBJECT} comments(first: 100) { nodes { ${INPUT} body } } }
+      ... on Issue { ${SUBJECT} comments(first: 100) { ${COMMENTS} } }
       ... on PullRequest { ${SUBJECT} headRefName
-        comments(first: 100) { nodes { ${INPUT} body } }
-        reviews(first: 100) { nodes { ${INPUT} comments(first: 100) { nodes { ${INPUT} } } } } }
+        comments(first: 100) { ${COMMENTS} } reviews(first: 100) { ${REVIEWS} } }
     }
   }
+}`;
+
+const MORE_COMMENTS = `query AsfMoreComments($id: ID!, $after: String!) {
+  node(id: $id) {
+    ... on Issue { comments(first: 100, after: $after) { ${COMMENTS} } }
+    ... on PullRequest { comments(first: 100, after: $after) { ${COMMENTS} } }
+  }
+}`;
+
+const MORE_REVIEWS = `query AsfMoreReviews($id: ID!, $after: String!) {
+  node(id: $id) { ... on PullRequest { reviews(first: 100, after: $after) { ${REVIEWS} } } }
+}`;
+
+const MORE_REVIEW_COMMENTS = `query AsfMoreReviewComments($id: ID!, $after: String!) {
+  node(id: $id) { ... on PullRequestReview { comments(first: 100, after: $after) { ${PAGE} nodes { ${INPUT} } } } }
 }`;
 
 const SWAP_MUTATION = `mutation AsfSwapReaction($id: ID!) {

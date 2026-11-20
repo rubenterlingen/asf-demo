@@ -4,7 +4,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { APP_SLUG, APP_TOKEN, DISPATCH_TOKEN, FakeGitHub } from "./fake-github.ts";
+import { APP_KEYS, CLIENT_ID, DISPATCH_TOKEN, FakeGitHub } from "./fake-github.ts";
 import type { Scenario } from "./fake-claude.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
@@ -114,6 +114,12 @@ export class Job {
     return join(this.runner, "home");
   }
 
+  /** The variables the job's steps exported for later steps. */
+  get exported(): string {
+    const file = join(this.runner, "github-env");
+    return existsSync(file) ? readFileSync(file, "utf8") : "";
+  }
+
   get checkout(): string {
     return join(this.runner, "temp", "target");
   }
@@ -178,6 +184,7 @@ export class Job {
       NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE,
       HOME: this.home,
       RUNNER_TEMP: join(this.runner, "temp"),
+      GITHUB_ENV: join(this.runner, "github-env"),
       GITHUB_WORKSPACE: join(this.runner, "workspace"),
       GITHUB_API_URL: gh.url,
       GITHUB_SERVER_URL: `file://${join(this.world.dir, "git")}`,
@@ -188,8 +195,9 @@ export class Job {
       ASF_REPO: REPO,
       ASF_NUMBER: String(this.options.number),
       ASF_INTERRUPTIBLE: String(this.options.interruptible ?? false),
-      ASF_TOKEN: APP_TOKEN,
-      ASF_APP_SLUG: APP_SLUG,
+      ASF_APP_CLIENT_ID: CLIENT_ID,
+      ASF_APP_PRIVATE_KEY: APP_KEYS.privateKey,
+      ASF_MODEL: "claude-opus-5-5",
       ASF_DISPATCH_TOKEN: DISPATCH_TOKEN,
       ASF_PROMPT_FILE: join(ROOT, "test/support/prompt.md"),
       ASF_PROMPT_ARGS: JSON.stringify(this.options.promptArgs ?? { EXTRA: "-" }),

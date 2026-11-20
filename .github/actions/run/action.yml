@@ -3,6 +3,7 @@ description: >
   Runs one ASF task on a ticket or PR in a target repo. The calling workflow checks out asf-demo
   at the workspace root first, and grants `contents: write` for the input-pending dispatch.
   All logic lives in bin/begin.ts, run.ts and bin/end.ts; this file only wires them up.
+  bin/begin.ts exports GH_TOKEN, the App's installation token, for the agent.
 
 inputs:
   task:
@@ -26,9 +27,11 @@ inputs:
   interruptible:
     description: "`true` when new input restarts the task; `false` when it waits for the run to finish and sets `agent:working`. No default."
     required: true
-  app-id:
+  app-client-id:
+    description: The App's Client ID.
     required: true
   app-private-key:
+    description: The App's private key.
     required: true
   claude-code-oauth-token:
     required: true
@@ -49,24 +52,7 @@ runs:
         npm ci --no-audit --no-fund
         echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
 
-    - name: Split the target repo
-      id: target
-      shell: bash
-      env:
-        REPO: ${{ inputs.repo }}
-      run: |
-        echo "owner=${REPO%%/*}" >> "$GITHUB_OUTPUT"
-        echo "name=${REPO#*/}" >> "$GITHUB_OUTPUT"
-
-    - id: token
-      uses: actions/create-github-app-token@v2
-      with:
-        app-id: ${{ inputs.app-id }}
-        private-key: ${{ inputs.app-private-key }}
-        owner: ${{ steps.target.outputs.owner }}
-        repositories: ${{ steps.target.outputs.name }}
-
-    # Registered after the token, so its post step (bin/end.ts) runs before the token is revoked.
+    # Registered before Begin, so its post step (bin/end.ts) runs even when Begin fails.
     - name: Register the cleanup
       uses: ./.github/actions/run/cleanup
       with:
@@ -74,8 +60,8 @@ runs:
         repo: ${{ inputs.repo }}
         number: ${{ inputs.number }}
         interruptible: ${{ inputs.interruptible }}
-        token: ${{ steps.token.outputs.token }}
-        app_slug: ${{ steps.token.outputs.app-slug }}
+        app_client_id: ${{ inputs.app-client-id }}
+        app_private_key: ${{ inputs.app-private-key }}
         dispatch_token: ${{ github.token }}
 
     - name: Begin
@@ -85,8 +71,8 @@ runs:
         ASF_REPO: ${{ inputs.repo }}
         ASF_NUMBER: ${{ inputs.number }}
         ASF_INTERRUPTIBLE: ${{ inputs.interruptible }}
-        ASF_TOKEN: ${{ steps.token.outputs.token }}
-        ASF_APP_SLUG: ${{ steps.token.outputs.app-slug }}
+        ASF_APP_CLIENT_ID: ${{ inputs.app-client-id }}
+        ASF_APP_PRIVATE_KEY: ${{ inputs.app-private-key }}
       run: node "$GITHUB_WORKSPACE/bin/begin.ts"
 
     - name: Run ${{ inputs.task }}
@@ -99,6 +85,5 @@ runs:
         ASF_PROMPT_FILE: ${{ inputs.prompt-file }}
         ASF_PROMPT_ARGS: ${{ inputs.prompt-args }}
         ASF_MODEL: ${{ inputs.model }}
-        GH_TOKEN: ${{ steps.token.outputs.token }}
         CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-code-oauth-token }}
       run: node "$GITHUB_WORKSPACE/run.ts"

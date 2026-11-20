@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { copyFile, mkdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
-export const RETENTION_DAYS = 30;
+const RETENTION_DAYS = 30;
 
 export async function uploadLog(file: string, name: string): Promise<boolean> {
   if (!existsSync(file)) return false;

@@ -8,8 +8,8 @@ const env = {
   ASF_REPO: input("repo"),
   ASF_NUMBER: input("number"),
   ASF_INTERRUPTIBLE: input("interruptible"),
-  ASF_TOKEN: input("token"),
-  ASF_APP_SLUG: input("app_slug"),
+  ASF_APP_CLIENT_ID: input("app_client_id"),
+  ASF_APP_PRIVATE_KEY: input("app_private_key"),
   ASF_DISPATCH_TOKEN: input("dispatch_token"),
 };
 const end = `${process.env.GITHUB_WORKSPACE}/bin/end.ts`;
