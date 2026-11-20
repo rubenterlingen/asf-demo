@@ -1,0 +1,244 @@
+// A world to run ASF jobs in: a fake GitHub, a target repo as a bare git repo on disk, a fake
+// Claude on PATH, and a fresh runner per job. A job runs the same three commands the action runs.
+import { execFileSync, spawn } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { APP_KEYS, CLIENT_ID, DISPATCH_TOKEN, FakeGitHub } from "./fake-github.ts";
+import type { Scenario } from "./fake-claude.ts";
+
+const ROOT = resolve(import.meta.dirname, "../..");
+export const REPO = "rubenterlingen/portfolio";
+
+export type Exit = { code: number | null; output: string };
+
+export type JobOptions = {
+  number: number;
+  task?: string;
+  interruptible?: boolean;
+  claude?: Scenario;
+  promptArgs?: Record<string, string>;
+};
+
+export class World {
+  readonly gh = new FakeGitHub(REPO);
+  readonly dir = mkdtempSync(join(tmpdir(), "asf-test-"));
+  readonly origin = join(this.dir, "git", `${REPO}.git`);
+  private runs = 0;
+
+  static async create(): Promise<World> {
+    const world = new World();
+    await world.gh.start();
+    world.seedOrigin();
+    world.installFakeClaude();
+    return world;
+  }
+
+  async dispose(): Promise<void> {
+    await this.gh.stop();
+    rmSync(this.dir, { recursive: true, force: true });
+  }
+
+  /** Creates a branch on origin with one extra commit, as a PR's head branch. */
+  branch(name: string): void {
+    const clone = join(this.dir, `branch-${name.replace(/\W/g, "-")}`);
+    git(this.dir, "clone", "-q", this.origin, clone);
+    git(clone, "checkout", "-q", "-b", name);
+    writeFileSync(join(clone, "branch.txt"), name);
+    git(clone, "add", ".");
+    git(clone, "commit", "-qm", `Start ${name}`);
+    git(clone, "push", "-q", "origin", name);
+  }
+
+  /** The files on a branch of origin, or undefined when the branch doesn't exist. */
+  filesOn(branch: string): string[] | undefined {
+    try {
+      return git(this.origin, "ls-tree", "--name-only", branch).split("\n").filter(Boolean);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Starts a job on a fresh runner. Each command is run when the returned job asks for it. */
+  job(options: JobOptions): Job {
+    return new Job(this, options, ++this.runs);
+  }
+
+  private seedOrigin(): void {
+    mkdirSync(this.origin, { recursive: true });
+    git(this.origin, "init", "-q", "--bare", "-b", "main");
+    const seed = join(this.dir, "seed");
+    git(this.dir, "clone", "-q", this.origin, seed);
+    writeFileSync(join(seed, "README.md"), "# portfolio\n");
+    git(seed, "add", ".");
+    git(seed, "commit", "-qm", "Initial commit");
+    git(seed, "push", "-q", "origin", "main");
+  }
+
+  private installFakeClaude(): void {
+    mkdirSync(this.bin);
+    const claude = join(this.bin, "claude");
+    writeFileSync(
+      claude,
+      `#!/bin/sh\nexec "${process.execPath}" "${ROOT}/test/support/fake-claude.ts" "$@"\n`,
+    );
+    chmodSync(claude, 0o755);
+  }
+
+  get bin(): string {
+    return join(this.dir, "bin");
+  }
+}
+
+export class Job {
+  readonly runner: string;
+  readonly runId: string;
+
+  private readonly world: World;
+  private readonly options: JobOptions;
+
+  constructor(world: World, options: JobOptions, run: number) {
+    this.world = world;
+    this.options = options;
+    this.runId = String(9000 + run);
+    this.runner = join(world.dir, `runner-${this.runId}`);
+    for (const dir of ["temp", "workspace", "home", "artifacts"])
+      mkdirSync(join(this.runner, dir), { recursive: true });
+  }
+
+  get artifacts(): string {
+    return join(this.runner, "artifacts");
+  }
+
+  get home(): string {
+    return join(this.runner, "home");
+  }
+
+  /** The variables the job's steps exported for later steps. */
+  get exported(): string {
+    const file = join(this.runner, "github-env");
+    return existsSync(file) ? readFileSync(file, "utf8") : "";
+  }
+
+  get checkout(): string {
+    return join(this.runner, "temp", "target");
+  }
+
+  /** Runs begin, run and end, as the action does on a job that isn't cancelled. */
+  async all(): Promise<{ begin: Exit; run: Exit; end: Exit }> {
+    const begin = await this.begin();
+    const run = begin.code === 0 ? await this.run() : { code: null, output: "skipped" };
+    const end = await this.end();
+    return { begin, run, end };
+  }
+
+  begin(): Promise<Exit> {
+    return this.node("bin/begin.ts");
+  }
+
+  run(): Promise<Exit> {
+    return this.node("run.ts");
+  }
+
+  /** Starts run.ts, waits for the fake Claude to start, and stops it the way a cancelled job does. */
+  async cancelRun(): Promise<Exit> {
+    const started = join(this.runner, "claude-started");
+    const exit = await this.node(
+      "run.ts",
+      { FAKE_CLAUDE: JSON.stringify({ hangAfter: started }) },
+      (child) => {
+        const timer = setInterval(() => {
+          if (existsSync(started)) {
+            clearInterval(timer);
+            child.kill("SIGINT");
+          }
+        }, 50);
+        child.on("exit", () => {
+          clearInterval(timer);
+        });
+      },
+    );
+    // On a runner, the job's end kills what's left; here the test does.
+    try {
+      process.kill(Number(readFileSync(started, "utf8")));
+    } catch {
+      // Already gone.
+    }
+    return exit;
+  }
+
+  end(): Promise<Exit> {
+    return this.node("bin/end.ts");
+  }
+
+  /** The log the job uploaded, or undefined when it uploaded none. */
+  uploadedLog(): string | undefined {
+    const file = join(this.artifacts, `sandcastle-log-${this.runId}-1`, "run.log");
+    return existsSync(file) ? readFileSync(file, "utf8") : undefined;
+  }
+
+  private env(): NodeJS.ProcessEnv {
+    const { gh } = this.world;
+    return {
+      PATH: `${this.world.bin}:${process.env.PATH ?? ""}`,
+      NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE,
+      HOME: this.home,
+      RUNNER_TEMP: join(this.runner, "temp"),
+      GITHUB_ENV: join(this.runner, "github-env"),
+      GITHUB_WORKSPACE: join(this.runner, "workspace"),
+      GITHUB_API_URL: gh.url,
+      GITHUB_SERVER_URL: `file://${join(this.world.dir, "git")}`,
+      GITHUB_REPOSITORY: "rubenterlingen/asf-demo",
+      GITHUB_RUN_ID: this.runId,
+      GITHUB_RUN_ATTEMPT: "1",
+      ASF_TASK: this.options.task ?? "implement",
+      ASF_REPO: REPO,
+      ASF_NUMBER: String(this.options.number),
+      ASF_INTERRUPTIBLE: String(this.options.interruptible ?? false),
+      ASF_APP_CLIENT_ID: CLIENT_ID,
+      ASF_APP_PRIVATE_KEY: APP_KEYS.privateKey,
+      ASF_MODEL: "claude-opus-5-5",
+      ASF_DISPATCH_TOKEN: DISPATCH_TOKEN,
+      ASF_PROMPT_FILE: join(ROOT, "test/support/prompt.md"),
+      ASF_PROMPT_ARGS: JSON.stringify(this.options.promptArgs ?? { EXTRA: "-" }),
+      ASF_ARTIFACT_DIR: this.artifacts,
+      CLAUDE_CODE_OAUTH_TOKEN: "fake-oauth-token",
+      FAKE_CLAUDE: JSON.stringify(this.options.claude ?? {}),
+    };
+  }
+
+  private node(
+    script: string,
+    extraEnv: NodeJS.ProcessEnv = {},
+    onSpawn?: (child: ReturnType<typeof spawn>) => void,
+  ): Promise<Exit> {
+    return new Promise((done) => {
+      const child = spawn(process.execPath, [join(ROOT, script)], {
+        cwd: ROOT,
+        env: { ...this.env(), ...extraEnv },
+      });
+      let output = "";
+      child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+      child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
+      onSpawn?.(child);
+      child.on("close", (code) => {
+        done({ code, output });
+      });
+    });
+  }
+}
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Seed",
+      GIT_AUTHOR_EMAIL: "seed@example.com",
+      GIT_COMMITTER_NAME: "Seed",
+      GIT_COMMITTER_EMAIL: "seed@example.com",
+    },
+  });
+}

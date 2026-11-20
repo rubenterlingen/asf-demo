@@ -1,0 +1,26 @@
+name: ASF cleanup
+description: >
+  Runs bin/end.ts as a post step: at the end of the job, also after a failure or a cancellation,
+  where an `if: always()` step inside a composite action doesn't reliably run.
+
+inputs:
+  task:
+    required: true
+  repo:
+    required: true
+  number:
+    required: true
+  interruptible:
+    required: true
+  app_client_id:
+    required: true
+  app_private_key:
+    required: true
+  dispatch_token:
+    required: true
+
+runs:
+  using: node24
+  main: main.js
+  post: post.js
+  post-if: always()

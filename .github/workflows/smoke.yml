@@ -11,6 +11,9 @@ on:
       number:
         description: A ticket or PR number in that repo.
         required: true
+      wait:
+        description: Seconds the agent sleeps first, so a run can be cancelled during the agent step.
+        default: "0"
 
 permissions:
   contents: write # the input-pending repository_dispatch
@@ -25,6 +28,7 @@ jobs:
         with:
           task: smoke
           prompt-file: tasks/smoke/prompt.md
+          prompt-args: '{"WAIT": "${{ inputs.wait }}"}'
           repo: ${{ inputs.repo }}
           number: ${{ inputs.number }}
           interruptible: false

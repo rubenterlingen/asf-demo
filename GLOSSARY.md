@@ -14,6 +14,14 @@ _Avoid_: the bot
 
 ### Work
 
+**Target repo**:
+The repository whose tickets ASF works on. ASF itself runs elsewhere.
+_Avoid_: client repo, host repo
+
+**Subject**:
+The ticket or PR a run works on.
+_Avoid_: item, issue, target
+
 **Ticket**:
 A unit of work in the ticket tracker.
 _Avoid_: issue, story, work order
@@ -36,6 +44,10 @@ _Avoid_: approval step, checkpoint
 **Status comment**:
 The factory's one comment on a ticket or PR, edited in place, showing its current state.
 _Avoid_: bot comment, progress comment
+
+**Human input**:
+A comment, review or edit to a ticket or PR by someone allowed to direct the factory there; never the factory's own. Without it, the factory runs only a few times on a ticket before it stops and waits.
+_Avoid_: user input, feedback
 
 **Retro**:
 Looking back at agent sessions or PRs to turn recurring mistakes and review comments into coding rules, glossary terms or automated checks, so each comment is made only once. Done by hand or by the retro task.
