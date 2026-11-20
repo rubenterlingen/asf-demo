@@ -15,3 +15,8 @@ The five default triage labels, except `ready-for-human`, which is `needs-human`
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+## Updating skills
+
+- Update from upstream with `HOME=$(pwd) npx skills@latest update -g -y`.
+- Read the full diff of every updated `SKILL.md` and its files before committing, and say in the PR what changed in each skill's behaviour.
