@@ -29,8 +29,8 @@ export class GitHubError extends Error {
 /** Roles that may direct the factory: triage or higher. */
 const DIRECTING_ROLES = new Set(["admin", "maintain", "write", "triage"]);
 
-/** A ticked "👍 Agree with all recommendations" box, at the end of the App's questions. */
-const AGREED = /^- \[x\] 👍 Agree with all recommendations/im;
+/** The "👍 Agree with all recommendations" box at the end of the App's questions, ticked or not. */
+const AGREE_BOX = /^- \[[ x]\] 👍 Agree with all recommendations/im;
 
 /** The App's own account, as it appears on comments and commits. */
 export const appLogin = (slug: string): string => `${slug}[bot]`;
@@ -184,10 +184,10 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       const humanInput = async (nodes: (InputNode | CommentNode)[]): Promise<Input[]> => {
         const inputs: Input[] = [];
         for (const node of nodes) {
-          // The App's own comment counts once a human ticked its Agree box: that human is the input.
-          const agreed = node.viewerDidAuthor && "body" in node && AGREED.test(node.body);
-          const human = agreed ? node.editor?.login : node.author?.login;
-          if ((node.viewerDidAuthor && !agreed) || !(await mayDirect(human))) continue;
+          // The App's question counts once a human ticked or unticked its Agree box: that human is the input.
+          const boxed = node.viewerDidAuthor && "body" in node && AGREE_BOX.test(node.body);
+          const human = boxed ? node.editor?.login : node.author?.login;
+          if ((node.viewerDidAuthor && !boxed) || !(await mayDirect(human))) continue;
           inputs.push({
             id: String(node.databaseId),
             nodeId: node.id,

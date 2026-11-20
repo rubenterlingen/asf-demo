@@ -36,6 +36,12 @@ export function parseEvent(json: string): Event {
     return value;
   };
   const optional = (name: string): string | null => (payload[name] == null ? null : text(name));
+  const id = (name: string): number => {
+    const value = payload[name];
+    if (typeof value !== "number" || !Number.isInteger(value))
+      throw new Error(`The event's ${name} must be a number.`);
+    return value;
+  };
   const kind = text("kind");
   if (kind !== "ticket" && kind !== "pr")
     throw new Error(`The event's kind must be ticket or pr, not '${kind}'.`);
@@ -49,6 +55,6 @@ export function parseEvent(json: string): Event {
     action: optional("action"),
     actor: text("actor"),
     label: optional("label"),
-    commentId: typeof payload.comment_id === "number" ? payload.comment_id : null,
+    commentId: payload.comment_id == null ? null : id("comment_id"),
   };
 }

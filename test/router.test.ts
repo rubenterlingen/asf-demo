@@ -355,9 +355,9 @@ test("ticking 👍 Agree in the App's question comment is input; other edits to 
   const question = world.gh.comment(7, BOT_LOGIN, "❓ Q1 …\n\n- [ ] 👍 Agree with all recommendations");
   const other = world.gh.comment(7, BOT_LOGIN, "A note from ASF.");
 
-  world.gh.edit(other, "ruben", "A note from ASF, edited.");
+  world.gh.editComment(other, "ruben", "A note from ASF, edited.");
   const untouched = await world.route({ number: 7, action: "edited", comment_id: other.id });
-  world.gh.edit(question, "ruben", question.body.replace("- [ ]", "- [x]"));
+  world.gh.editComment(question, "ruben", question.body.replace("- [ ]", "- [x]"));
   const ticked = await world.route({ number: 7, action: "edited", comment_id: question.id });
 
   assert.match(untouched.output, /Ignored: comment \d+ on .*#7 isn't human input/);

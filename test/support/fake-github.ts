@@ -165,7 +165,7 @@ export class FakeGitHub {
   }
 
   /** Edits a comment as `editor`, as ticking a box in it does. */
-  edit(comment: Comment, editor: string, body: string): void {
+  editComment(comment: Comment, editor: string, body: string): void {
     comment.body = body;
     comment.editor = editor;
     comment.updatedAt = this.now();
