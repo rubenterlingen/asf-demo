@@ -11,6 +11,8 @@ export type SubjectView = {
   labels: string[];
   /** A PR's head branch. */
   headRef: string | undefined;
+  /** A PR whose head branch is in a fork. */
+  fromFork: boolean;
   /** The human input on the subject. */
   snapshot: Snapshot;
   /** The status comment the App wrote earlier, if any. */
@@ -207,6 +209,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
         open: subject.state === "OPEN",
         labels: subject.labels.nodes.map((label) => label.name),
         headRef: subject.headRefName,
+        fromFork: subject.isCrossRepository ?? false,
         snapshot: {
           subject: {
             nodeId: subject.id,
@@ -323,6 +326,7 @@ type SubjectNode = Reactions & {
   state: "OPEN" | "CLOSED" | "MERGED";
   labels: { nodes: { name: string }[] };
   headRefName?: string;
+  isCrossRepository?: boolean;
   lastEditedAt: string | null;
   editor: { login: string } | null;
   comments: Page<CommentNode>;
@@ -345,7 +349,7 @@ const SUBJECT_QUERY = `query AsfSubject($owner: String!, $name: String!, $number
     issueOrPullRequest(number: $number) {
       __typename
       ... on Issue { ${SUBJECT} comments(first: 100) { ${COMMENTS} } }
-      ... on PullRequest { ${SUBJECT} headRefName
+      ... on PullRequest { ${SUBJECT} headRefName isCrossRepository
         comments(first: 100) { ${COMMENTS} } reviews(first: 100) { ${REVIEWS} } }
     }
   }

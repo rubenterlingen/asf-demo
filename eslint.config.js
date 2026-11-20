@@ -3,7 +3,7 @@ import prettier from "eslint-config-prettier";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["node_modules/", ".agents/", ".claude/", ".sandcastle/", "coverage/"] },
+  { ignores: ["node_modules/", ".agents/", ".claude/", ".sandcastle/", "coverage/", "web/"] },
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
   tseslint.configs.stylisticTypeChecked,

@@ -29,32 +29,13 @@ export async function route(event: Event, router: RouterContext): Promise<string
   const where = describeSubject(event.subject);
   const view = await target.readSubject(event.subject);
 
-  if (!view.open) return `Ignored: ${where} is closed.`;
-  if (!isFactorySubject(view)) return `Ignored: ${where} isn't a factory ticket or PR.`;
+  const rejected = await rejection(event, view, target, router.appLogin);
+  if (rejected) return rejected;
 
-  const fromApp = event.actor === router.appLogin;
   const input = isInputEvent(event);
-  if (input && fromApp) return `Ignored: the App's own ${event.event} on ${where}.`;
-  if (!fromApp && !(await target.mayDirect(event.subject.repo, event.actor))) {
-    return `Ignored: ${event.actor} doesn't direct the factory on ${repoPath(event.subject.repo)}.`;
-  }
-
-  // An edit to the App's own comment is input only when a human ticked its Agree box.
-  if (input && event.action === "edited" && event.commentId !== null) {
-    const inputs =
-      event.event === "pull_request_review_comment" ? view.snapshot.reviewComments : view.snapshot.comments;
-    if (!inputs.some((i) => i.id === String(event.commentId))) {
-      return `Ignored: comment ${String(event.commentId)} on ${where} isn't human input.`;
-    }
-  }
-
+  const fromApp = event.actor === router.appLogin;
+  if (input && view.labels.includes(NEEDS_HUMAN)) await target.removeLabel(event.subject, NEEDS_HUMAN);
   const marker = parseMarker(view.status?.body);
-  if (input) {
-    for (const nodeId of unacknowledged(marker, view.snapshot)) await target.addEyes(nodeId);
-    if (view.labels.includes(NEEDS_HUMAN)) await target.removeLabel(event.subject, NEEDS_HUMAN);
-  } else if (fromApp && view.labels.includes(NEEDS_HUMAN)) {
-    return `Ignored: ${where} waits for a human (${NEEDS_HUMAN}).`;
-  }
 
   // The run that sends input-pending is still finishing, so it would count as running.
   const running = event.event === "input-pending" ? [] : await runningTasks(router, where, view, marker);
@@ -90,13 +71,68 @@ export async function route(event: Event, router: RouterContext): Promise<string
       await router.asf.cancelRun(router.asfRepo, run.id);
     }
   }
-  // A human's label that starts a task gets 👀 on the subject, as input does.
-  if (!input && !fromApp && event.action === "labeled") await target.addEyes(view.snapshot.subject.nodeId);
   await router.asf.startWorkflow(router.asfRepo, `${task}.yml`, router.ref, {
     repo: repoPath(event.subject.repo),
     number: String(event.subject.number),
   });
   return `Started ${task} on ${where}${running.some((r) => r.task === task) ? ", in place of its run in progress" : ""}.`;
+}
+
+/**
+ * Why the factory ignores the event, or undefined when it takes it on. The router and the webhook
+ * receiver both ask, so they never disagree.
+ */
+export async function rejection(
+  event: Event,
+  view: SubjectView,
+  target: GitHub,
+  appLogin: string,
+): Promise<string | undefined> {
+  const where = describeSubject(event.subject);
+  if (!view.open) return `Ignored: ${where} is closed.`;
+  if (view.fromFork) return `Ignored: ${where} is a PR from a fork.`;
+  if (!isFactorySubject(view)) return `Ignored: ${where} isn't a factory ticket or PR.`;
+
+  const fromApp = event.actor === appLogin;
+  const input = isInputEvent(event);
+  if (input && fromApp) return `Ignored: the App's own ${event.event} on ${where}.`;
+  if (!fromApp && !(await target.mayDirect(event.subject.repo, event.actor))) {
+    return `Ignored: ${event.actor} doesn't direct the factory on ${repoPath(event.subject.repo)}.`;
+  }
+  // An edit to the App's own comment is input only when a human ticked its Agree box.
+  if (input && event.action === "edited" && event.commentId !== null) {
+    const inputs =
+      event.event === "pull_request_review_comment" ? view.snapshot.reviewComments : view.snapshot.comments;
+    if (!inputs.some((i) => i.id === String(event.commentId))) {
+      return `Ignored: comment ${String(event.commentId)} on ${where} isn't human input.`;
+    }
+  }
+  if (fromApp && !input && view.labels.includes(NEEDS_HUMAN)) {
+    return `Ignored: ${where} waits for a human (${NEEDS_HUMAN}).`;
+  }
+  return undefined;
+}
+
+/**
+ * 👀 on what the factory took on: every piece of human input since the last successful run that
+ * has none yet, or the subject for a human's label that starts a task.
+ */
+export async function acknowledge(
+  event: Event,
+  view: SubjectView,
+  target: GitHub,
+  appLogin: string,
+): Promise<void> {
+  if (isInputEvent(event)) {
+    for (const nodeId of unacknowledged(parseMarker(view.status?.body), view.snapshot))
+      await target.addEyes(nodeId);
+  } else if (
+    event.actor !== appLogin &&
+    event.action === "labeled" &&
+    ROUTES.some((r) => matches(r.when, event, view, false))
+  ) {
+    await target.addEyes(view.snapshot.subject.nodeId);
+  }
 }
 
 /** A ticket with an `agent` or `agent:` label, or a PR from an `agent/<n>` branch. */

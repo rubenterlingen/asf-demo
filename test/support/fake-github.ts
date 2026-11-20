@@ -45,6 +45,8 @@ export type Subject = {
   kind: "ticket" | "pr";
   nodeId: string;
   headRef?: string;
+  /** A PR whose head branch is in a fork. */
+  fromFork?: boolean;
   lastEditedAt: string | null;
   editor: string | null;
   labels: string[];
@@ -75,6 +77,10 @@ export class FakeGitHub {
   /** Roles per login, as GitHub's collaborator permission endpoint reports them. */
   readonly roles = new Map<string, string>();
   readonly dispatches: Dispatch[] = [];
+  /** The writes made, in order, as `<what> <target>`: for checking what happened before what. */
+  readonly writes: string[] = [];
+  /** The repos each installation token was made for, by name. */
+  private readonly tokenRepos = new Map<string, string[]>();
   readonly workflowRuns: WorkflowRun[] = [];
   /** Installation tokens the fake handed out; `false` once expired or revoked. */
   readonly tokens = new Map<string, boolean>();
@@ -219,7 +225,7 @@ export class FakeGitHub {
     let reply: { status: number; body?: unknown };
     if (credential.split(".").length === 3) {
       reply = verifyJwt(credential)
-        ? this.routeApp(method, path)
+        ? this.routeApp(method, path, body)
         : { status: 401, body: { message: "Bad JWT" } };
     } else if (credential === DISPATCH_TOKEN || this.tokens.get(credential)) {
       reply = this.route(method, path, credential, body);
@@ -230,14 +236,18 @@ export class FakeGitHub {
   }
 
   /** Calls made as the App itself, with a JWT. */
-  private routeApp(method: string, path: string): { status: number; body?: unknown } {
+  private routeApp(method: string, path: string, body: unknown): { status: number; body?: unknown } {
     if (method === "GET" && path === "/app") return { status: 200, body: { slug: APP_SLUG } };
-    if (method === "GET" && path === `/repos/${this.repo}/installation`) {
+    if (
+      method === "GET" &&
+      (path === `/repos/${this.repo}/installation` || path === `/repos/${ASF_REPO}/installation`)
+    ) {
       return { status: 200, body: { id: INSTALLATION_ID } };
     }
     if (method === "POST" && path === `/app/installations/${String(INSTALLATION_ID)}/access_tokens`) {
       const token = `ghs_${String(this.tokens.size + 1)}`;
       this.tokens.set(token, true);
+      this.tokenRepos.set(token, (body as { repositories?: string[] } | undefined)?.repositories ?? []);
       return { status: 201, body: { token, expires_at: this.now() } };
     }
     return { status: 404, body: { message: `No fake for ${method} ${path} as the App` } };
@@ -270,8 +280,11 @@ export class FakeGitHub {
         : { status: 404, body: { message: "Not Found" } };
     }
     if (method === "POST" && (match = /^\/repos\/([^/]+\/[^/]+)\/dispatches$/.exec(path))) {
-      if (token !== DISPATCH_TOKEN) return { status: 403, body: { message: "Wrong token" } };
-      this.dispatches.push({ repo: match[1] ?? "", ...(body as Omit<Dispatch, "repo">) });
+      const repo = match[1] ?? "";
+      const appToken = this.tokenRepos.get(token)?.includes(repo.split("/")[1] ?? "") ?? false;
+      if (token !== DISPATCH_TOKEN && !appToken) return { status: 403, body: { message: "Wrong token" } };
+      this.dispatches.push({ repo, ...(body as Omit<Dispatch, "repo">) });
+      this.writes.push(`dispatch ${repo}`);
       return { status: 204 };
     }
     if (path.startsWith(`/repos/${ASF_REPO}/actions/`)) {
@@ -435,6 +448,7 @@ export class FakeGitHub {
         if (!target.reactions.some((r) => r.content === "EYES" && r.by === viewer)) {
           target.reactions.push({ content: "EYES", by: viewer });
         }
+        this.writes.push(`eyes ${String(variables.id)}`);
         return { data: { addReaction: { clientMutationId: null } } };
       }
       default:
@@ -496,7 +510,9 @@ class GraphView {
       lastEditedAt: subject.lastEditedAt,
       editor: subject.editor ? { login: subject.editor.replace(/\[bot\]$/, "") } : null,
       reactionGroups: this.groups(subject.reactions),
-      ...(subject.kind === "pr" ? { headRefName: subject.headRef } : {}),
+      ...(subject.kind === "pr"
+        ? { headRefName: subject.headRef, isCrossRepository: subject.fromFork ?? false }
+        : {}),
       comments: this.page(subject.comments, undefined, this.comment),
       ...(subject.kind === "pr" ? { reviews: this.page(subject.reviews, undefined, this.review) } : {}),
     };
