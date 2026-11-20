@@ -1,0 +1,20 @@
+name: Dispatch
+
+# Stub: the router (#3) replaces this job. On main early, so it can be run by hand on a branch.
+on:
+  repository_dispatch:
+    types: [asf]
+  workflow_dispatch:
+    inputs:
+      payload:
+        description: The same JSON as a repository_dispatch client_payload.
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  route:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "The router isn't built yet."
