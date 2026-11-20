@@ -1,0 +1,33 @@
+name: Smoke
+
+# Run by hand: proves the base works against one ticket or PR, end to end.
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: The target repo, as owner/name.
+        required: true
+        default: rubenterlingen/portfolio
+      number:
+        description: A ticket or PR number in that repo.
+        required: true
+
+permissions:
+  contents: write # the input-pending repository_dispatch
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/run
+        with:
+          task: smoke
+          prompt-file: tasks/smoke/prompt.md
+          repo: ${{ inputs.repo }}
+          number: ${{ inputs.number }}
+          interruptible: false
+          app-client-id: ${{ vars.ASF_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.ASF_APP_PRIVATE_KEY }}
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
