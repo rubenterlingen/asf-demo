@@ -53,16 +53,10 @@ export async function route(event: Event, router: RouterContext): Promise<string
 
   const runs = marker.runs[task] ?? 0;
   if (runs >= CHAIN_LIMIT && !hasNewInput(marker.input, view.snapshot)) {
-    const reason = `stopped after ${String(runs)} runs without human input: waiting for a human`;
     await target.addLabel(event.subject, NEEDS_HUMAN);
-    if (view.status) {
-      await target.updateComment(
-        event.subject.repo,
-        view.status.id,
-        stopStatus(view.status.body, task, reason),
-      );
-    }
-    return `Stopped: ${task} on ${where} ${reason}.`;
+    if (view.status)
+      await target.updateComment(event.subject.repo, view.status.id, stopStatus(view.status.body, runs));
+    return `Stopped: ${task} on ${where} after ${String(runs)} runs without human input.`;
   }
 
   // A comment response that hands off to a work task finishes its own run.
@@ -174,8 +168,7 @@ async function runningTasks(
     const [task, subject] = run.title.split(" · ");
     if (subject !== where || !task || !isTask(task)) continue;
     const id = String(run.id);
-    const ended =
-      marker.current?.runId !== id && (view.status?.body.includes(`/actions/runs/${id})`) ?? false);
+    const ended = marker.current?.runId !== id && marker.started === id;
     if (!ended) runs.push({ id: run.id, task });
   }
   return runs.sort((a, b) => Number(TASKS[a.task].interruptible) - Number(TASKS[b.task].interruptible));

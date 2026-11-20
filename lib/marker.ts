@@ -16,6 +16,8 @@ export type Marker = {
   handled: Seen;
   /** The task running now, so the router knows what to restart. */
   current: { task: string; runId: string } | null;
+  /** The run that began last: once it isn't `current`, the router knows it has ended. */
+  started: string | null;
   /** Runs per task since the last human input. */
   runs: Record<string, number>;
 };
@@ -53,7 +55,7 @@ export const markerText = (body: string): string => body.slice(Math.max(0, body.
 const nothingSeen = (): Seen => ({ body: null, comments: {}, reviews: {}, reviewComments: {} });
 
 function emptyMarker(): Marker {
-  return { v: 1, input: nothingSeen(), handled: nothingSeen(), current: null, runs: {} };
+  return { v: 1, input: nothingSeen(), handled: nothingSeen(), current: null, started: null, runs: {} };
 }
 
 /** Reads the marker from a status comment. A missing, broken or unknown one reads as empty. */
@@ -139,7 +141,7 @@ export function startRun(
   const input = see(marker.input, now);
   const sinceHandled = compare(marker.handled, now);
   return {
-    marker: { ...marker, input, current: { task: run.task, runId: run.runId }, runs },
+    marker: { ...marker, input, current: { task: run.task, runId: run.runId }, started: run.runId, runs },
     // The subject's 👀 can also be for a label, which the marker doesn't track.
     toHandle: [...new Set([...sinceHandled.withEyes, ...(now.subject.eyes ? [now.subject.nodeId] : [])])],
     input,
