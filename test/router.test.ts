@@ -228,10 +228,10 @@ test("the chain guard stops a task's 4th run without human input, until a human 
     comment_id: world.gh.comment(7, "ruben", "Try once more.").id,
   });
 
-  assert.match(stopped.output, /Stopped: smoke on .*#7 stopped after 3 runs without human input/);
+  assert.match(stopped.output, /Stopped: smoke on .*#7 after 3 runs without human input/);
   assert.match(
     status,
-    /^\*\*ASF\*\* · `smoke` · ⛔ stopped after 3 runs without human input: waiting for a human\n\n<!-- asf-status \{"v":1,.*"runs":\{"smoke":3\}\} -->$/s,
+    /^🤖 ASF paused after 3 runs without your input\. Reply to continue\.\n\n<!-- asf-status \{"v":1,.*"runs":\{"smoke":3\}.*\} -->$/s,
   );
   assert.match(blocked.output, /Ignored: .*#7 waits for a human \(needs-human\)/);
   assert.match(human.output, /Started comment-response/);

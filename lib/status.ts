@@ -1,7 +1,7 @@
 // The status comment and the labels around a run: begin() before the agent, end() after it.
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
-import type { GitHub, SubjectView } from "./github.ts";
+import { GitHubError, type GitHub, type SubjectView } from "./github.ts";
 import {
   finishRun,
   markerText,
@@ -12,13 +12,13 @@ import {
   type Seen,
 } from "./marker.ts";
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
+import { phrases } from "./tasks.ts";
 
 export type Run = {
   task: string;
   subject: SubjectRef;
   interruptible: boolean;
   runId: string;
-  runUrl: string;
 };
 
 export type Result = "success" | "failed" | "cancelled";
@@ -40,37 +40,46 @@ const WORKING = "agent:working";
 export const INPUT_PENDING = "agent:input-pending";
 
 /**
- * A status comment that says `task` stopped for `reason`, with the marker exactly as it was: for a
- * run that never started, so the marker has nothing to record.
+ * A status comment that says the chain guard paused the factory after `runs` runs, with the marker
+ * exactly as it was: no run started, so the marker has nothing to record.
  */
-export function stopStatus(body: string, task: string, reason: string): string {
-  return `**ASF** · \`${task}\` · ⛔ ${reason}\n\n${markerText(body)}`;
+export function stopStatus(body: string, runs: number): string {
+  return `🤖 ASF paused after ${String(runs)} runs without your input. Reply to continue.\n\n${markerText(body)}`;
 }
 
-const statusLine = (run: Run, state: string) => `**ASF** · \`${run.task}\` · ${state} · [run](${run.runUrl})`;
+/** The status comment's visible line, in the agent's voice. It links no run: people in a target repo can't open them. */
+function statusLine(task: string, result: Result | "running" | undefined): string {
+  const { doing, done } = phrases(task);
+  switch (result) {
+    case "running":
+      return `🤖 ASF is ${doing}…`;
+    case "success":
+      return `🤖 ASF ${done}.`;
+    case "failed":
+      return `🤖 ASF couldn't finish ${doing}.`;
+    default:
+      return `🤖 ASF stopped ${doing}.`;
+  }
+}
 
 export async function begin(run: Run, gh: GitHub, view: SubjectView, stateFile: string): Promise<void> {
   const { marker, toHandle, input, changes } = startRun(parseMarker(view.status?.body), view.snapshot, run);
-  const body = renderStatus(statusLine(run, "🟡 running"), marker);
+  const body = renderStatus(statusLine(run.task, "running"), marker);
 
+  // Below newer comments, an edit goes unseen: post it again at the bottom, where people read.
   let statusCommentId: number;
-  if (view.status) {
+  if (view.status?.last) {
     statusCommentId = view.status.id;
     await gh.updateComment(run.subject.repo, statusCommentId, body);
   } else {
     statusCommentId = await gh.createComment(run.subject, body);
+    if (view.status) await gh.deleteComment(run.subject.repo, view.status.id);
   }
   const state: State = { kind: view.kind, statusCommentId, toHandle, input, changes };
   await writeFile(stateFile, JSON.stringify(state));
 
   if (!run.interruptible) await gh.addLabel(run.subject, WORKING);
 }
-
-const OUTCOMES: Record<Result, string> = {
-  success: "✅ done",
-  failed: "❌ failed",
-  cancelled: "⏹ cancelled",
-};
 
 export type EndOptions = {
   gh: GitHub;
@@ -109,7 +118,13 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
     (await attempt(async () => (await gh.labels(run.subject)).includes(INPUT_PENDING), false));
 
   await attempt(async () => {
-    const before = parseMarker(await gh.readComment(run.subject.repo, state.statusCommentId));
+    // A newer run that moved the status comment to the bottom deleted this one, and owns the status now.
+    const text = await gh.readComment(run.subject.repo, state.statusCommentId).catch((error: unknown) => {
+      if (error instanceof GitHubError && error.status === 404) return undefined;
+      throw error;
+    });
+    if (text === undefined) return;
+    const before = parseMarker(text);
     const marker = finishRun(before, {
       runId: run.runId,
       succeeded: result === "success",
@@ -117,8 +132,8 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
     });
     // A run that started after this one (a work run cancels a comment response) owns the comment now.
     if (!marker) return;
-    const line = statusLine(run, result ? OUTCOMES[result] : "⏹ stopped before the agent finished");
-    const visible = pending ? `${line}\n\nPicking up the input that came in during this run.` : line;
+    const line = statusLine(run.task, result);
+    const visible = pending ? `${line} It will pick up what you wrote meanwhile.` : line;
     await gh.updateComment(run.subject.repo, state.statusCommentId, renderStatus(visible, marker));
   });
 

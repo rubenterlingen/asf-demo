@@ -15,8 +15,8 @@ export type SubjectView = {
   fromFork: boolean;
   /** The human input on the subject. */
   snapshot: Snapshot;
-  /** The status comment the App wrote earlier, if any. */
-  status: { id: number; body: string } | undefined;
+  /** The status comment the App wrote earlier, if any; `last` when no comment came after it. */
+  status: { id: number; body: string; last: boolean } | undefined;
 };
 
 export class GitHubError extends Error {
@@ -203,7 +203,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
 
       const comments = await readComments(subject);
       const { reviews, reviewComments } = await readReviews(subject);
-      const status = comments.find((c) => c.viewerDidAuthor && isStatusComment(c.body));
+      const status = comments.findLast((c) => c.viewerDidAuthor && isStatusComment(c.body));
       return {
         kind: subject.__typename === "PullRequest" ? "pr" : "ticket",
         open: subject.state === "OPEN",
@@ -222,7 +222,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
           reviews: await humanInput(reviews),
           reviewComments: await humanInput(reviewComments),
         },
-        status: status && { id: status.databaseId, body: status.body },
+        status: status && { id: status.databaseId, body: status.body, last: comments.at(-1) === status },
       };
     },
 
@@ -241,6 +241,10 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
 
     async updateComment(repo: TargetRepo, id: number, body: string): Promise<void> {
       await call("PATCH", `/repos/${repoPath(repo)}/issues/comments/${String(id)}`, { body });
+    },
+
+    async deleteComment(repo: TargetRepo, id: number): Promise<void> {
+      await call("DELETE", `/repos/${repoPath(repo)}/issues/comments/${String(id)}`);
     },
 
     async labels(subject: SubjectRef): Promise<string[]> {

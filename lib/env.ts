@@ -28,7 +28,6 @@ export function readRun(): Run {
     subject: { repo: parseRepo(required("ASF_REPO")), number: Number(required("ASF_NUMBER")) },
     interruptible: interruptible === "true",
     runId,
-    runUrl: `${required("GITHUB_SERVER_URL")}/${required("GITHUB_REPOSITORY")}/actions/runs/${runId}`,
   };
 }
 

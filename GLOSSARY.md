@@ -42,7 +42,7 @@ A point where work stops until a human approves it: the plan before implementati
 _Avoid_: approval step, checkpoint
 
 **Status comment**:
-The factory's one comment on a ticket or PR, edited in place, showing its current state.
+The factory's one comment on a ticket or PR, showing its current state in its own voice. It's edited in place, or posted again below newer comments so people see it.
 _Avoid_: bot comment, progress comment
 
 **Human input**:

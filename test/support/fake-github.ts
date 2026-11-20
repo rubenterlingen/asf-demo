@@ -295,6 +295,11 @@ export class FakeGitHub {
     if ((match = new RegExp(`^${repo}/issues/comments/(\\d+)$`).exec(path))) {
       const comment = this.findComment(Number(match[1]));
       if (!comment) return { status: 404, body: {} };
+      if (method === "DELETE") {
+        for (const subject of this.subjects.values())
+          subject.comments = subject.comments.filter((c) => c !== comment);
+        return { status: 204 };
+      }
       if (method === "PATCH") {
         comment.body = (body as { body: string }).body;
         comment.updatedAt = this.now();

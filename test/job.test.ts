@@ -41,7 +41,12 @@ test("a ticket run works on agent/<n>, reports done and marks the input it handl
   );
 
   const status = world.gh.statusComment(7);
-  assert.match(status?.body ?? "", /`implement` · ✅ done · \[run\]\(.*\/actions\/runs\/9001\)/);
+  assert.match(status?.body ?? "", /^🤖 ASF implemented this ticket\.\n/);
+  assert.doesNotMatch(
+    status?.body ?? "",
+    /actions\/runs/,
+    "people in a target repo can't open asf-demo's runs",
+  );
   assert.deepEqual(marker(status?.body).runs, { implement: 1 });
   assert.equal(marker(status?.body).current, null);
   assert.deepEqual(input.reactions, [{ content: "ROCKET", by: BOT_LOGIN }]);
@@ -75,7 +80,7 @@ test("without the completion signal the run fails and the input keeps its 👀",
   assert.equal(run.code, 1);
   assert.match(run.output, /never emitted the completion signal \(3 iterations\)/);
   assert.equal(end.code, 0, end.output);
-  assert.match(world.gh.statusComment(7)?.body ?? "", /❌ failed/);
+  assert.match(world.gh.statusComment(7)?.body ?? "", /^🤖 ASF couldn't finish implementing this ticket\./);
   assert.deepEqual(input.reactions, [{ content: "EYES", by: BOT_LOGIN }]);
   assert.deepEqual(world.gh.subject(7).labels, []);
 });
@@ -91,7 +96,7 @@ test("a cancelled run reports cancelled, uploads its log and removes agent:worki
 
   assert.equal(run.code, 1);
   assert.equal(end.code, 0, end.output);
-  assert.match(world.gh.statusComment(7)?.body ?? "", /⏹ cancelled/);
+  assert.match(world.gh.statusComment(7)?.body ?? "", /^🤖 ASF stopped implementing this ticket\./);
   assert.notEqual(job.uploadedLog(), undefined);
   assert.deepEqual(world.gh.subject(7).labels, []);
 });
@@ -124,7 +129,7 @@ test("input that came in during the run is dispatched as one comment response", 
       },
     },
   ]);
-  assert.match(world.gh.statusComment(7)?.body ?? "", /Picking up the input that came in during this run/);
+  assert.match(world.gh.statusComment(7)?.body ?? "", /It will pick up what you wrote meanwhile\./);
 });
 
 test("runs add up per task until human input resets them", async () => {
@@ -184,11 +189,14 @@ test("a run that ends after a newer one started leaves the newer one's status al
   const newer = world.job({ number: 7 });
 
   await older.begin();
+  world.gh.comment(7, "ruben", "In between.");
   await newer.begin();
   await older.run();
-  await older.end();
+  const end = await older.end();
 
-  assert.match(world.gh.statusComment(7)?.body ?? "", /`implement` · 🟡 running/);
+  assert.equal(end.code, 0, "the newer run moved the status comment; the older one lets it be");
+
+  assert.match(world.gh.statusComment(7)?.body ?? "", /^🤖 ASF is implementing this ticket…/);
   assert.deepEqual(marker(world.gh.statusComment(7)?.body).current, {
     task: "implement",
     runId: newer.runId,
@@ -287,7 +295,7 @@ test("the cleanup creates its own token, so it still works once the run's token 
   const end = await job.end();
 
   assert.equal(end.code, 0, end.output);
-  assert.match(world.gh.statusComment(7)?.body ?? "", /✅ done/);
+  assert.match(world.gh.statusComment(7)?.body ?? "", /^🤖 ASF implemented this ticket\./);
   assert.deepEqual(world.gh.subject(7).labels, []);
   assert.equal([...world.gh.tokens.values()].includes(true), false, "the cleanup revokes its token");
 });
@@ -427,5 +435,31 @@ test("with ASF_AGENT=copilot a task runs on Copilot CLI, with the same prompt, s
     readFileSync(join(job.home, ".copilot/copilot-instructions.md"), "utf8"),
     /docs\/agents\/issue-tracker\.md/,
   );
-  assert.match(world.gh.statusComment(7)?.body ?? "", /✅ done/);
+  assert.match(world.gh.statusComment(7)?.body ?? "", /^🤖 ASF implemented this ticket\./);
+});
+
+test("a status comment that's no longer last moves to the bottom with its marker; one that is stays", async () => {
+  world.gh.addSubject(7, "ticket");
+  await world.job({ number: 7 }).all();
+  const first = world.gh.statusComment(7);
+  await world.job({ number: 7 }).all();
+  assert.equal(world.gh.statusComment(7)?.id, first?.id, "still the last comment: edited in place");
+
+  world.gh.comment(7, "ruben", "One more thing.");
+  await world.job({ number: 7, task: "comment-response", interruptible: true }).all();
+
+  const comments = world.gh.subject(7).comments;
+  const statuses = comments.filter((c) => c.author === BOT_LOGIN);
+  assert.equal(statuses.length, 1, "the old status comment is gone");
+  assert.equal(comments.at(-1)?.id, statuses[0]?.id, "the status comment is last");
+  assert.match(statuses[0]?.body ?? "", /^🤖 ASF replied\./);
+  assert.deepEqual(marker(statuses[0]?.body).runs, { "comment-response": 1 });
+});
+
+test("a task without its own phrases falls back to its name", async () => {
+  world.gh.addSubject(7, "ticket");
+
+  await world.job({ number: 7, task: "review" }).all();
+
+  assert.match(world.gh.statusComment(7)?.body ?? "", /^🤖 ASF finished review\./);
 });
