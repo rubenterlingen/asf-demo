@@ -6,6 +6,9 @@ import { repoPath } from "./subject.ts";
 
 export type SubjectView = {
   kind: Kind;
+  /** False for a closed ticket and a closed or merged PR. */
+  open: boolean;
+  labels: string[];
   /** A PR's head branch. */
   headRef: string | undefined;
   /** The human input on the subject. */
@@ -141,7 +144,30 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     return { reviews, reviewComments };
   }
 
-  return {
+  /** Per login, whether it may direct the factory on a repo: triage or higher. */
+  const roles = new Map<string, Promise<boolean>>();
+
+  const client = {
+    /** Whether `login` may direct the factory on `repo`: triage or higher. */
+    mayDirect(repo: TargetRepo, login: string): Promise<boolean> {
+      const key = `${repoPath(repo)} ${login}`;
+      let allowed = roles.get(key);
+      if (!allowed) {
+        allowed = call<{ role_name: string }>(
+          "GET",
+          `/repos/${repoPath(repo)}/collaborators/${encodeURIComponent(login)}/permission`,
+        ).then(
+          (r) => DIRECTING_ROLES.has(r.role_name),
+          (error: unknown) => {
+            if (error instanceof GitHubError && error.status === 404) return false;
+            throw error;
+          },
+        );
+        roles.set(key, allowed);
+      }
+      return allowed;
+    },
+
     async readSubject(ref: SubjectRef): Promise<SubjectView> {
       const data = await graphql<{ repository: { issueOrPullRequest: SubjectNode | null } }>(SUBJECT_QUERY, {
         owner: ref.repo.owner,
@@ -151,26 +177,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       const subject = data.repository.issueOrPullRequest;
       if (!subject) throw new GitHubError(`${repoPath(ref.repo)}#${String(ref.number)} doesn't exist`, 404);
 
-      const roles = new Map<string, boolean>();
-      const mayDirect = async (login: string | undefined): Promise<boolean> => {
-        if (!login) return false;
-        let allowed = roles.get(login);
-        if (allowed === undefined) {
-          const role = await call<{ role_name: string }>(
-            "GET",
-            `/repos/${repoPath(ref.repo)}/collaborators/${encodeURIComponent(login)}/permission`,
-          ).then(
-            (r) => r.role_name,
-            (error: unknown) => {
-              if (error instanceof GitHubError && error.status === 404) return "none";
-              throw error;
-            },
-          );
-          allowed = DIRECTING_ROLES.has(role);
-          roles.set(login, allowed);
-        }
-        return allowed;
-      };
+      const mayDirect = (login: string | undefined) => (login ? client.mayDirect(ref.repo, login) : false);
       const humanInput = async (nodes: InputNode[]): Promise<Input[]> => {
         const inputs: Input[] = [];
         for (const node of nodes) {
@@ -191,6 +198,8 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       const status = comments.find((c) => c.viewerDidAuthor && isStatusComment(c.body));
       return {
         kind: subject.__typename === "PullRequest" ? "pr" : "ticket",
+        open: subject.state === "OPEN",
+        labels: subject.labels.nodes.map((label) => label.name),
         headRef: subject.headRefName,
         snapshot: {
           subject: {
@@ -243,6 +252,11 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       }
     },
 
+    /** Puts the App's 👀 on a comment, review or subject. */
+    async addEyes(nodeId: string): Promise<void> {
+      await graphql(EYES_MUTATION, { id: nodeId });
+    },
+
     /** Replaces the App's 👀 on a comment, review or subject with 🚀. */
     async swapEyesForRocket(nodeId: string): Promise<void> {
       await graphql(SWAP_MUTATION, { id: nodeId });
@@ -256,7 +270,32 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     async revokeToken(): Promise<void> {
       await call("DELETE", "/installation/token");
     },
+
+    /** The workflow runs in `repo` that haven't completed, among its latest 100. */
+    async activeRuns(repo: string): Promise<{ id: number; title: string }[]> {
+      const { workflow_runs } = await call<{
+        workflow_runs: { id: number; display_title: string; status: string }[];
+      }>("GET", `/repos/${repo}/actions/runs?per_page=100`);
+      return workflow_runs
+        .filter((run) => run.status !== "completed")
+        .map((run) => ({ id: run.id, title: run.display_title }));
+    },
+
+    /** Starts `.github/workflows/<file>` in `repo` on `ref`. */
+    async startWorkflow(
+      repo: string,
+      file: string,
+      ref: string,
+      inputs: Record<string, string>,
+    ): Promise<void> {
+      await call("POST", `/repos/${repo}/actions/workflows/${file}/dispatches`, { ref, inputs });
+    },
+
+    async cancelRun(repo: string, id: number): Promise<void> {
+      await call("POST", `/repos/${repo}/actions/runs/${String(id)}/cancel`);
+    },
   };
+  return client;
 }
 
 type Page<T> = { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: T[] };
@@ -275,6 +314,8 @@ type SubjectNode = Reactions & {
   __typename: "Issue" | "PullRequest";
   id: string;
   url: string;
+  state: "OPEN" | "CLOSED" | "MERGED";
+  labels: { nodes: { name: string }[] };
   headRefName?: string;
   lastEditedAt: string | null;
   editor: { login: string } | null;
@@ -290,7 +331,8 @@ const INPUT =
   "id databaseId url updatedAt viewerDidAuthor author { login } reactionGroups { content viewerHasReacted }";
 const COMMENTS = `${PAGE} nodes { ${INPUT} body }`;
 const REVIEWS = `${PAGE} nodes { ${INPUT} comments(first: 100) { ${PAGE} nodes { ${INPUT} } } }`;
-const SUBJECT = "id url lastEditedAt editor { login } reactionGroups { content viewerHasReacted }";
+const SUBJECT =
+  "id url state labels(first: 100) { nodes { name } } lastEditedAt editor { login } reactionGroups { content viewerHasReacted }";
 
 const SUBJECT_QUERY = `query AsfSubject($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -316,6 +358,10 @@ const MORE_REVIEWS = `query AsfMoreReviews($id: ID!, $after: String!) {
 
 const MORE_REVIEW_COMMENTS = `query AsfMoreReviewComments($id: ID!, $after: String!) {
   node(id: $id) { ... on PullRequestReview { comments(first: 100, after: $after) { ${PAGE} nodes { ${INPUT} } } } }
+}`;
+
+const EYES_MUTATION = `mutation AsfAddEyes($id: ID!) {
+  addReaction(input: { subjectId: $id, content: EYES }) { clientMutationId }
 }`;
 
 const SWAP_MUTATION = `mutation AsfSwapReaction($id: ID!) {

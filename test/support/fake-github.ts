@@ -1,12 +1,17 @@
 // A local HTTP server that answers the REST and GraphQL calls ASF makes, from in-memory state.
 // Tests set up tickets and PRs on it, run a job against it, and read the result off it.
 import { createVerify, generateKeyPairSync } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { join, resolve } from "node:path";
 
 export const CLIENT_ID = "Iv23liFakeClientId";
 export const INSTALLATION_ID = 77;
 export const DISPATCH_TOKEN = "dispatch-token";
+/** The repo ASF runs in, where its workflows run. */
+export const ASF_REPO = "rubenterlingen/asf-demo";
+const WORKFLOWS = resolve(import.meta.dirname, "../../.github/workflows");
 
 /** The App's key pair: tests hand the private key to ASF, the fake checks JWTs with the public one. */
 export const APP_KEYS = generateKeyPairSync("rsa", {
@@ -41,6 +46,7 @@ export type Subject = {
   lastEditedAt: string | null;
   editor: string | null;
   labels: string[];
+  state: "OPEN" | "CLOSED" | "MERGED";
   reactions: Reaction[];
   comments: Comment[];
   reviews: Review[];
@@ -48,11 +54,25 @@ export type Subject = {
 
 export type Dispatch = { repo: string; event_type: string; client_payload: Record<string, unknown> };
 
+/** A run of one of ASF's workflows, started with workflow_dispatch. */
+export type WorkflowRun = {
+  id: number;
+  workflow: string;
+  ref: string;
+  inputs: Record<string, string>;
+  /** The workflow's run-name, with its inputs filled in. */
+  title: string;
+  group: string;
+  status: "queued" | "pending" | "in_progress" | "completed";
+  conclusion: "cancelled" | null;
+};
+
 export class FakeGitHub {
   readonly subjects = new Map<number, Subject>();
   /** Roles per login, as GitHub's collaborator permission endpoint reports them. */
   readonly roles = new Map<string, string>();
   readonly dispatches: Dispatch[] = [];
+  readonly workflowRuns: WorkflowRun[] = [];
   /** Installation tokens the fake handed out; `false` once expired or revoked. */
   readonly tokens = new Map<string, boolean>();
   url = "";
@@ -98,6 +118,7 @@ export class FakeGitHub {
       lastEditedAt: null,
       editor: null,
       labels: [],
+      state: "OPEN",
       reactions: [],
       comments: [],
       reviews: [],
@@ -243,6 +264,11 @@ export class FakeGitHub {
       this.dispatches.push({ repo: match[1] ?? "", ...(body as Omit<Dispatch, "repo">) });
       return { status: 204 };
     }
+    if (path.startsWith(`/repos/${ASF_REPO}/actions/`)) {
+      return token === DISPATCH_TOKEN
+        ? this.actions(method, path.slice(`/repos/${ASF_REPO}/actions`.length), body)
+        : { status: 403, body: { message: "Resource not accessible by integration" } };
+    }
     if ((match = new RegExp(`^${repo}/issues/comments/(\\d+)$`).exec(path))) {
       const comment = this.findComment(Number(match[1]));
       if (!comment) return { status: 404, body: {} };
@@ -271,6 +297,78 @@ export class FakeGitHub {
       return { status: 200, body: subject.labels.map((label) => ({ name: label })) };
     }
     return { status: 404, body: { message: `No fake for ${method} ${path}` } };
+  }
+
+  /** The Actions API of ASF's own repo, as GITHUB_TOKEN sees it. */
+  private actions(method: string, path: string, body: unknown): { status: number; body?: unknown } {
+    let match: RegExpExecArray | null;
+    if (method === "POST" && (match = /^\/workflows\/([\w-]+\.yml)\/dispatches$/.exec(path))) {
+      const { ref, inputs } = body as { ref: string; inputs: Record<string, string> };
+      return this.startWorkflow(match[1] ?? "", ref, inputs);
+    }
+    if (method === "GET" && path === "/runs") {
+      const runs = [...this.workflowRuns].reverse().map((run) => ({
+        id: run.id,
+        path: `.github/workflows/${run.workflow}`,
+        display_title: run.title,
+        status: run.status,
+        conclusion: run.conclusion,
+      }));
+      return { status: 200, body: { total_count: runs.length, workflow_runs: runs } };
+    }
+    if (method === "POST" && (match = /^\/runs\/(\d+)\/cancel$/.exec(path))) {
+      const run = this.workflowRuns.find((r) => r.id === Number(match?.[1]));
+      if (!run) return { status: 404, body: {} };
+      if (run.status === "completed")
+        return { status: 409, body: { message: "Cannot cancel a completed run" } };
+      this.finish(run);
+      return { status: 202, body: {} };
+    }
+    return { status: 404, body: { message: `No fake for ${method} actions${path}` } };
+  }
+
+  /**
+   * Starts a workflow the way GitHub does, from its real file: its run-name and its workflow-level
+   * concurrency, where cancel-in-progress cancels the group's other runs, and otherwise a new run
+   * waits as the group's one pending run.
+   */
+  private startWorkflow(file: string, ref: string, inputs: Record<string, string>) {
+    const path = join(WORKFLOWS, file);
+    if (!existsSync(path)) return { status: 404, body: { message: "Not Found" } };
+    const yaml = readFileSync(path, "utf8");
+    if (!/^ {2}workflow_dispatch:/m.test(yaml)) {
+      return { status: 422, body: { message: "Workflow does not have 'workflow_dispatch' trigger" } };
+    }
+    const fill = (text: string) =>
+      text.replace(/\$\{\{\s*inputs\.([\w-]+)\s*\}\}/g, (_, name: string) => inputs[name] ?? "");
+    const title = fill(/^run-name: (.+)$/m.exec(yaml)?.[1] ?? file);
+    const group = fill(/^concurrency:\n {2}group: (.+)$/m.exec(yaml)?.[1] ?? "");
+    const cancel = /^concurrency:\n.*\n {2}cancel-in-progress: true$/m.test(yaml);
+
+    const run: WorkflowRun = {
+      id: 7000 + this.workflowRuns.length + 1,
+      workflow: file,
+      ref,
+      inputs,
+      title,
+      group,
+      status: "queued",
+      conclusion: null,
+    };
+    const others = group
+      ? this.workflowRuns.filter((r) => r.group === group && r.status !== "completed")
+      : [];
+    for (const other of others) {
+      if (cancel || other.status === "pending") this.finish(other);
+      else run.status = "pending";
+    }
+    this.workflowRuns.push(run);
+    return { status: 204 };
+  }
+
+  private finish(run: WorkflowRun): void {
+    run.status = "completed";
+    run.conclusion = "cancelled";
   }
 
   private graphql(body: unknown, viewer: string): unknown {
@@ -319,6 +417,14 @@ export class FakeGitHub {
         return {
           data: { removeReaction: { clientMutationId: null }, addReaction: { clientMutationId: null } },
         };
+      }
+      case "AsfAddEyes": {
+        const target = this.findReactable(variables.id as string);
+        if (!target) return { errors: [{ message: `Could not resolve '${String(variables.id)}'` }] };
+        if (!target.reactions.some((r) => r.content === "EYES" && r.by === viewer)) {
+          target.reactions.push({ content: "EYES", by: viewer });
+        }
+        return { data: { addReaction: { clientMutationId: null } } };
       }
       default:
         return { errors: [{ message: `Unknown operation ${String(operation)}` }] };
@@ -370,6 +476,8 @@ class GraphView {
       __typename: subject.kind === "pr" ? "PullRequest" : "Issue",
       id: subject.nodeId,
       url: subject.url,
+      state: subject.state,
+      labels: { nodes: subject.labels.map((name) => ({ name })) },
       lastEditedAt: subject.lastEditedAt,
       editor: subject.editor ? { login: subject.editor.replace(/\[bot\]$/, "") } : null,
       reactionGroups: this.groups(subject.reactions),

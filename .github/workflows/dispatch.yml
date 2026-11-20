@@ -1,9 +1,16 @@
 name: Dispatch
 
-# Stub: the router (#3) replaces this job. On main early, so it can be run by hand on a branch.
+# The router (#3): every event from a target repo either starts the right task or ends here.
+# Its logic is in lib/router.ts; this file only wires it up.
+run-name: >-
+  route · ${{ fromJSON(inputs.payload || toJSON(github.event.client_payload)).event }} ·
+  ${{ fromJSON(inputs.payload || toJSON(github.event.client_payload)).repo }}#${{ fromJSON(inputs.payload || toJSON(github.event.client_payload)).number }}
+
 on:
+  # From the forwarder in a target repo, and from the base's end of a run (input-pending).
   repository_dispatch:
     types: [asf]
+  # By hand, to route on a branch: repository_dispatch only runs workflows from main.
   workflow_dispatch:
     inputs:
       payload:
@@ -11,10 +18,28 @@ on:
         required: true
 
 permissions:
+  actions: write # start and cancel task runs
   contents: read
+
+# One router at a time per subject.
+concurrency:
+  group: asf-route-${{ fromJSON(inputs.payload || toJSON(github.event.client_payload)).repo }}-${{ fromJSON(inputs.payload || toJSON(github.event.client_payload)).number }}
+  cancel-in-progress: false
 
 jobs:
   route:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - run: echo "The router isn't built yet."
+      - uses: actions/checkout@v4
+      # The router uses Node's own modules only, so it needs no npm ci.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Route
+        env:
+          ASF_EVENT: ${{ inputs.payload || toJSON(github.event.client_payload) }}
+          ASF_APP_CLIENT_ID: ${{ vars.ASF_APP_CLIENT_ID }}
+          ASF_APP_PRIVATE_KEY: ${{ secrets.ASF_APP_PRIVATE_KEY }}
+          ASF_DISPATCH_TOKEN: ${{ github.token }}
+        run: node bin/route.ts

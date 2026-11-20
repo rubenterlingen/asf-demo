@@ -31,6 +31,15 @@ export async function readState(stateFile: string): Promise<State | undefined> {
 const WORKING = "agent:working";
 const INPUT_PENDING = "agent:input-pending";
 
+/**
+ * A status comment that says `task` stopped for `reason`, with the marker exactly as it was: for a
+ * run that never started, so the marker has nothing to record.
+ */
+export function stopStatus(body: string, task: string, reason: string): string {
+  const marker = body.slice(Math.max(0, body.indexOf("<!-- asf-status ")));
+  return `**ASF** · \`${task}\` · ⛔ ${reason}\n\n${marker}`;
+}
+
 const statusLine = (run: Run, state: string) => `**ASF** · \`${run.task}\` · ${state} · [run](${run.runUrl})`;
 
 export async function begin(run: Run, gh: GitHub, view: SubjectView, stateFile: string): Promise<void> {

@@ -1,6 +1,8 @@
 name: Comment response
 
-# Stub: #5 replaces this job. On main early, so it can be run by hand on a branch.
+# Started by the router (#3) on human input, or by hand: answers it on the ticket or PR.
+run-name: comment-response · ${{ inputs.repo }}#${{ inputs.number }}
+
 on:
   workflow_dispatch:
     inputs:
@@ -11,11 +13,27 @@ on:
         description: The ticket or PR number in that repo.
         required: true
 
+# Its own group; interruptible, as lib/tasks.ts says: new input cancels the run in progress.
+concurrency:
+  group: asf-${{ inputs.repo }}-${{ inputs.number }}-respond
+  cancel-in-progress: true
+
 permissions:
-  contents: read
+  contents: write # the input-pending repository_dispatch
 
 jobs:
-  stub:
+  comment-response:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - run: echo "This task isn't built yet."
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/run
+        with:
+          task: comment-response
+          prompt-file: tasks/comment-response/prompt.md
+          repo: ${{ inputs.repo }}
+          number: ${{ inputs.number }}
+          interruptible: true
+          app-client-id: ${{ vars.ASF_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.ASF_APP_PRIVATE_KEY }}
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

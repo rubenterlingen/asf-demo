@@ -1,0 +1,134 @@
+// The router: takes one event from a target repo and either starts the right task or ends.
+import { isInputEvent, type Event } from "./event.ts";
+import type { GitHub, SubjectView } from "./github.ts";
+import { hasNewInput, parseMarker, unacknowledged, type Marker } from "./marker.ts";
+import { ROUTES } from "./routes.ts";
+import { stopStatus } from "./status.ts";
+import { describeSubject, repoPath } from "./subject.ts";
+import { isTask, TASKS, type TaskName } from "./tasks.ts";
+
+/** How often a task may run on a subject with no human input in between. */
+export const CHAIN_LIMIT = 3;
+
+const NEEDS_HUMAN = "needs-human";
+const INPUT_PENDING = "agent:input-pending";
+
+export type Router = {
+  /** The App's client for the event's target repo. */
+  target: GitHub;
+  /** A client for ASF's own repo, where the task workflows run. */
+  asf: GitHub;
+  asfRepo: string;
+  /** The ref the router runs from: tasks run from the same one. */
+  ref: string;
+  appLogin: string;
+};
+
+/** Handles one event. Returns what it did, as a line for the run's log. */
+export async function route(event: Event, router: Router): Promise<string> {
+  const { target } = router;
+  const where = describeSubject(event.subject);
+  const view = await target.readSubject(event.subject);
+
+  if (!view.open) return `Ignored: ${where} is closed.`;
+  if (!isFactorySubject(view)) return `Ignored: ${where} isn't a factory ticket or PR.`;
+
+  const fromApp = event.actor === router.appLogin;
+  const input = isInputEvent(event);
+  if (input && fromApp) return `Ignored: the App's own ${event.event} on ${where}.`;
+  if (!fromApp && !(await target.mayDirect(event.subject.repo, event.actor))) {
+    return `Ignored: ${event.actor} doesn't direct the factory on ${repoPath(event.subject.repo)}.`;
+  }
+
+  const marker = parseMarker(view.status?.body);
+  if (input) {
+    for (const nodeId of unacknowledged(marker, view.snapshot)) await target.addEyes(nodeId);
+    if (view.labels.includes(NEEDS_HUMAN)) await target.removeLabel(event.subject, NEEDS_HUMAN);
+  } else if (view.labels.includes(NEEDS_HUMAN)) {
+    return `Ignored: ${where} waits for a human (${NEEDS_HUMAN}).`;
+  }
+
+  // The run that sends input-pending is still finishing, so it would count as running.
+  const running = event.event === "input-pending" ? [] : await runningTasks(router, where, view, marker);
+  let task: TaskName | undefined;
+  if (input) {
+    const waiting = running.find((run) => !TASKS[run.task].interruptible);
+    if (waiting) {
+      await target.addLabel(event.subject, INPUT_PENDING);
+      return `Waiting: ${waiting.task} is running on ${where}, so the input waits for it (${INPUT_PENDING}).`;
+    }
+    task = running[0]?.task;
+  }
+  task ??= ROUTES.find((r) => matches(r.when, event, view, input))?.task;
+  if (!task) return `Ignored: no route for ${event.event} ${event.action ?? ""} on ${where}.`;
+
+  const runs = marker.runs[task] ?? 0;
+  if (runs >= CHAIN_LIMIT && !hasNewInput(marker.input, view.snapshot)) {
+    const reason = `stopped after ${String(runs)} runs without human input: waiting for a human`;
+    await target.addLabel(event.subject, NEEDS_HUMAN);
+    if (view.status) {
+      await target.updateComment(
+        event.subject.repo,
+        view.status.id,
+        stopStatus(view.status.body, task, reason),
+      );
+    }
+    return `Stopped: ${task} on ${where} ${reason}.`;
+  }
+
+  if (TASKS[task].group === "work") {
+    for (const run of running.filter((r) => TASKS[r.task].group === "respond")) {
+      await router.asf.cancelRun(router.asfRepo, run.id);
+    }
+  }
+  await router.asf.startWorkflow(router.asfRepo, `${task}.yml`, router.ref, {
+    repo: repoPath(event.subject.repo),
+    number: String(event.subject.number),
+  });
+  return `Started ${task} on ${where}${running.some((r) => r.task === task) ? ", in place of its run in progress" : ""}.`;
+}
+
+/** A ticket with an `agent:` label, or a PR from an `agent/<n>` branch. */
+const isFactorySubject = (view: SubjectView): boolean =>
+  view.kind === "ticket"
+    ? view.labels.some((label) => label.startsWith("agent:"))
+    : /^agent\/\d+$/.test(view.headRef ?? "");
+
+function matches(
+  when: (typeof ROUTES)[number]["when"],
+  event: Event,
+  view: SubjectView,
+  input: boolean,
+): boolean {
+  return (
+    (when.event === undefined || when.event === event.event) &&
+    (when.action === undefined || when.action === event.action) &&
+    (when.label === undefined || when.label === event.label) &&
+    (when.kind === undefined || when.kind === view.kind) &&
+    (when.input === undefined || input)
+  );
+}
+
+/**
+ * The task runs on the subject that are queued or in progress and haven't finished their work: a
+ * run's `end` happens while its job is still in progress. A run that the marker names is running;
+ * one whose link is in the status comment otherwise has ended; one that isn't there yet hasn't begun.
+ * Runs that can't wait for input come first.
+ */
+async function runningTasks(
+  router: Router,
+  where: string,
+  view: SubjectView,
+  marker: Marker,
+): Promise<{ id: number; task: TaskName }[]> {
+  const runs: { id: number; task: TaskName }[] = [];
+  for (const run of await router.asf.activeRuns(router.asfRepo)) {
+    const [task, subject] = run.title.split(" · ");
+    if (subject !== where || !task || !isTask(task)) continue;
+    const id = String(run.id);
+    const ended =
+      marker.current?.runId !== id && (view.status?.body.includes(`/actions/runs/${id})`) ?? false);
+    if (!ended) runs.push({ id: run.id, task });
+  }
+  return runs.sort((a, b) => Number(TASKS[a.task].interruptible) - Number(TASKS[b.task].interruptible));
+}

@@ -1,6 +1,8 @@
 name: Smoke
 
-# Run by hand: proves the base works against one ticket or PR, end to end.
+# Run by hand, or by the router on `agent:smoke`: proves a run works on one ticket or PR, end to end.
+run-name: smoke · ${{ inputs.repo }}#${{ inputs.number }}
+
 on:
   workflow_dispatch:
     inputs:
@@ -14,6 +16,11 @@ on:
       wait:
         description: Seconds the agent sleeps first, so a run can be cancelled during the agent step.
         default: "0"
+
+# The work group; not interruptible, as lib/tasks.ts says.
+concurrency:
+  group: asf-${{ inputs.repo }}-${{ inputs.number }}-work
+  cancel-in-progress: false
 
 permissions:
   contents: write # the input-pending repository_dispatch

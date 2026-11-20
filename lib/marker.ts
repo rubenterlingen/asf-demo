@@ -69,13 +69,20 @@ export function renderStatus(visible: string, marker: Marker): string {
   return `${visible}\n\n${MARKER_START}${JSON.stringify(marker)} -->`;
 }
 
-/** The human input in `now` that `seen` hasn't (new, edited or deleted), and which of it has 👀. */
-function compare(seen: Seen, now: Snapshot): { changes: Change[]; withEyes: string[] } {
+/**
+ * The human input in `now` that `seen` hasn't (new, edited or deleted), and the node IDs of what's
+ * still there, split by whether it has the App's 👀.
+ */
+function compare(
+  seen: Seen,
+  now: Snapshot,
+): { changes: Change[]; withEyes: string[]; withoutEyes: string[] } {
   const changes: Change[] = [];
   const withEyes: string[] = [];
+  const withoutEyes: string[] = [];
   if (now.subject.humanEdit && now.subject.editedAt !== seen.body) {
     changes.push({ kind: "body", state: "edited", where: now.subject.url });
-    if (now.subject.eyes) withEyes.push(now.subject.nodeId);
+    (now.subject.eyes ? withEyes : withoutEyes).push(now.subject.nodeId);
   }
   for (const kind of INPUT_KINDS) {
     const deleted = new Set(Object.keys(seen[kind]));
@@ -84,12 +91,16 @@ function compare(seen: Seen, now: Snapshot): { changes: Change[]; withEyes: stri
       const before = seen[kind][input.id];
       if (before === input.updatedAt) continue;
       changes.push({ kind: KIND_NAMES[kind], state: before ? "edited" : "new", where: input.url });
-      if (input.eyes) withEyes.push(input.nodeId);
+      (input.eyes ? withEyes : withoutEyes).push(input.nodeId);
     }
     for (const id of deleted) changes.push({ kind: KIND_NAMES[kind], state: "deleted", where: id });
   }
-  return { changes, withEyes };
+  return { changes, withEyes, withoutEyes };
 }
+
+/** The node IDs of human input the last successful run didn't handle, and that has no 👀 yet. */
+export const unacknowledged = (marker: Marker, now: Snapshot): string[] =>
+  compare(marker.handled, now).withoutEyes;
 
 /** Whether `now` has human input that `seen` hasn't. */
 export const hasNewInput = (seen: Seen, now: Snapshot): boolean => compare(seen, now).changes.length > 0;
