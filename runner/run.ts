@@ -1,8 +1,8 @@
 // Step 5 of the composite action: the task's prompt, through Sandcastle, in the target checkout.
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseAgent, runTask } from "../lib/agent.ts";
-import { ASF_ROOT, readRun, required, stepFiles } from "../lib/env.ts";
+import { runTask } from "../lib/agent.ts";
+import { ASF_ROOT, readAgent, readRun, required, stepFiles } from "../lib/env.ts";
 import { renderChanges } from "../lib/marker.ts";
 import { readState } from "../lib/status.ts";
 import { repoPath } from "../lib/subject.ts";
@@ -24,7 +24,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   });
 }
 
-const agent = parseAgent(process.env.ASF_AGENT);
+const { agent, model } = readAgent();
 const { result, message } = await runTask({
   agent,
   name: run.task,
@@ -36,7 +36,7 @@ const { result, message } = await runTask({
     KIND: state.kind,
     CHANGES: renderChanges(state.changes),
   },
-  model: required(agent === "copilot" ? "ASF_COPILOT_MODEL" : "ASF_MODEL"),
+  model,
   maxIterations: Number(required("ASF_MAX_ITERATIONS")),
   checkout,
   logFile,

@@ -1,5 +1,5 @@
 // Prepares the runner for the agent: the target checkout on the run's branch, the App's git
-// identity and credentials, and the skills and CLAUDE.md in ~/.claude (never in the checkout).
+// identity and credentials, and the skills and instructions in the home folder (never in the checkout).
 import { execFile } from "node:child_process";
 import { appendFile, cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";

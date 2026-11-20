@@ -24,7 +24,7 @@ inputs:
     description: "`claude` or `copilot`: the CLI the task runs on."
     default: claude
   copilot-model:
-    description: The Copilot model, for agent `copilot`.
+    description: The Copilot model, for agent `copilot`; empty means `auto`, Copilot's own pick.
     default: ""
   copilot-github-token:
     description: A fine-grained token with Copilot Requests, for agent `copilot`.

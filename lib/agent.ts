@@ -1,4 +1,4 @@
-// Runs a task's prompt through Sandcastle and Claude Code, in the target checkout.
+// Runs a task's prompt through Sandcastle, on Claude Code or GitHub Copilot CLI, in the target checkout.
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { claudeCode, copilot, run } from "@ai-hero/sandcastle";
@@ -7,12 +7,6 @@ import type { Result } from "./status.ts";
 
 /** The CLI a task runs on: Claude Code, or GitHub Copilot CLI. */
 export type AgentName = "claude" | "copilot";
-
-export const parseAgent = (text: string | undefined): AgentName => {
-  if (!text || text === "claude") return "claude";
-  if (text === "copilot") return "copilot";
-  throw new Error(`ASF_AGENT must be claude or copilot, not '${text}'.`);
-};
 
 export type Task = {
   agent: AgentName;

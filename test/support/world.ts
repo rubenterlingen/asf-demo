@@ -5,6 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { APP_KEYS, ASF_REPO, CLIENT_ID, DISPATCH_TOKEN, FakeGitHub } from "./fake-github.ts";
+import type { AgentName } from "../../lib/agent.ts";
 import type { Scenario } from "./fake-claude.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
@@ -35,7 +36,7 @@ export type JobOptions = {
   /** The run's GITHUB_RUN_ID; by default one of its own. */
   runId?: string;
   /** The agent the run uses, as `vars.ASF_AGENT` picks it (default claude). */
-  agent?: "claude" | "copilot";
+  agent?: AgentName;
   /** Run as `.github/workflows/<workflow>.yml` does: its task, prompt, iterations and interruptible. */
   workflow?: string;
 };
