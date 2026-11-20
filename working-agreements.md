@@ -8,3 +8,5 @@ Agreed with Ruben on 2026-11-20:
 - Schedules, Europe/Amsterdam, firing into this session: a weekly wiki lint (Monday morning) and a daily ASF check (failed task runs, PRs waiting on Ruben, tickets on `needs-human`) that only reports.
 - This wiki lives on the orphan branch `chief-of-staff` of `asf-demo`, pushed directly, no PRs.
 - Session limit: code pushes only to `claude/jolly-davinci-nl2ki6`, so one code PR is open at a time; `portfolio` is read-only here; Actions variables and secrets are Ruben's to set.
+
+- Context: on 2026-11-20 this session reached ~500k tokens. Durable knowledge goes into this wiki first, so compaction or a fresh session loses little. Schedules (`trig_014oZyDm5YgrpU2rdRBjrEdm` daily, `trig_01DpXWk2SKM2rnkmUMVL5PUd` weekly) are bound to this session.
