@@ -163,6 +163,49 @@
       "skillFolderHash": "0904362ca0f13fc69d88822bb1e7a72f27fd80b992b57ef89ef8a12c3fecce35",
       "installedAt": "2026-11-20T13:19:59.809Z",
       "updatedAt": "2026-11-20T13:19:59.809Z"
+    },
+    "implement-spec": {
+      "source": "mattpocock/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/mattpocock/skills.git",
+      "commit": "abeeaf95660ba9e8b7c753eb38f441ca707a8823",
+      "skillPath": "skills/engineering/implement-spec/SKILL.md",
+      "skillFolderHash": "c3474ef320861d793e8b30d41fbdd2cb0ceaa1081bb5c81b7f26c455eb776573",
+      "pluginName": "mattpocock-skills",
+      "installedAt": "2026-11-20T21:53:26.824Z",
+      "updatedAt": "2026-11-20T21:53:26.824Z"
+    },
+    "to-spec": {
+      "source": "mattpocock/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/mattpocock/skills.git",
+      "commit": "abeeaf95660ba9e8b7c753eb38f441ca707a8823",
+      "skillPath": "skills/engineering/to-spec/SKILL.md",
+      "skillFolderHash": "eb934b5eda9523c7853a2741544bd4721ee1bea471f5a04f8397827f67bdbdda",
+      "pluginName": "mattpocock-skills",
+      "installedAt": "2026-11-20T21:53:26.829Z",
+      "updatedAt": "2026-11-20T21:53:26.829Z"
+    },
+    "to-tickets": {
+      "source": "mattpocock/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/mattpocock/skills.git",
+      "commit": "abeeaf95660ba9e8b7c753eb38f441ca707a8823",
+      "skillPath": "skills/engineering/to-tickets/SKILL.md",
+      "skillFolderHash": "17496514c92954f68eacdf2b1221e2ddb39fa231b83f03c70bc7d4422f704b2d",
+      "pluginName": "mattpocock-skills",
+      "installedAt": "2026-11-20T21:53:26.833Z",
+      "updatedAt": "2026-11-20T21:53:26.833Z"
+    },
+    "chief-of-staff": {
+      "source": "mattpocock/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/mattpocock/skills.git",
+      "commit": "abeeaf95660ba9e8b7c753eb38f441ca707a8823",
+      "skillPath": "skills/in-progress/chief-of-staff/SKILL.md",
+      "skillFolderHash": "dc3348d0f641956ea78dafa037aea745154c516a286ed4156b0c2ec0cbcf581b",
+      "installedAt": "2026-11-20T21:53:26.835Z",
+      "updatedAt": "2026-11-20T21:53:26.835Z"
     }
   },
   "dismissed": {}
