@@ -1,5 +1,6 @@
-// Stands in for the `claude` CLI that Sandcastle starts. It prints Claude Code's stream-json
-// and acts out the scenario in FAKE_CLAUDE (JSON, see Scenario), in the directory it runs in.
+// Stands in for the `claude` or `copilot` CLI that Sandcastle starts (FAKE_AGENT says which). It
+// prints that CLI's JSON lines and acts out the scenario in FAKE_CLAUDE (JSON, see Scenario), in
+// the directory it runs in.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -15,9 +16,22 @@ export type Scenario = {
 };
 
 const scenario = JSON.parse(process.env.FAKE_CLAUDE ?? "{}") as Scenario;
-const prompt = readFileSync(0, "utf8");
+const copilot = process.env.FAKE_AGENT === "copilot";
+// Claude reads the prompt from stdin; Copilot gets it as the argument after -p.
+const prompt = copilot ? `${process.argv[process.argv.indexOf("-p") + 1] ?? ""}\n` : readFileSync(0, "utf8");
+// A non-interactive Copilot run without --allow-all-tools is denied every tool, so it can't work.
+if (copilot && (!process.env.COPILOT_GITHUB_TOKEN || !process.argv.includes("--allow-all-tools"))) {
+  console.error("Copilot needs COPILOT_GITHUB_TOKEN and --allow-all-tools.");
+  process.exit(1);
+}
 const say = (text: string) => {
-  console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } }));
+  console.log(
+    JSON.stringify(
+      copilot
+        ? { type: "assistant.message", data: { content: text } }
+        : { type: "assistant", message: { content: [{ type: "text", text }] } },
+    ),
+  );
 };
 
 if (scenario.promptLog) appendFileSync(scenario.promptLog, prompt);
@@ -36,5 +50,5 @@ if (scenario.hangAfter) {
 } else {
   const result = scenario.complete === false ? "Done, without the signal." : "<promise>COMPLETE</promise>";
   say(result);
-  console.log(JSON.stringify({ type: "result", result }));
+  if (!copilot) console.log(JSON.stringify({ type: "result", result }));
 }

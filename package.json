@@ -15,7 +15,8 @@
   "dependencies": {
     "@actions/artifact": "6.3.1",
     "@ai-hero/sandcastle": "0.14.0",
-    "@anthropic-ai/claude-code": "2.1.329"
+    "@anthropic-ai/claude-code": "2.1.329",
+    "@github/copilot": "1.0.114"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

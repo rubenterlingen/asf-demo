@@ -51,14 +51,21 @@ export async function prepare(workspace: Workspace): Promise<{ branch: string }>
   const remote = await git(workspace.checkout, "ls-remote", "--heads", "origin", branch);
   await git(workspace.checkout, "checkout", "-q", ...(remote.stdout.trim() ? [branch] : ["-b", branch]));
 
-  const claude = join(workspace.home, ".claude");
-  await mkdir(join(claude, "skills"), { recursive: true });
-  await cp(join(workspace.asfRoot, ".agents/skills"), join(claude, "skills"), {
-    recursive: true,
-    dereference: true,
-  });
-  const template = await readFile(join(workspace.asfRoot, "runner/action/agent-skills.md"), "utf8");
-  await writeFile(join(claude, "CLAUDE.md"), template.replaceAll("{{ASF}}", workspace.asfRoot));
+  // The same skills and instructions where each agent looks: Claude Code, then Copilot CLI.
+  const skills = join(workspace.asfRoot, ".agents/skills");
+  const instructions = (
+    await readFile(join(workspace.asfRoot, "runner/action/agent-skills.md"), "utf8")
+  ).replaceAll("{{ASF}}", workspace.asfRoot);
+  for (const [dir, file] of [
+    [".claude", "CLAUDE.md"],
+    [".copilot", "copilot-instructions.md"],
+  ] as const) {
+    await mkdir(join(workspace.home, dir), { recursive: true });
+    await writeFile(join(workspace.home, dir, file), instructions);
+  }
+  for (const dir of [".claude/skills", ".agents/skills"]) {
+    await cp(skills, join(workspace.home, dir), { recursive: true, dereference: true });
+  }
 
   return { branch };
 }

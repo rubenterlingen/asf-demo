@@ -20,6 +20,15 @@ inputs:
   model:
     description: The Claude model.
     default: claude-opus-5-5
+  agent:
+    description: "`claude` or `copilot`: the CLI the task runs on."
+    default: claude
+  copilot-model:
+    description: The Copilot model, for agent `copilot`.
+    default: ""
+  copilot-github-token:
+    description: A fine-grained token with Copilot Requests, for agent `copilot`.
+    default: ""
   max-iterations:
     description: How often the agent may be asked to finish before the run fails.
     default: "3"
@@ -90,6 +99,10 @@ runs:
         ASF_PROMPT_FILE: ${{ inputs.prompt-file }}
         ASF_PROMPT_ARGS: ${{ inputs.prompt-args }}
         ASF_MODEL: ${{ inputs.model }}
+        ASF_AGENT: ${{ inputs.agent }}
+        ASF_COPILOT_MODEL: ${{ inputs.copilot-model }}
+        # Only a Copilot run gets the Copilot token.
+        COPILOT_GITHUB_TOKEN: ${{ inputs.agent == 'copilot' && inputs.copilot-github-token || '' }}
         ASF_MAX_ITERATIONS: ${{ inputs.max-iterations }}
         CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-code-oauth-token }}
       # exec: node replaces bash, so a cancelled job signals run.ts itself.

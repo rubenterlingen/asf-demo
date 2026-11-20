@@ -34,6 +34,8 @@ export type JobOptions = {
   maxIterations?: number;
   /** The run's GITHUB_RUN_ID; by default one of its own. */
   runId?: string;
+  /** The agent the run uses, as `vars.ASF_AGENT` picks it (default claude). */
+  agent?: "claude" | "copilot";
   /** Run as `.github/workflows/<workflow>.yml` does: its task, prompt, iterations and interruptible. */
   workflow?: string;
 };
@@ -134,14 +136,17 @@ export class World {
     git(seed, "push", "-q", "origin", "main");
   }
 
+  /** The fake agent on PATH, as `claude` and as `copilot`. */
   private installFakeClaude(): void {
     mkdirSync(this.bin);
-    const claude = join(this.bin, "claude");
-    writeFileSync(
-      claude,
-      `#!/bin/sh\nexec "${process.execPath}" "${ROOT}/test/support/fake-claude.ts" "$@"\n`,
-    );
-    chmodSync(claude, 0o755);
+    for (const name of ["claude", "copilot"]) {
+      const bin = join(this.bin, name);
+      writeFileSync(
+        bin,
+        `#!/bin/sh\nFAKE_AGENT=${name} exec "${process.execPath}" "${ROOT}/test/support/fake-claude.ts" "$@"\n`,
+      );
+      chmodSync(bin, 0o755);
+    }
   }
 
   get bin(): string {
@@ -267,6 +272,9 @@ export class Job {
       ASF_PROMPT_ARGS: JSON.stringify(this.options.promptArgs ?? { EXTRA: "-" }),
       ASF_ARTIFACT_DIR: this.artifacts,
       CLAUDE_CODE_OAUTH_TOKEN: "fake-oauth-token",
+      ASF_AGENT: this.options.agent ?? "",
+      ASF_COPILOT_MODEL: "copilot-fake-model",
+      COPILOT_GITHUB_TOKEN: "fake-copilot-token",
       FAKE_CLAUDE: JSON.stringify(this.options.claude ?? {}),
     };
   }
