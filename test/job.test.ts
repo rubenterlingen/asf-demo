@@ -335,6 +335,11 @@ test("implement runs its own prompt on a ticket, with 5 iterations, as a task th
     /^You're implementing ticket #7 in rubenterlingen\/portfolio, on this run's branch, `agent\/7`/,
   );
   assert.match(prompt, /Human input since the last successful run:\n\nNone\.\n/);
+  assert.match(
+    prompt,
+    /gh api repos\/rubenterlingen\/portfolio\/pulls\/<number>\/comments/,
+    "implement reads its PR",
+  );
   assert.doesNotMatch(prompt, /\{\{/);
 });
 

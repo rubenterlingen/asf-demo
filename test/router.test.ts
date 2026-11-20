@@ -366,6 +366,25 @@ test("ticking 👍 Agree in the App's question comment is input; other edits to 
   assert.deepEqual(other.reactions, []);
 });
 
+test("a hand-off clears needs-human and re-adds agent:implement on the ticket: the removals are ignored, the label starts implement", async () => {
+  const ticket = world.gh.addSubject(7, "ticket");
+  ticket.labels.push("agent", "planned", "needs-human", "agent:implement");
+  const app = { number: 7, event: "issues", actor: BOT_LOGIN };
+
+  // gh issue edit 7 --remove-label needs-human,agent:implement
+  ticket.labels = ["agent", "planned"];
+  const unlabeled = [
+    await world.route({ ...app, action: "unlabeled", label: "needs-human" }),
+    await world.route({ ...app, action: "unlabeled", label: "agent:implement" }),
+  ];
+  // gh issue edit 7 --add-label agent:implement
+  ticket.labels.push("agent:implement");
+  const added = await world.route({ ...app, action: "labeled", label: "agent:implement" });
+
+  for (const exit of unlabeled) assert.match(exit.output, /Ignored: no route for issues unlabeled/);
+  assert.match(added.output, /Started implement/);
+});
+
 test("a malformed event fails the run, naming what's wrong", async () => {
   const exit = await world.route({ number: 7, kind: "issue" as "ticket" });
 
