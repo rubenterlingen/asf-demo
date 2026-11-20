@@ -350,6 +350,22 @@ test("a human's label that starts a task gets 👀 on the ticket; the App's own 
   assert.deepEqual(started(), [`comment-response · ${REPO}#7 · queued`, `plan · ${REPO}#8 · queued`]);
 });
 
+test("ticking 👍 Agree in the App's question comment is input; other edits to App comments aren't", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent:plan");
+  const question = world.gh.comment(7, BOT_LOGIN, "❓ Q1 …\n\n- [ ] 👍 Agree with all recommendations");
+  const other = world.gh.comment(7, BOT_LOGIN, "A note from ASF.");
+
+  world.gh.editComment(other, "ruben", "A note from ASF, edited.");
+  const untouched = await world.route({ number: 7, action: "edited", comment_id: other.id });
+  world.gh.editComment(question, "ruben", question.body.replace("- [ ]", "- [x]"));
+  const ticked = await world.route({ number: 7, action: "edited", comment_id: question.id });
+
+  assert.match(untouched.output, /Ignored: comment \d+ on .*#7 isn't human input/);
+  assert.match(ticked.output, /Started plan/);
+  assert.deepEqual(question.reactions, eyes);
+  assert.deepEqual(other.reactions, []);
+});
+
 test("a malformed event fails the run, naming what's wrong", async () => {
   const exit = await world.route({ number: 7, kind: "issue" as "ticket" });
 

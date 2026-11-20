@@ -46,7 +46,7 @@ The factory's one comment on a ticket or PR, edited in place, showing its curren
 _Avoid_: bot comment, progress comment
 
 **Human input**:
-A comment, review or edit to a ticket or PR by someone allowed to direct the factory there; never the factory's own. Without it, the factory runs only a few times on a ticket before it stops and waits.
+A comment, review or edit to a ticket or PR by someone allowed to direct the factory there, including their tick in the factory's Agree box; never the factory's own words. Without it, the factory runs only a few times on a ticket before it stops and waits.
 _Avoid_: user input, feedback
 
 **Router**:
