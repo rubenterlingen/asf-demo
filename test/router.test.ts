@@ -366,16 +366,22 @@ test("ticking 👍 Agree in the App's question comment is input; other edits to 
   assert.deepEqual(other.reactions, []);
 });
 
-test("a hand-off from a PR re-adds agent:implement on its ticket: the removal is ignored, the label starts implement", async () => {
+test("a hand-off clears needs-human and re-adds agent:implement on the ticket: the removals are ignored, the label starts implement", async () => {
   const ticket = world.gh.addSubject(7, "ticket");
-  ticket.labels.push("agent", "planned");
-  const app = { number: 7, event: "issues", label: "agent:implement", actor: BOT_LOGIN };
+  ticket.labels.push("agent", "planned", "needs-human", "agent:implement");
+  const app = { number: 7, event: "issues", actor: BOT_LOGIN };
 
-  const removed = await world.route({ ...app, action: "unlabeled" });
+  // gh issue edit 7 --remove-label needs-human,agent:implement
+  ticket.labels = ["agent", "planned"];
+  const unlabeled = [
+    await world.route({ ...app, action: "unlabeled", label: "needs-human" }),
+    await world.route({ ...app, action: "unlabeled", label: "agent:implement" }),
+  ];
+  // gh issue edit 7 --add-label agent:implement
   ticket.labels.push("agent:implement");
-  const added = await world.route({ ...app, action: "labeled" });
+  const added = await world.route({ ...app, action: "labeled", label: "agent:implement" });
 
-  assert.match(removed.output, /Ignored: no route for issues unlabeled/);
+  for (const exit of unlabeled) assert.match(exit.output, /Ignored: no route for issues unlabeled/);
   assert.match(added.output, /Started implement/);
 });
 
