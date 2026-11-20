@@ -1,0 +1,27 @@
+# ASF chief-of-staff wiki
+
+Memory of the chief-of-staff session for ASF (`rubenterlingen/asf-demo`). Every claim is dated; claims about code cite a commit. Newer claims supersede older ones; old ones stay, marked superseded.
+
+## Goal and ways of working
+- [goal](goal.md): the long-running goal and where it's tracked.
+- [working-agreements](working-agreements.md): how this session runs work, schedules and retros.
+- [preferences](preferences.md): how Ruben likes to work with agents.
+- [open-threads](open-threads.md): what's in flight or waiting.
+
+## Subsystems
+- [subsystem-run-base](subsystem-run-base.md): begin, run, end; the status comment and its marker.
+- [subsystem-router](subsystem-router.md): dispatch.yml, routing and task tables, chain guard.
+- [subsystem-tasks](subsystem-tasks.md): implement, plan, comment response, smoke.
+- [subsystem-receiver](subsystem-receiver.md): the webhook receiver on Vercel.
+
+## Decisions
+- [decision-labels-and-handoff](decision-labels-and-handoff.md): `agent`, `agent:plan`, `agent:implement`, hand-off by label.
+- [decision-agree-box](decision-agree-box.md): answering a round with one click.
+- [decision-pr-comment-kinds](decision-pr-comment-kinds.md): answer, small change, implement or plan.
+- [decision-layout](decision-layout.md): `lib/`, `runner/`, `web/`.
+- [decision-copilot](decision-copilot.md): Copilot CLI as the agent.
+- [decision-status-comment](decision-status-comment.md): the agent's voice, at the bottom, no run link.
+
+## Traps
+- [traps-github](traps-github.md): GitHub behaviours that cost us time.
+- [traps-vercel-next](traps-vercel-next.md): Vercel and Next.js behaviours.
