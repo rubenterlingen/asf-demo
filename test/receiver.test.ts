@@ -1,0 +1,155 @@
+// The webhook receiver: receive() on signed webhooks, in process, against the fake GitHub.
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { afterEach, beforeEach, test } from "node:test";
+import { configFromEnv, receive, type ReceiverConfig } from "../lib/receiver.ts";
+import { APP_KEYS, ASF_REPO, BOT_LOGIN, CLIENT_ID } from "./support/fake-github.ts";
+import { REPO, World } from "./support/world.ts";
+
+const SECRET = "webhook-secret";
+
+let world: World;
+let config: ReceiverConfig;
+beforeEach(async () => {
+  world = await World.create();
+  world.gh.roles.set("ruben", "admin");
+  config = {
+    secret: SECRET,
+    clientId: CLIENT_ID,
+    privateKey: APP_KEYS.privateKey,
+    asfRepo: ASF_REPO,
+    apiUrl: world.gh.url,
+  };
+});
+afterEach(async () => {
+  await world.dispose();
+});
+
+/** A delivery as GitHub sends it, signed with `secret`; `null` sends no signature. */
+function webhook(event: string, payload: object, secret: string | null = SECRET): Request {
+  const body = JSON.stringify({ repository: { full_name: REPO }, ...payload });
+  const headers: Record<string, string> = { "x-github-event": event, "content-type": "application/json" };
+  if (secret !== null) {
+    headers["x-hub-signature-256"] = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+  }
+  return new Request("https://asf.example/api/github", { method: "POST", headers, body });
+}
+
+const sender = (login: string) => ({ sender: { login } });
+
+test("a human's comment on a factory ticket gets 👀 first, then goes to the router as its event", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const comment = world.gh.comment(7, "ruben", "Help me plan this.");
+
+  const response = await receive(
+    webhook("issue_comment", {
+      action: "created",
+      issue: { number: 7 },
+      comment: { id: comment.id },
+      ...sender("ruben"),
+    }),
+    config,
+  );
+
+  assert.equal(response.status, 200, await response.text());
+  assert.deepEqual(world.gh.writes, [`eyes ${comment.nodeId}`, `dispatch ${ASF_REPO}`]);
+  assert.deepEqual(world.gh.dispatches[0], {
+    repo: ASF_REPO,
+    event_type: "asf",
+    client_payload: {
+      repo: REPO,
+      number: 7,
+      kind: "ticket",
+      event: "issue_comment",
+      action: "created",
+      actor: "ruben",
+      label: null,
+      comment_id: comment.id,
+      review_id: null,
+    },
+  });
+});
+
+test("a human's label that starts a task gets 👀 on the ticket and goes to the router", async () => {
+  const ticket = world.gh.addSubject(7, "ticket");
+  ticket.labels.push("agent:plan");
+
+  const response = await receive(
+    webhook("issues", {
+      action: "labeled",
+      issue: { number: 7 },
+      label: { name: "agent:plan" },
+      ...sender("ruben"),
+    }),
+    config,
+  );
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(world.gh.writes, [`eyes ${ticket.nodeId}`, `dispatch ${ASF_REPO}`]);
+  assert.equal(world.gh.dispatches[0]?.client_payload.label, "agent:plan");
+});
+
+test("a delivery without the right signature is refused and does nothing", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const payload = { action: "created", issue: { number: 7 }, comment: { id: 1 }, ...sender("ruben") };
+
+  const wrong = await receive(webhook("issue_comment", payload, "not-the-secret"), config);
+  const unsigned = await receive(webhook("issue_comment", payload, null), config);
+
+  assert.equal(wrong.status, 401);
+  assert.equal(unsigned.status, 401);
+  assert.deepEqual(world.gh.writes, []);
+});
+
+test("what the router would ignore ends at the receiver, without a dispatch", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  world.gh.addSubject(8, "ticket");
+  world.branch("agent/9");
+  const fork = world.gh.addSubject(9, "pr", "agent/9");
+  fork.fromFork = true;
+  const status = world.gh.comment(7, BOT_LOGIN, "**ASF** · `plan` · ✅ done\n\n<!-- asf-status {} -->");
+
+  const replies = await Promise.all([
+    receive(webhook("ping", { zen: "Keep it logically awesome." }), config),
+    receive(
+      webhook("issue_comment", {
+        action: "edited",
+        issue: { number: 7 },
+        comment: { id: status.id },
+        ...sender(BOT_LOGIN),
+      }),
+      config,
+    ),
+    receive(webhook("issues", { action: "edited", issue: { number: 8 }, ...sender("ruben") }), config),
+    receive(
+      webhook("pull_request", { action: "edited", pull_request: { number: 9 }, ...sender("ruben") }),
+      config,
+    ),
+  ]);
+
+  assert.deepEqual(await Promise.all(replies.map(async (r) => `${String(r.status)} ${await r.text()}`)), [
+    "200 Ignored: ping isn't about a ticket or PR.",
+    `200 Ignored: the App's own issue_comment on ${REPO}#7.`,
+    `200 Ignored: ${REPO}#8 isn't a factory ticket or PR.`,
+    `200 Ignored: ${REPO}#9 is a PR from a fork.`,
+  ]);
+  assert.deepEqual(world.gh.dispatches, []);
+});
+
+test("the receiver's config comes from Vercel's environment, and names what's missing", () => {
+  const env = {
+    GITHUB_WEBHOOK_SECRET: SECRET,
+    ASF_APP_CLIENT_ID: CLIENT_ID,
+    ASF_APP_PRIVATE_KEY: "key",
+    ASF_REPO: ASF_REPO,
+  };
+
+  assert.deepEqual(configFromEnv(env), {
+    secret: SECRET,
+    clientId: CLIENT_ID,
+    privateKey: "key",
+    asfRepo: ASF_REPO,
+    apiUrl: "https://api.github.com",
+  });
+  assert.throws(() => configFromEnv({ ...env, ASF_REPO: "" }), /ASF_REPO is not set/);
+});
