@@ -37,6 +37,10 @@ _Avoid_: approval step, checkpoint
 The factory's one comment on a ticket or PR, edited in place, showing its current state.
 _Avoid_: bot comment, progress comment
 
+**Human input**:
+A comment, review or edit to a ticket or PR by someone allowed to direct the factory there; never the factory's own. Without it, the factory runs only a few times on a ticket before it stops and waits.
+_Avoid_: user input, feedback
+
 **Retro**:
 Looking back at agent sessions or PRs to turn recurring mistakes and review comments into coding rules, glossary terms or automated checks, so each comment is made only once. Done by hand or by the retro task.
 _Avoid_: retrospective, post-mortem
