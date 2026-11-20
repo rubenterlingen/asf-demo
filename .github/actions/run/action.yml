@@ -86,4 +86,5 @@ runs:
         ASF_PROMPT_ARGS: ${{ inputs.prompt-args }}
         ASF_MODEL: ${{ inputs.model }}
         CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-code-oauth-token }}
-      run: node "$GITHUB_WORKSPACE/run.ts"
+      # exec: node replaces bash, so a cancelled job signals run.ts itself.
+      run: exec node "$GITHUB_WORKSPACE/run.ts"
