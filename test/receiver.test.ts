@@ -89,6 +89,40 @@ test("a human's label that starts a task gets 👀 on the ticket and goes to the
   assert.equal(world.gh.dispatches[0]?.client_payload.label, "agent:plan");
 });
 
+test("👀 goes on all human input since the last successful run, and not on the App's own label", async () => {
+  world.branch("agent/7");
+  const pr = world.gh.addSubject(8, "pr", "agent/7");
+  const missed = world.gh.comment(8, "ruben", "An earlier thought.");
+  world.gh.editBody(8, "ruben");
+  const review = world.gh.review(8, "ruben", "Rename it.");
+  const ticket = world.gh.addSubject(9, "ticket");
+  ticket.labels.push("agent", "agent:plan");
+
+  await receive(
+    webhook("pull_request_review", {
+      action: "submitted",
+      pull_request: { number: 8 },
+      review: { id: review.id },
+      ...sender("ruben"),
+    }),
+    config,
+  );
+  await receive(
+    webhook("issues", {
+      action: "labeled",
+      issue: { number: 9 },
+      label: { name: "agent:plan" },
+      ...sender(BOT_LOGIN),
+    }),
+    config,
+  );
+
+  const eyes = [{ content: "EYES", by: BOT_LOGIN }];
+  assert.deepEqual([missed.reactions, pr.reactions, review.reactions], [eyes, eyes, eyes]);
+  assert.deepEqual(ticket.reactions, []);
+  assert.equal(world.gh.dispatches.length, 2, "the App's label still goes to the router");
+});
+
 test("on a PR, a comment and a review go to the router as the PR's events", async () => {
   world.branch("agent/7");
   world.gh.addSubject(8, "pr", "agent/7");

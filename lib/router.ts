@@ -31,7 +31,6 @@ export async function route(event: Event, router: RouterContext): Promise<string
 
   const rejected = await rejection(event, view, target, router.appLogin);
   if (rejected) return rejected;
-  await acknowledge(event, view, target, router.appLogin);
 
   const input = isInputEvent(event);
   const fromApp = event.actor === router.appLogin;

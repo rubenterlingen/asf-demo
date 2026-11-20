@@ -43,8 +43,6 @@ async function finish(job: Job): Promise<void> {
   if (run) run.status = "completed";
 }
 
-const eyes = [{ content: "EYES", by: BOT_LOGIN }];
-
 test("agent:implement on a ticket starts implement at the router's own ref", async () => {
   ticket();
 
@@ -67,7 +65,7 @@ test("events that aren't for the factory end without a run", async () => {
   ticket(4);
   ticket(5);
   ticket(6);
-  const visitor = world.gh.comment(6, "visitor", "Please do this.");
+  world.gh.comment(6, "visitor", "Please do this.");
 
   const exits = [
     await world.route({ number: 1 }),
@@ -90,25 +88,22 @@ test("events that aren't for the factory end without a run", async () => {
     ],
   );
   assert.deepEqual(started(), []);
-  assert.deepEqual(visitor.reactions, []);
 });
 
-test("human input gets 👀 and starts a comment response, also for input an earlier event missed", async () => {
+test("human input starts a comment response", async () => {
   ticket();
-  const missed = world.gh.comment(7, "ruben", "First thought.");
+  world.gh.comment(7, "ruben", "First thought.");
   const comment = world.gh.comment(7, "ruben", "Second thought.");
 
   const exit = await world.route({ number: 7, comment_id: comment.id });
 
   assert.equal(exit.code, 0, exit.output);
   assert.deepEqual(started(), [`comment-response · ${REPO}#7 · queued`]);
-  assert.deepEqual(comment.reactions, eyes);
-  assert.deepEqual(missed.reactions, eyes);
 });
 
-test("a body edit, a PR review and a deleted comment are input too; only what's still there gets 👀", async () => {
+test("a body edit, a PR review and a deleted comment are input too", async () => {
   world.branch("agent/7");
-  const pr = world.gh.addSubject(8, "pr", "agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
   world.gh.editBody(8, "ruben");
   const review = world.gh.review(8, "ruben", "Rename it.");
 
@@ -120,9 +115,6 @@ test("a body edit, a PR review and a deleted comment are input too; only what's 
     const exit = await world.route({ number: 8, ...event });
     assert.match(exit.output, /Started comment-response/);
   }
-
-  assert.deepEqual(pr.reactions, eyes);
-  assert.deepEqual(review.reactions, eyes);
 });
 
 test("input while a task that isn't interruptible runs waits for it, also before its begin", async () => {
@@ -143,8 +135,6 @@ test("input while a task that isn't interruptible runs waits for it, also before
     "agent:input-pending",
     "agent:working",
   ]);
-  assert.deepEqual(early.reactions, eyes);
-  assert.deepEqual(late.reactions, eyes);
 });
 
 test("input-pending starts a comment response while the run that sent it is still finishing", async () => {
@@ -336,20 +326,6 @@ test("needs-human holds back the App's events, not a human's label", async () =>
   assert.match(human.output, /Started plan/);
 });
 
-test("a human's label that starts a task gets 👀 on the ticket; the App's own label doesn't", async () => {
-  const human = world.gh.addSubject(7, "ticket");
-  human.labels.push("agent");
-  const app = world.gh.addSubject(8, "ticket");
-  app.labels.push("agent", "agent:plan");
-
-  await world.route({ number: 7, event: "issues", action: "labeled", label: "agent" });
-  await world.route({ number: 8, event: "issues", action: "labeled", label: "agent:plan", actor: BOT_LOGIN });
-
-  assert.deepEqual(human.reactions, eyes);
-  assert.deepEqual(app.reactions, []);
-  assert.deepEqual(started(), [`comment-response · ${REPO}#7 · queued`, `plan · ${REPO}#8 · queued`]);
-});
-
 test("ticking 👍 Agree in the App's question comment is input; other edits to App comments aren't", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent:plan");
   const question = world.gh.comment(7, BOT_LOGIN, "❓ Q1 …\n\n- [ ] 👍 Agree with all recommendations");
@@ -362,8 +338,6 @@ test("ticking 👍 Agree in the App's question comment is input; other edits to 
 
   assert.match(untouched.output, /Ignored: comment \d+ on .*#7 isn't human input/);
   assert.match(ticked.output, /Started plan/);
-  assert.deepEqual(question.reactions, eyes);
-  assert.deepEqual(other.reactions, []);
 });
 
 test("a hand-off clears needs-human and re-adds agent:implement on the ticket: the removals are ignored, the label starts implement", async () => {
