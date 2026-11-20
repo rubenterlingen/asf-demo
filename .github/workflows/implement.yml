@@ -1,0 +1,21 @@
+name: Implement
+
+# Stub: #4 replaces this job. On main early, so it can be run by hand on a branch.
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: The target repo, as owner/name.
+        required: true
+      number:
+        description: The ticket or PR number in that repo.
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  stub:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "This task isn't built yet."
