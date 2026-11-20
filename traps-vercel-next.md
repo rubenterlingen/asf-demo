@@ -8,3 +8,6 @@ Learned on 2026-11-20:
 - GitHub needs a webhook response within 10 s.
 - Copilot CLI gets its prompt on argv; Sandcastle caps it at 120 KiB.
 - A Vercel env var change needs a redeploy.
+
+Learned on 2026-11-20:
+- Vercel builds every pushed branch, the wiki branch too, and fails there: no `web/`. The fix: `git.deploymentEnabled` `false` in `web/vercel.json` on this branch, and `{"**": false, "main": true}` on main. The docs don't say which commit's `vercel.json` Vercel reads; if a build still appears, fall back to the Ignored Build Step setting ("Only build production").

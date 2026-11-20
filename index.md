@@ -2,6 +2,8 @@
 
 Memory of the chief-of-staff session for ASF (`rubenterlingen/asf-demo`). Every claim is dated; claims about code cite a commit. Newer claims supersede older ones; old ones stay, marked superseded.
 
+`web/vercel.json` stops Vercel building this branch (2026-11-20): the project's Root Directory is `web/`.
+
 ## Goal and ways of working
 - [goal](goal.md): the long-running goal and where it's tracked.
 - [working-agreements](working-agreements.md): how this session runs work, schedules and retros.
