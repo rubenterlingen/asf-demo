@@ -1,3 +1,5 @@
 node_modules/
 .sandcastle/
 coverage/
+# npm cache from AGENTS.md's `HOME=$(pwd) npx skills …`
+.npm/
