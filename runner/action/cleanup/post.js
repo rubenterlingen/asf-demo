@@ -1,4 +1,4 @@
-// Runs bin/end.ts with this runner's Node 24, which strips TypeScript types without a flag.
+// Runs runner/bin/end.ts with this runner's Node 24, which strips TypeScript types without a flag.
 import { spawnSync } from "node:child_process";
 
 const input = (name) => process.env[`INPUT_${name.toUpperCase()}`] ?? "";
@@ -12,6 +12,6 @@ const env = {
   ASF_APP_PRIVATE_KEY: input("app_private_key"),
   ASF_DISPATCH_TOKEN: input("dispatch_token"),
 };
-const end = `${process.env.GITHUB_WORKSPACE}/bin/end.ts`;
+const end = `${process.env.GITHUB_WORKSPACE}/runner/bin/end.ts`;
 const { status } = spawnSync(process.execPath, [end], { stdio: "inherit", env });
 process.exitCode = status ?? 1;

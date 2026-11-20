@@ -42,4 +42,4 @@ jobs:
           ASF_APP_CLIENT_ID: ${{ vars.ASF_APP_CLIENT_ID }}
           ASF_APP_PRIVATE_KEY: ${{ secrets.ASF_APP_PRIVATE_KEY }}
           ASF_DISPATCH_TOKEN: ${{ github.token }}
-        run: node bin/route.ts
+        run: node runner/bin/route.ts

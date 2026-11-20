@@ -57,7 +57,7 @@ export async function prepare(workspace: Workspace): Promise<{ branch: string }>
     recursive: true,
     dereference: true,
   });
-  const template = await readFile(join(workspace.asfRoot, ".github/actions/run/agent-skills.md"), "utf8");
+  const template = await readFile(join(workspace.asfRoot, "runner/action/agent-skills.md"), "utf8");
   await writeFile(join(claude, "CLAUDE.md"), template.replaceAll("{{ASF}}", workspace.asfRoot));
 
   return { branch };

@@ -2,6 +2,13 @@
 
 This repo is the demo of ASF, the factory that works on other repos' tickets. Its language is in [`GLOSSARY.md`](GLOSSARY.md).
 
+## Layout
+
+- `lib/`: all logic, shared by both sides below.
+- `runner/`: what runs on Actions runners: the composite action, the entry points in `bin/`, `run.ts`, and the task prompts in `tasks/`. Entry points and YAML only wire `lib/` up.
+- `.github/workflows/`: one workflow per task, plus `dispatch.yml` (the router) and `ci.yml`. GitHub only reads workflows from here.
+- `test/`: integration tests that run the entry points as processes against `test/support/fake-github.ts`.
+
 ## Agent skills
 
 ### Ticket tracker

@@ -1,9 +1,9 @@
 // Before the agent runs: the workspace and the status comment.
 import { homedir } from "node:os";
-import { ASF_ROOT, connectFromEnv, exportSecret, readRun, required, stepFiles } from "../lib/env.ts";
-import { begin } from "../lib/status.ts";
-import { describeSubject } from "../lib/subject.ts";
-import { prepare } from "../lib/workspace.ts";
+import { ASF_ROOT, connectFromEnv, exportSecret, readRun, required, stepFiles } from "../../lib/env.ts";
+import { begin } from "../../lib/status.ts";
+import { describeSubject } from "../../lib/subject.ts";
+import { prepare } from "../../lib/workspace.ts";
 
 const run = readRun();
 const { checkout, stateFile } = stepFiles();

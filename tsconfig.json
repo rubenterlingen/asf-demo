@@ -13,5 +13,5 @@
     "allowJs": true,
     "noUncheckedIndexedAccess": true
   },
-  "include": ["*.ts", "*.js", "bin/**/*.ts", "lib/**/*.ts", "test/**/*.ts", ".github/actions/**/*.js"]
+  "include": ["*.ts", "*.js", "runner/**/*.ts", "runner/**/*.js", "lib/**/*.ts", "test/**/*.ts"]
 }

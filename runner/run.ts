@@ -1,16 +1,16 @@
 // Step 5 of the composite action: the task's prompt, through Sandcastle, in the target checkout.
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { runTask } from "./lib/agent.ts";
-import { ASF_ROOT, readRun, required, stepFiles } from "./lib/env.ts";
-import { renderChanges } from "./lib/marker.ts";
-import { readState } from "./lib/status.ts";
-import { repoPath } from "./lib/subject.ts";
+import { runTask } from "../lib/agent.ts";
+import { ASF_ROOT, readRun, required, stepFiles } from "../lib/env.ts";
+import { renderChanges } from "../lib/marker.ts";
+import { readState } from "../lib/status.ts";
+import { repoPath } from "../lib/subject.ts";
 
 const run = readRun();
 const { checkout, logFile, resultFile, stateFile } = stepFiles();
 const state = await readState(stateFile);
-if (!state) throw new Error("No state from begin: run bin/begin.ts first.");
+if (!state) throw new Error("No state from begin: run runner/bin/begin.ts first.");
 
 // A cancelled job sends SIGINT, then SIGTERM. Record why the run ended, ask Sandcastle to stop,
 // and exit after a grace period: noSandbox() waits for the agent to exit by itself.

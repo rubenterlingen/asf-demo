@@ -105,7 +105,7 @@ export class World {
       review_id: null,
       ...payload,
     };
-    return spawnNode("bin/route.ts", {
+    return spawnNode("runner/bin/route.ts", {
       PATH: process.env.PATH,
       NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE,
       GITHUB_API_URL: this.gh.url,
@@ -196,18 +196,18 @@ export class Job {
   }
 
   begin(): Promise<Exit> {
-    return this.node("bin/begin.ts");
+    return this.node("runner/bin/begin.ts");
   }
 
   run(): Promise<Exit> {
-    return this.node("run.ts");
+    return this.node("runner/run.ts");
   }
 
   /** Starts run.ts, waits for the fake Claude to start, and stops it the way a cancelled job does. */
   async cancelRun(): Promise<Exit> {
     const started = join(this.runner, "claude-started");
     const exit = await this.node(
-      "run.ts",
+      "runner/run.ts",
       { FAKE_CLAUDE: JSON.stringify({ hangAfter: started }) },
       (child) => {
         const timer = setInterval(() => {
@@ -231,7 +231,7 @@ export class Job {
   }
 
   end(): Promise<Exit> {
-    return this.node("bin/end.ts");
+    return this.node("runner/bin/end.ts");
   }
 
   /** The log the job uploaded, or undefined when it uploaded none. */

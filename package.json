@@ -10,7 +10,7 @@
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "test": "node --test --test-concurrency=4 'test/**/*.test.ts'",
-    "coverage": "c8 --check-coverage --lines 90 --include 'lib/**' --include 'bin/**' --include run.ts --reporter text npm test"
+    "coverage": "c8 --check-coverage --lines 90 --include 'lib/**' --include 'runner/**/*.ts' --reporter text npm test"
   },
   "dependencies": {
     "@actions/artifact": "6.3.1",

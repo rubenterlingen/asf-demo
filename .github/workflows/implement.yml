@@ -27,10 +27,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/run
+      - uses: ./runner/action
         with:
           task: implement
-          prompt-file: tasks/implement/prompt.md
+          prompt-file: runner/tasks/implement/prompt.md
           max-iterations: 5
           repo: ${{ inputs.repo }}
           number: ${{ inputs.number }}

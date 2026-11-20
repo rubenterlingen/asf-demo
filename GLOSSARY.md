@@ -61,6 +61,14 @@ _Avoid_: loop guard, run limit
 The task that answers human input on a ticket or PR.
 _Avoid_: reply task
 
+**Forwarder**:
+The workflow in a target repo that passes its events to ASF. A stand-in for the webhook receiver.
+_Avoid_: relay, proxy
+
+**Webhook receiver**:
+The endpoint where GitHub sends the App's events, which acknowledges human input and passes the events to the router.
+_Avoid_: webhook server, listener
+
 **Interruptible task**:
 A task that new human input restarts. Input for a task that isn't interruptible waits until its run ends.
 
