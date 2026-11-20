@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { TASKS } from "../lib/tasks.ts";
 import { BOT_ID, BOT_LOGIN } from "./support/fake-github.ts";
 import { World } from "./support/world.ts";
 
@@ -315,4 +316,47 @@ test("past 100 comments, reviews and review comments, all input and the one stat
   assert.deepEqual(marker(statusComments[0]?.body).runs, { implement: 1 });
   assert.deepEqual(comments.at(-1)?.reactions, [{ content: "ROCKET", by: BOT_LOGIN }]);
   assert.deepEqual(lastReviewComment.reactions, [{ content: "ROCKET", by: BOT_LOGIN }]);
+});
+
+test("implement runs its own prompt on a ticket, with 5 iterations, as a task that isn't interruptible", async () => {
+  world.gh.addSubject(7, "ticket");
+  const log = `${world.dir}/prompts.txt`;
+  const job = world.job({ number: 7, workflow: "implement", claude: { promptLog: log, complete: false } });
+
+  await job.begin();
+  const working = world.gh.subject(7).labels.includes("agent:working");
+  const run = await job.run();
+
+  assert.equal(working, !TASKS.implement.interruptible);
+  assert.match(run.output, /never emitted the completion signal \(5 iterations\)/);
+  const prompt = readFileSync(log, "utf8");
+  assert.match(
+    prompt,
+    /^You're implementing ticket #7 in rubenterlingen\/portfolio, on this run's branch, `agent\/7`/,
+  );
+  assert.match(prompt, /Human input since the last successful run:\n\nNone\.\n/);
+  assert.doesNotMatch(prompt, /\{\{/);
+});
+
+test("comment response runs its own prompt on a PR, with the input it answers, as an interruptible task", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
+  const comment = world.gh.comment(8, "ruben", "Rename it.");
+  const log = `${world.dir}/prompts.txt`;
+  const job = world.job({
+    number: 8,
+    workflow: "comment-response",
+    claude: { promptLog: log, complete: false },
+  });
+
+  await job.begin();
+  const working = world.gh.subject(8).labels.includes("agent:working");
+  const run = await job.run();
+
+  assert.equal(working, !TASKS["comment-response"].interruptible);
+  assert.match(run.output, /never emitted the completion signal \(3 iterations\)/);
+  const prompt = readFileSync(log, "utf8");
+  assert.match(prompt, /^You're answering human input on pr #8 in rubenterlingen\/portfolio/);
+  assert.match(prompt, new RegExp(`- new comment: ${comment.url}\n`));
+  assert.doesNotMatch(prompt, /\{\{/);
 });
