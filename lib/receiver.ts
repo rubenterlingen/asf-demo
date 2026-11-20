@@ -54,7 +54,7 @@ const SUBJECT_EVENTS = new Set([
 /** Handles one delivery. GitHub needs an answer within 10 seconds. */
 export async function receive(request: Request, config: ReceiverConfig): Promise<Response> {
   const body = await request.text();
-  if (!signed(body, request.headers.get("x-hub-signature-256"), config.secret)) {
+  if (!signatureMatches(body, request.headers.get("x-hub-signature-256"), config.secret)) {
     return reply(401, "Refused: the signature doesn't match.");
   }
   const name = request.headers.get("x-github-event") ?? "";
@@ -62,28 +62,28 @@ export async function receive(request: Request, config: ReceiverConfig): Promise
   if (!payload) return reply(200, `Ignored: ${name} isn't about a ticket or PR.`);
 
   const event = parseEvent(JSON.stringify(payload));
-  const app = { apiUrl: config.apiUrl, clientId: config.clientId, privateKey: config.privateKey };
-  const target = await connectAsApp({ ...app, repo: event.subject.repo });
+  const credentials = { apiUrl: config.apiUrl, clientId: config.clientId, privateKey: config.privateKey };
+  const inTarget = await connectAsApp({ ...credentials, repo: event.subject.repo });
   try {
-    const view = await target.gh.readSubject(event.subject);
-    const rejected = await rejection(event, view, target.gh, target.login);
+    const view = await inTarget.gh.readSubject(event.subject);
+    const rejected = await rejection(event, view, inTarget.gh, inTarget.login);
     if (rejected) return reply(200, rejected);
-    await acknowledge(event, view, target.gh, target.login);
+    await acknowledge(event, view, inTarget.gh, inTarget.login);
   } finally {
-    await target.gh.revokeToken();
+    await inTarget.gh.revokeToken();
   }
 
-  const asf = await connectAsApp({ ...app, repo: parseRepo(config.asfRepo) });
+  const inAsf = await connectAsApp({ ...credentials, repo: parseRepo(config.asfRepo) });
   try {
-    await asf.gh.dispatch(config.asfRepo, "asf", payload);
+    await inAsf.gh.dispatch(config.asfRepo, "asf", payload);
   } finally {
-    await asf.gh.revokeToken();
+    await inAsf.gh.revokeToken();
   }
   return reply(200, `Forwarded: ${name} ${event.action ?? ""} on ${describeSubject(event.subject)}.`);
 }
 
 /** Whether `header` is GitHub's HMAC-SHA256 of the raw body, compared in constant time. */
-function signed(body: string, header: string | null, secret: string): boolean {
+function signatureMatches(body: string, header: string | null, secret: string): boolean {
   const expected = Buffer.from(`sha256=${createHmac("sha256", secret).update(body).digest("hex")}`);
   const given = Buffer.from(header ?? "");
   return given.length === expected.length && timingSafeEqual(given, expected);

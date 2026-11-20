@@ -8,7 +8,7 @@ This repo is the demo of ASF, the factory that works on other repos' tickets. It
 - `runner/`: what runs on Actions runners: the composite action, the entry points in `bin/`, `run.ts`, and the task prompts in `tasks/`. Entry points and YAML only wire `lib/` up.
 - `web/`: the webhook receiver, a Next.js app on Vercel with its own `package.json`. Its route only calls `lib/receiver.ts`, so everything it imports from `lib/` uses Node's own modules.
 - `.github/workflows/`: one workflow per task, plus `dispatch.yml` (the router) and `ci.yml`. GitHub only reads workflows from here.
-- `test/`: integration tests that run the entry points as processes against `test/support/fake-github.ts`.
+- `test/`: integration tests against `test/support/fake-github.ts`. They run the runner's entry points as processes, and call `lib/receiver.ts` in process, since the web route only calls it.
 
 ## Agent skills
 

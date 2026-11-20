@@ -89,6 +89,39 @@ test("a human's label that starts a task gets 👀 on the ticket and goes to the
   assert.equal(world.gh.dispatches[0]?.client_payload.label, "agent:plan");
 });
 
+test("on a PR, a comment and a review go to the router as the PR's events", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
+  const comment = world.gh.comment(8, "ruben", "Why this name?");
+  const review = world.gh.review(8, "ruben", "Rename it.");
+
+  for (const delivery of [
+    webhook("issue_comment", {
+      action: "created",
+      issue: { number: 8, pull_request: {} },
+      comment: { id: comment.id },
+      ...sender("ruben"),
+    }),
+    webhook("pull_request_review", {
+      action: "submitted",
+      pull_request: { number: 8 },
+      review: { id: review.id },
+      ...sender("ruben"),
+    }),
+  ]) {
+    assert.equal((await receive(delivery, config)).status, 200);
+  }
+
+  const payloads = world.gh.dispatches.map((d) => d.client_payload);
+  assert.deepEqual(
+    payloads.map((p) => [p.kind, p.event, p.comment_id, p.review_id]),
+    [
+      ["pr", "issue_comment", comment.id, null],
+      ["pr", "pull_request_review", null, review.id],
+    ],
+  );
+});
+
 test("a delivery without the right signature is refused and does nothing", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const payload = { action: "created", issue: { number: 7 }, comment: { id: 1 }, ...sender("ruben") };
