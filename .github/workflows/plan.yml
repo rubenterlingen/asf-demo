@@ -1,0 +1,40 @@
+name: Plan
+
+# Started by the router (#3) on `agent:plan`, and on input while a ticket has it, or by hand:
+# grills the ticket in its comments until it has a plan.
+run-name: plan · ${{ inputs.repo }}#${{ inputs.number }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: The target repo, as owner/name.
+        required: true
+      number:
+        description: The ticket number in that repo.
+        required: true
+
+# The work group; interruptible, as lib/tasks.ts says: new input cancels the run in progress.
+concurrency:
+  group: asf-${{ inputs.repo }}-${{ inputs.number }}-work
+  cancel-in-progress: true
+
+permissions:
+  contents: write # the input-pending repository_dispatch
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/run
+        with:
+          task: plan
+          prompt-file: tasks/plan/prompt.md
+          repo: ${{ inputs.repo }}
+          number: ${{ inputs.number }}
+          interruptible: true
+          app-client-id: ${{ vars.ASF_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.ASF_APP_PRIVATE_KEY }}
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

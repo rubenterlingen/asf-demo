@@ -4,7 +4,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { APP_KEYS, CLIENT_ID, DISPATCH_TOKEN, FakeGitHub } from "./fake-github.ts";
+import { APP_KEYS, ASF_REPO, CLIENT_ID, DISPATCH_TOKEN, FakeGitHub } from "./fake-github.ts";
 import type { Scenario } from "./fake-claude.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
@@ -12,13 +12,46 @@ export const REPO = "rubenterlingen/portfolio";
 
 export type Exit = { code: number | null; output: string };
 
+/** The client_payload the router receives. */
+export type Payload = {
+  repo: string;
+  number: number;
+  kind: "ticket" | "pr";
+  event: string;
+  action: string | null;
+  actor: string;
+  label: string | null;
+  comment_id: number | null;
+  review_id: number | null;
+};
+
 export type JobOptions = {
   number: number;
   task?: string;
   interruptible?: boolean;
   claude?: Scenario;
   promptArgs?: Record<string, string>;
+  maxIterations?: number;
+  /** The run's GITHUB_RUN_ID; by default one of its own. */
+  runId?: string;
+  /** Run as `.github/workflows/<workflow>.yml` does: its task, prompt, iterations and interruptible. */
+  workflow?: string;
 };
+
+/** What a task workflow passes to the run action. */
+function readWorkflow(name: string): Partial<JobOptions> & { promptFile: string } {
+  const yaml = readFileSync(join(ROOT, ".github/workflows", `${name}.yml`), "utf8");
+  const value = (key: string) => new RegExp(`^ +${key}: (.+)$`, "m").exec(yaml)?.[1];
+  const promptFile = value("prompt-file");
+  if (!promptFile) throw new Error(`${name}.yml runs no task`);
+  const iterations = value("max-iterations");
+  return {
+    task: value("task") ?? name,
+    interruptible: value("interruptible") === "true",
+    ...(iterations ? { maxIterations: Number(iterations) } : {}),
+    promptFile: join(ROOT, promptFile),
+  };
+}
 
 export class World {
   readonly gh = new FakeGitHub(REPO);
@@ -59,6 +92,32 @@ export class World {
     }
   }
 
+  /** Runs the router on one event, as dispatch.yml does. `payload` overrides the defaults. */
+  route(payload: Partial<Payload> & { number: number }): Promise<Exit> {
+    const event: Payload = {
+      repo: REPO,
+      kind: this.gh.subjects.get(payload.number)?.kind ?? "ticket",
+      event: "issue_comment",
+      action: "created",
+      actor: "ruben",
+      label: null,
+      comment_id: null,
+      review_id: null,
+      ...payload,
+    };
+    return spawnNode("bin/route.ts", {
+      PATH: process.env.PATH,
+      NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE,
+      GITHUB_API_URL: this.gh.url,
+      GITHUB_REPOSITORY: ASF_REPO,
+      GITHUB_REF: "refs/heads/main",
+      ASF_EVENT: JSON.stringify(event),
+      ASF_APP_CLIENT_ID: CLIENT_ID,
+      ASF_APP_PRIVATE_KEY: APP_KEYS.privateKey,
+      ASF_DISPATCH_TOKEN: DISPATCH_TOKEN,
+    });
+  }
+
   /** Starts a job on a fresh runner. Each command is run when the returned job asks for it. */
   job(options: JobOptions): Job {
     return new Job(this, options, ++this.runs);
@@ -97,10 +156,14 @@ export class Job {
   private readonly world: World;
   private readonly options: JobOptions;
 
+  private readonly promptFile: string;
+
   constructor(world: World, options: JobOptions, run: number) {
     this.world = world;
-    this.options = options;
-    this.runId = String(9000 + run);
+    const workflow = options.workflow ? readWorkflow(options.workflow) : undefined;
+    this.options = { ...workflow, ...options };
+    this.promptFile = workflow?.promptFile ?? join(ROOT, "test/support/prompt.md");
+    this.runId = options.runId ?? String(9000 + run);
     this.runner = join(world.dir, `runner-${this.runId}`);
     for (const dir of ["temp", "workspace", "home", "artifacts"])
       mkdirSync(join(this.runner, dir), { recursive: true });
@@ -198,8 +261,9 @@ export class Job {
       ASF_APP_CLIENT_ID: CLIENT_ID,
       ASF_APP_PRIVATE_KEY: APP_KEYS.privateKey,
       ASF_MODEL: "claude-opus-5-5",
+      ASF_MAX_ITERATIONS: String(this.options.maxIterations ?? 3),
       ASF_DISPATCH_TOKEN: DISPATCH_TOKEN,
-      ASF_PROMPT_FILE: join(ROOT, "test/support/prompt.md"),
+      ASF_PROMPT_FILE: this.promptFile,
       ASF_PROMPT_ARGS: JSON.stringify(this.options.promptArgs ?? { EXTRA: "-" }),
       ASF_ARTIFACT_DIR: this.artifacts,
       CLAUDE_CODE_OAUTH_TOKEN: "fake-oauth-token",
@@ -212,20 +276,26 @@ export class Job {
     extraEnv: NodeJS.ProcessEnv = {},
     onSpawn?: (child: ReturnType<typeof spawn>) => void,
   ): Promise<Exit> {
-    return new Promise((done) => {
-      const child = spawn(process.execPath, [join(ROOT, script)], {
-        cwd: ROOT,
-        env: { ...this.env(), ...extraEnv },
-      });
-      let output = "";
-      child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
-      child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
-      onSpawn?.(child);
-      child.on("close", (code) => {
-        done({ code, output });
-      });
-    });
+    return spawnNode(script, { ...this.env(), ...extraEnv }, onSpawn);
   }
+}
+
+/** Runs one of ASF's entry points as a process, from the asf-demo root. */
+function spawnNode(
+  script: string,
+  env: NodeJS.ProcessEnv,
+  onSpawn?: (child: ReturnType<typeof spawn>) => void,
+): Promise<Exit> {
+  return new Promise((done) => {
+    const child = spawn(process.execPath, [join(ROOT, script)], { cwd: ROOT, env });
+    let output = "";
+    child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    onSpawn?.(child);
+    child.on("close", (code) => {
+      done({ code, output });
+    });
+  });
 }
 
 function git(cwd: string, ...args: string[]): string {

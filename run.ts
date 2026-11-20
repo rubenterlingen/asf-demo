@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runTask } from "./lib/agent.ts";
 import { ASF_ROOT, readRun, required, stepFiles } from "./lib/env.ts";
+import { renderChanges } from "./lib/marker.ts";
 import { readState } from "./lib/status.ts";
 import { repoPath } from "./lib/subject.ts";
 
@@ -31,8 +32,10 @@ const { result, message } = await runTask({
     REPO: repoPath(run.subject.repo),
     NUMBER: String(run.subject.number),
     KIND: state.kind,
+    CHANGES: renderChanges(state.changes),
   },
   model: required("ASF_MODEL"),
+  maxIterations: Number(required("ASF_MAX_ITERATIONS")),
   checkout,
   logFile,
   signal: controller.signal,
