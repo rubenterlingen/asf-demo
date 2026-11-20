@@ -13,6 +13,7 @@ export type TaskInfo = {
 export const TASKS = {
   implement: { interruptible: false, group: "work" },
   "comment-response": { interruptible: true, group: "respond" },
+  plan: { interruptible: true, group: "work" },
   smoke: { interruptible: false, group: "work" },
 } as const satisfies Record<string, TaskInfo>;
 

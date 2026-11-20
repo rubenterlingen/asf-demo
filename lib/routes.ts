@@ -8,6 +8,8 @@ export type Route = {
     action?: string;
     label?: string;
     kind?: Kind;
+    /** Matches a subject that has this label. */
+    hasLabel?: string;
     /** Matches human input: a comment, review or edit by someone who directs the factory. */
     input?: true;
   };
@@ -19,7 +21,10 @@ export const ROUTES: Route[] = [
     when: { event: "issues", action: "labeled", label: "agent:implement", kind: "ticket" },
     task: "implement",
   },
+  { when: { event: "issues", action: "labeled", label: "agent:plan", kind: "ticket" }, task: "plan" },
+  { when: { event: "issues", action: "labeled", label: "agent", kind: "ticket" }, task: "comment-response" },
   { when: { event: "input-pending" }, task: "comment-response" },
+  { when: { input: true, hasLabel: "agent:plan" }, task: "plan" },
   { when: { input: true }, task: "comment-response" },
   { when: { action: "labeled", label: "agent:smoke" }, task: "smoke" },
 ];

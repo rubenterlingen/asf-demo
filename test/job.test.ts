@@ -360,3 +360,19 @@ test("comment response runs its own prompt on a PR, with the input it answers, a
   assert.match(prompt, new RegExp(`- new comment: ${comment.url}\n`));
   assert.doesNotMatch(prompt, /\{\{/);
 });
+
+test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptible task", async () => {
+  world.gh.addSubject(7, "ticket");
+  const log = `${world.dir}/prompts.txt`;
+  const job = world.job({ number: 7, workflow: "plan", claude: { promptLog: log, complete: false } });
+
+  await job.begin();
+  const working = world.gh.subject(7).labels.includes("agent:working");
+  const run = await job.run();
+
+  assert.equal(working, !TASKS.plan.interruptible);
+  assert.match(run.output, /never emitted the completion signal \(3 iterations\)/);
+  const prompt = readFileSync(log, "utf8");
+  assert.match(prompt, /^You're grilling ticket #7 in rubenterlingen\/portfolio in its comments/);
+  assert.doesNotMatch(prompt, /\{\{/);
+});

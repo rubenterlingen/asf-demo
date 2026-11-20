@@ -76,7 +76,8 @@ export async function route(event: Event, router: Router): Promise<string> {
     return `Stopped: ${task} on ${where} ${reason}.`;
   }
 
-  if (TASKS[task].group === "work") {
+  // A comment response that hands off to a work task finishes its own run.
+  if (TASKS[task].group === "work" && !fromApp) {
     for (const run of running.filter((r) => TASKS[r.task].group === "respond")) {
       await router.asf.cancelRun(router.asfRepo, run.id);
     }
@@ -88,10 +89,10 @@ export async function route(event: Event, router: Router): Promise<string> {
   return `Started ${task} on ${where}${running.some((r) => r.task === task) ? ", in place of its run in progress" : ""}.`;
 }
 
-/** A ticket with an `agent:` label, or a PR from an `agent/<n>` branch. */
+/** A ticket with an `agent` or `agent:` label, or a PR from an `agent/<n>` branch. */
 const isFactorySubject = (view: SubjectView): boolean =>
   view.kind === "ticket"
-    ? view.labels.some((label) => label.startsWith("agent:"))
+    ? view.labels.some((label) => label === "agent" || label.startsWith("agent:"))
     : /^agent\/\d+$/.test(view.headRef ?? "");
 
 function matches(
@@ -105,6 +106,7 @@ function matches(
     (when.action === undefined || when.action === event.action) &&
     (when.label === undefined || when.label === event.label) &&
     (when.kind === undefined || when.kind === view.kind) &&
+    (when.hasLabel === undefined || view.labels.includes(when.hasLabel)) &&
     (when.input === undefined || input)
   );
 }

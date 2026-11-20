@@ -249,6 +249,56 @@ test("the chain guard stops a task's 4th run without human input, until a human 
   assert.equal(world.gh.workflowRuns.length, 4);
 });
 
+test("agent:plan starts plan, input on that ticket goes to plan, and new input restarts it", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent:plan");
+
+  const labeled = await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:plan" });
+  await begin("plan");
+  const restarted = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Blue.").id });
+
+  assert.match(labeled.output, /Started plan/);
+  assert.match(restarted.output, /Started plan on .*#7, in place of its run in progress/);
+  assert.deepEqual(started(), [`plan · ${REPO}#7 · completed`, `plan · ${REPO}#7 · queued`]);
+  assert.deepEqual(world.gh.subject(7).labels, ["agent:plan"], "plan is interruptible: no agent:working");
+});
+
+test("the agent label starts a comment response, and makes the ticket's input count", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+
+  const labeled = await world.route({ number: 7, event: "issues", action: "labeled", label: "agent" });
+  const [first] = world.gh.workflowRuns;
+  assert.ok(first);
+  first.status = "completed";
+  const comment = await world.route({
+    number: 7,
+    comment_id: world.gh.comment(7, "ruben", "Help me plan this.").id,
+  });
+
+  assert.match(labeled.output, /Started comment-response/);
+  assert.match(comment.output, /Started comment-response/);
+});
+
+test("comment response hands off with a label, and finishes its own run", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Please implement it.").id });
+  await begin("comment-response");
+  world.gh.subject(7).labels.push("agent:implement");
+
+  const exit = await world.route({
+    number: 7,
+    event: "issues",
+    action: "labeled",
+    label: "agent:implement",
+    actor: BOT_LOGIN,
+  });
+
+  assert.match(exit.output, /Started implement/);
+  assert.deepEqual(started(), [
+    `comment-response · ${REPO}#7 · in_progress`,
+    `implement · ${REPO}#7 · queued`,
+  ]);
+});
+
 test("a malformed event fails the run, naming what's wrong", async () => {
   const exit = await world.route({ number: 7, kind: "issue" as "ticket" });
 
