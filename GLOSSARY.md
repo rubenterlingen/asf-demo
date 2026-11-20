@@ -49,6 +49,14 @@ _Avoid_: bot comment, progress comment
 A comment, review or edit to a ticket or PR by someone allowed to direct the factory there; never the factory's own. Without it, the factory runs only a few times on a ticket before it stops and waits.
 _Avoid_: user input, feedback
 
+**Chain guard**:
+The limit on how often a task runs on a ticket without human input: after 3 runs, it stops and asks a human.
+_Avoid_: loop limit, retry limit
+
+**Comment response**:
+The task that answers human input on a ticket or PR the factory is working on.
+_Avoid_: reply bot, auto-reply
+
 **Retro**:
 Looking back at agent sessions or PRs to turn recurring mistakes and review comments into coding rules, glossary terms or automated checks, so each comment is made only once. Done by hand or by the retro task.
 _Avoid_: retrospective, post-mortem
