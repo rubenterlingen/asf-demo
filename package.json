@@ -1,0 +1,21 @@
+{
+  "name": "asf-demo",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "node --test lib/*.test.ts"
+  },
+  "dependencies": {
+    "@actions/artifact": "6.3.1",
+    "@ai-hero/sandcastle": "0.14.0",
+    "@anthropic-ai/claude-code": "2.1.329"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "typescript": "5.9.3"
+  }
+}

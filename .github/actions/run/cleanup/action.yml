@@ -1,0 +1,28 @@
+name: ASF cleanup
+description: >
+  Step 6 of the ASF run action. Its post step runs at the end of the job, also after a failure
+  or a cancellation, where an `if: always()` step inside a composite action doesn't reliably run.
+
+inputs:
+  token:
+    required: true
+  app_slug:
+    required: true
+  dispatch_token:
+    required: true
+  repo:
+    required: true
+  number:
+    required: true
+  kind:
+    required: true
+  task:
+    required: true
+  interruptible:
+    required: true
+
+runs:
+  using: node24
+  main: main.js
+  post: post.js
+  post-if: always()
