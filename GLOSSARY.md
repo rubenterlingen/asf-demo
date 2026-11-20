@@ -14,6 +14,14 @@ _Avoid_: the bot
 
 ### Work
 
+**Target repo**:
+The repository whose tickets ASF works on. ASF itself runs elsewhere.
+_Avoid_: client repo, host repo
+
+**Subject**:
+The ticket or PR a run works on.
+_Avoid_: item, issue, target
+
 **Ticket**:
 A unit of work in the ticket tracker.
 _Avoid_: issue, story, work order
