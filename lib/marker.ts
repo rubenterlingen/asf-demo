@@ -140,7 +140,8 @@ export function startRun(
   const sinceHandled = compare(marker.handled, now);
   return {
     marker: { ...marker, input, current: { task: run.task, runId: run.runId }, runs },
-    toHandle: sinceHandled.withEyes,
+    // The subject's 👀 can also be for a label, which the marker doesn't track.
+    toHandle: [...new Set([...sinceHandled.withEyes, ...(now.subject.eyes ? [now.subject.nodeId] : [])])],
     input,
     changes: sinceHandled.changes,
   };

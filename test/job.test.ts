@@ -376,3 +376,12 @@ test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptib
   assert.match(prompt, /^You're grilling ticket #7 in rubenterlingen\/portfolio in its comments/);
   assert.doesNotMatch(prompt, /\{\{/);
 });
+
+test("👀 on the subject itself gets 🚀 once a run succeeds", async () => {
+  const subject = world.gh.addSubject(7, "ticket");
+  subject.reactions.push({ content: "EYES", by: BOT_LOGIN });
+
+  await world.job({ number: 7 }).all();
+
+  assert.deepEqual(subject.reactions, [{ content: "ROCKET", by: BOT_LOGIN }]);
+});

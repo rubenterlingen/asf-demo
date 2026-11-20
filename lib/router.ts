@@ -81,6 +81,8 @@ export async function route(event: Event, router: RouterContext): Promise<string
       await router.asf.cancelRun(router.asfRepo, run.id);
     }
   }
+  // A human's label that starts a task gets 👀 on the subject, as input does.
+  if (!input && !fromApp && event.action === "labeled") await target.addEyes(view.snapshot.subject.nodeId);
   await router.asf.startWorkflow(router.asfRepo, `${task}.yml`, router.ref, {
     repo: repoPath(event.subject.repo),
     number: String(event.subject.number),
