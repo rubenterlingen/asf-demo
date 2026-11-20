@@ -13,7 +13,8 @@ When that list is "None.", the request is the {{KIND}}'s body: someone just brou
    - A clear request to implement a ticket: draft "Starting the implementation." and note the label `agent:implement`.
    - A clear request on a ticket: update the plan in the ticket body (`gh issue edit {{NUMBER}} --body-file <file>`), or draft a reply. On a ticket, commit nothing.
    - An unclear comment: draft one short question.
-   - Input that asks for nothing, such as a thank-you or a deleted comment: no reply.
+   - A greeting or a thank-you: draft a one-line reply. On a first reply, say what you can do here: answer, plan, or implement.
+   - A deleted comment: no reply.
 
    This step is done when every entry has its decision.
 3. Post every draft now, after all other changes and before the labels. A reply to a review comment goes in its thread: `gh api repos/{{REPO}}/pulls/{{NUMBER}}/comments/<id>/replies -f body=<reply>`. Every other reply is a comment on the {{KIND}}: `gh issue comment {{NUMBER}} --body-file <file>`.

@@ -336,6 +336,20 @@ test("needs-human holds back the App's events, not a human's label", async () =>
   assert.match(human.output, /Started plan/);
 });
 
+test("a human's label that starts a task gets 👀 on the ticket; the App's own label doesn't", async () => {
+  const human = world.gh.addSubject(7, "ticket");
+  human.labels.push("agent");
+  const app = world.gh.addSubject(8, "ticket");
+  app.labels.push("agent", "agent:plan");
+
+  await world.route({ number: 7, event: "issues", action: "labeled", label: "agent" });
+  await world.route({ number: 8, event: "issues", action: "labeled", label: "agent:plan", actor: BOT_LOGIN });
+
+  assert.deepEqual(human.reactions, eyes);
+  assert.deepEqual(app.reactions, []);
+  assert.deepEqual(started(), [`comment-response · ${REPO}#7 · queued`, `plan · ${REPO}#8 · queued`]);
+});
+
 test("a malformed event fails the run, naming what's wrong", async () => {
   const exit = await world.route({ number: 7, kind: "issue" as "ticket" });
 
