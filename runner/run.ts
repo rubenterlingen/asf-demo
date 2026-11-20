@@ -2,7 +2,7 @@
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runTask } from "../lib/agent.ts";
-import { ASF_ROOT, readRun, required, stepFiles } from "../lib/env.ts";
+import { ASF_ROOT, readAgent, readRun, required, stepFiles } from "../lib/env.ts";
 import { renderChanges } from "../lib/marker.ts";
 import { readState } from "../lib/status.ts";
 import { repoPath } from "../lib/subject.ts";
@@ -24,7 +24,9 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   });
 }
 
+const { agent, model } = readAgent();
 const { result, message } = await runTask({
+  agent,
   name: run.task,
   promptFile: resolve(ASF_ROOT, required("ASF_PROMPT_FILE")),
   promptArgs: {
@@ -34,7 +36,7 @@ const { result, message } = await runTask({
     KIND: state.kind,
     CHANGES: renderChanges(state.changes),
   },
-  model: required("ASF_MODEL"),
+  model,
   maxIterations: Number(required("ASF_MAX_ITERATIONS")),
   checkout,
   logFile,

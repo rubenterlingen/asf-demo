@@ -411,3 +411,21 @@ test("an App comment with 👍 Agree ticked by a human is input: in CHANGES, and
     "unticking is an edit",
   );
 });
+
+test("with ASF_AGENT=copilot a task runs on Copilot CLI, with the same prompt, skills and instructions", async () => {
+  world.gh.addSubject(7, "ticket");
+  const log = `${world.dir}/prompts.txt`;
+  const job = world.job({ number: 7, agent: "copilot", claude: { promptLog: log } });
+
+  const { run, end } = await job.all();
+
+  assert.equal(run.code, 0, run.output);
+  assert.equal(end.code, 0, end.output);
+  assert.match(readFileSync(log, "utf8"), /^Work on ticket 7 in rubenterlingen\/portfolio\./);
+  assert.equal(existsSync(join(job.home, ".agents/skills/grilling/SKILL.md")), true);
+  assert.match(
+    readFileSync(join(job.home, ".copilot/copilot-instructions.md"), "utf8"),
+    /docs\/agents\/issue-tracker\.md/,
+  );
+  assert.match(world.gh.statusComment(7)?.body ?? "", /✅ done/);
+});

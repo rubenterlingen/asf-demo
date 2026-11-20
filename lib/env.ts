@@ -1,6 +1,7 @@
 // Reads the job's environment, as the composite action sets it. Only the entry points use this.
 import { appendFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import type { AgentName } from "./agent.ts";
 import { connectAsApp } from "./github.ts";
 import type { Run } from "./status.ts";
 import { parseRepo } from "./subject.ts";
@@ -29,6 +30,17 @@ export function readRun(): Run {
     runId,
     runUrl: `${required("GITHUB_SERVER_URL")}/${required("GITHUB_REPOSITORY")}/actions/runs/${runId}`,
   };
+}
+
+/** The agent the run uses (ASF_AGENT, Claude by default) and its model. */
+export function readAgent(): { agent: AgentName; model: string } {
+  // A workflow passes an unset variable as an empty string.
+  const set = (name: string) => (process.env[name] === "" ? undefined : process.env[name]);
+  const agent = set("ASF_AGENT") ?? "claude";
+  if (agent === "claude") return { agent, model: required("ASF_MODEL") };
+  // auto lets Copilot pick the model.
+  if (agent === "copilot") return { agent, model: set("ASF_COPILOT_MODEL") ?? "auto" };
+  throw new Error(`ASF_AGENT must be claude or copilot, not '${agent}'.`);
 }
 
 /** Files that pass state between the steps of one job. */

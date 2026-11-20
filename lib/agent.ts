@@ -1,11 +1,15 @@
-// Runs a task's prompt through Sandcastle and Claude Code, in the target checkout.
+// Runs a task's prompt through Sandcastle, on Claude Code or GitHub Copilot CLI, in the target checkout.
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
-import { claudeCode, run } from "@ai-hero/sandcastle";
+import { claudeCode, copilot, run } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import type { Result } from "./status.ts";
 
+/** The CLI a task runs on: Claude Code, or GitHub Copilot CLI. */
+export type AgentName = "claude" | "copilot";
+
 export type Task = {
+  agent: AgentName;
   name: string;
   /** An absolute path: Sandcastle resolves a relative one against process.cwd(). */
   promptFile: string;
@@ -23,7 +27,8 @@ export async function runTask(task: Task): Promise<{ result: Result; message?: s
   try {
     const outcome = await run({
       name: task.name,
-      agent: claudeCode(task.model),
+      agent:
+        task.agent === "copilot" ? copilot(task.model, { captureSessions: false }) : claudeCode(task.model),
       sandbox: noSandbox(),
       cwd: task.checkout,
       promptFile: task.promptFile,
