@@ -11,6 +11,8 @@ export type Event = {
   action: string | null;
   actor: string;
   label: string | null;
+  /** The comment or review comment the event is about. */
+  commentId: number | null;
 };
 
 /** Events whose sender, when it isn't the App, gives human input. */
@@ -47,5 +49,6 @@ export function parseEvent(json: string): Event {
     action: optional("action"),
     actor: text("actor"),
     label: optional("label"),
+    commentId: typeof payload.comment_id === "number" ? payload.comment_id : null,
   };
 }

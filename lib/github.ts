@@ -29,6 +29,9 @@ export class GitHubError extends Error {
 /** Roles that may direct the factory: triage or higher. */
 const DIRECTING_ROLES = new Set(["admin", "maintain", "write", "triage"]);
 
+/** A ticked "👍 Agree with all recommendations" box, at the end of the App's questions. */
+const AGREED = /^- \[x\] 👍 Agree with all recommendations/im;
+
 /** The App's own account, as it appears on comments and commits. */
 export const appLogin = (slug: string): string => `${slug}[bot]`;
 
@@ -178,10 +181,13 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       if (!subject) throw new GitHubError(`${repoPath(ref.repo)}#${String(ref.number)} doesn't exist`, 404);
 
       const mayDirect = (login: string | undefined) => (login ? client.mayDirect(ref.repo, login) : false);
-      const humanInput = async (nodes: InputNode[]): Promise<Input[]> => {
+      const humanInput = async (nodes: (InputNode | CommentNode)[]): Promise<Input[]> => {
         const inputs: Input[] = [];
         for (const node of nodes) {
-          if (node.viewerDidAuthor || !(await mayDirect(node.author?.login))) continue;
+          // The App's own comment counts once a human ticked its Agree box: that human is the input.
+          const agreed = node.viewerDidAuthor && "body" in node && AGREED.test(node.body);
+          const human = agreed ? node.editor?.login : node.author?.login;
+          if ((node.viewerDidAuthor && !agreed) || !(await mayDirect(human))) continue;
           inputs.push({
             id: String(node.databaseId),
             nodeId: node.id,
@@ -308,7 +314,7 @@ type InputNode = Reactions & {
   viewerDidAuthor: boolean;
   author: { login: string } | null;
 };
-type CommentNode = InputNode & { body: string };
+type CommentNode = InputNode & { body: string; editor: { login: string } | null };
 type ReviewNode = InputNode & { comments: Page<InputNode> };
 type SubjectNode = Reactions & {
   __typename: "Issue" | "PullRequest";
@@ -329,7 +335,7 @@ const hasEyes = (node: Reactions) =>
 const PAGE = "pageInfo { hasNextPage endCursor }";
 const INPUT =
   "id databaseId url updatedAt viewerDidAuthor author { login } reactionGroups { content viewerHasReacted }";
-const COMMENTS = `${PAGE} nodes { ${INPUT} body }`;
+const COMMENTS = `${PAGE} nodes { ${INPUT} body editor { login } }`;
 const REVIEWS = `${PAGE} nodes { ${INPUT} comments(first: 100) { ${PAGE} nodes { ${INPUT} } } }`;
 const SUBJECT =
   "id url state labels(first: 100) { nodes { name } } lastEditedAt editor { login } reactionGroups { content viewerHasReacted }";

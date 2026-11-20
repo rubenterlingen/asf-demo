@@ -385,3 +385,16 @@ test("👀 on the subject itself gets 🚀 once a run succeeds", async () => {
 
   assert.deepEqual(subject.reactions, [{ content: "ROCKET", by: BOT_LOGIN }]);
 });
+
+test("an App comment with 👍 Agree ticked by a human is input: in CHANGES, and runs start over", async () => {
+  world.gh.addSubject(7, "ticket");
+  const question = world.gh.comment(7, BOT_LOGIN, "❓ Q1 …\n\n- [ ] 👍 Agree with all recommendations");
+  await world.job({ number: 7, task: "plan" }).all();
+  world.gh.edit(question, "ruben", question.body.replace("- [ ]", "- [x]"));
+  const log = `${world.dir}/prompts.txt`;
+
+  await world.job({ number: 7, task: "plan", claude: { promptLog: log } }).all();
+
+  assert.match(readFileSync(log, "utf8"), new RegExp(`- new comment: ${question.url}\n`));
+  assert.deepEqual(marker(world.gh.statusComment(7)?.body).runs, { plan: 1 });
+});

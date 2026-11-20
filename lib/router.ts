@@ -39,6 +39,15 @@ export async function route(event: Event, router: RouterContext): Promise<string
     return `Ignored: ${event.actor} doesn't direct the factory on ${repoPath(event.subject.repo)}.`;
   }
 
+  // An edit to the App's own comment is input only when a human ticked its Agree box.
+  if (input && event.action === "edited" && event.commentId !== null) {
+    const inputs =
+      event.event === "pull_request_review_comment" ? view.snapshot.reviewComments : view.snapshot.comments;
+    if (!inputs.some((i) => i.id === String(event.commentId))) {
+      return `Ignored: comment ${String(event.commentId)} on ${where} isn't human input.`;
+    }
+  }
+
   const marker = parseMarker(view.status?.body);
   if (input) {
     for (const nodeId of unacknowledged(marker, view.snapshot)) await target.addEyes(nodeId);

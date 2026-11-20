@@ -12,7 +12,8 @@ When that list is "None.", the request is the {{KIND}}'s body: someone just brou
    - A clear request to plan, grill or refine a ticket: draft "Starting a plan." and note the label `agent:plan`.
    - A clear request to implement a ticket: draft "Starting the implementation." and note the label `agent:implement`.
    - A clear request on a ticket: update the plan in the ticket body (`gh issue edit {{NUMBER}} --body-file <file>`), or draft a reply. On a ticket, commit nothing.
-   - An unclear comment: draft one short question.
+   - An unclear comment: draft one short question, with a recommended answer, ending with the line `- [ ] 👍 Agree with all recommendations`.
+   - A ticked `👍 Agree with all recommendations` box in your earlier question, or a reply of just `👍`: take the recommended answer, and act on it as on a clear request.
    - A greeting or a thank-you: draft a one-line reply. On a first reply, say what you can do here: answer, plan, or implement.
    - A deleted comment: no reply.
 

@@ -31,6 +31,8 @@ export type Comment = {
   url: string;
   body: string;
   author: string;
+  /** The last one to edit it, when that isn't the author. */
+  editor?: string;
   updatedAt: string;
   reactions: Reaction[];
 };
@@ -160,6 +162,13 @@ export class FakeGitHub {
     subject.lastEditedAt = this.now();
     subject.editor = editor;
     if (eyes) subject.reactions.push({ content: "EYES", by: BOT_LOGIN });
+  }
+
+  /** Edits a comment as `editor`, as ticking a box in it does. */
+  edit(comment: Comment, editor: string, body: string): void {
+    comment.body = body;
+    comment.editor = editor;
+    comment.updatedAt = this.now();
   }
 
   /** Expires every installation token handed out so far, as an hour passing would. */
@@ -469,7 +478,11 @@ class GraphView {
     reactionGroups: this.groups(c.reactions),
   });
 
-  comment = (c: Comment) => ({ ...this.input(c), body: c.body });
+  comment = (c: Comment) => ({
+    ...this.input(c),
+    body: c.body,
+    editor: { login: (c.editor ?? c.author).replace(/\[bot\]$/, "") },
+  });
 
   review = (r: Review) => ({ ...this.input(r), comments: this.page(r.comments, undefined, this.input) });
 
