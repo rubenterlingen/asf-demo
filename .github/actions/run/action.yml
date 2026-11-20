@@ -1,7 +1,8 @@
 name: ASF run
 description: >
-  Runs one ASF task on a ticket or PR in a target repo. The calling workflow checks out
-  asf-demo at the workspace root first, and grants `contents: write` for the input-pending dispatch.
+  Runs one ASF task on a ticket or PR in a target repo. The calling workflow checks out asf-demo
+  at the workspace root first, and grants `contents: write` for the input-pending dispatch.
+  All logic lives in bin/begin.ts, run.ts and bin/end.ts; this file only wires them up.
 
 inputs:
   task:
@@ -35,18 +36,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Check the inputs
-      id: target
-      shell: bash
-      env:
-        INTERRUPTIBLE: ${{ inputs.interruptible }}
-        REPO: ${{ inputs.repo }}
-      run: |
-        case "$INTERRUPTIBLE" in true|false) ;; *) echo "::error::interruptible must be true or false, not '$INTERRUPTIBLE'"; exit 1 ;; esac
-        [[ "$REPO" == */* ]] || { echo "::error::repo must be owner/name, not '$REPO'"; exit 1; }
-        echo "owner=${REPO%%/*}" >> "$GITHUB_OUTPUT"
-        echo "name=${REPO#*/}" >> "$GITHUB_OUTPUT"
-
     - uses: actions/setup-node@v4
       with:
         node-version: 22
@@ -60,7 +49,15 @@ runs:
         npm ci --no-audit --no-fund
         echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
 
-    # 1. An App token for the target repo.
+    - name: Split the target repo
+      id: target
+      shell: bash
+      env:
+        REPO: ${{ inputs.repo }}
+      run: |
+        echo "owner=${REPO%%/*}" >> "$GITHUB_OUTPUT"
+        echo "name=${REPO#*/}" >> "$GITHUB_OUTPUT"
+
     - id: token
       uses: actions/create-github-app-token@v2
       with:
@@ -69,90 +66,39 @@ runs:
         owner: ${{ steps.target.outputs.owner }}
         repositories: ${{ steps.target.outputs.name }}
 
-    - name: Ticket or PR
-      id: kind
-      shell: bash
-      env:
-        GH_TOKEN: ${{ steps.token.outputs.token }}
-        REPO: ${{ inputs.repo }}
-        NUMBER: ${{ inputs.number }}
-      run: |
-        if [ "$(gh api "repos/$REPO/issues/$NUMBER" --jq '.pull_request != null')" = true ]; then
-          echo "kind=pr" >> "$GITHUB_OUTPUT"
-        else
-          echo "kind=issue" >> "$GITHUB_OUTPUT"
-        fi
-
-    # 6. Registered after the token, so its post step runs before the token is revoked.
+    # Registered after the token, so its post step (bin/end.ts) runs before the token is revoked.
     - name: Register the cleanup
       uses: ./.github/actions/run/cleanup
       with:
+        task: ${{ inputs.task }}
+        repo: ${{ inputs.repo }}
+        number: ${{ inputs.number }}
+        interruptible: ${{ inputs.interruptible }}
         token: ${{ steps.token.outputs.token }}
         app_slug: ${{ steps.token.outputs.app-slug }}
         dispatch_token: ${{ github.token }}
-        repo: ${{ inputs.repo }}
-        number: ${{ inputs.number }}
-        kind: ${{ steps.kind.outputs.kind }}
-        task: ${{ inputs.task }}
-        interruptible: ${{ inputs.interruptible }}
 
-    # 1 and 2. The checkout, the bot's git identity and GH_TOKEN.
-    - name: Check out the target
+    - name: Begin
       shell: bash
       env:
-        GH_TOKEN: ${{ steps.token.outputs.token }}
-        SLUG: ${{ steps.token.outputs.app-slug }}
-        REPO: ${{ inputs.repo }}
-        NUMBER: ${{ inputs.number }}
-        KIND: ${{ steps.kind.outputs.kind }}
-        DIR: ${{ runner.temp }}/target
-      run: |
-        echo "GH_TOKEN=$GH_TOKEN" >> "$GITHUB_ENV"
-        gh auth setup-git
-        id=$(gh api "users/$SLUG%5Bbot%5D" --jq .id)
-        git config --global user.name "$SLUG[bot]"
-        git config --global user.email "$id+$SLUG[bot]@users.noreply.github.com"
-
-        git clone --filter=blob:none "https://github.com/$REPO.git" "$DIR"
-        cd "$DIR"
-        echo ".sandcastle/" >> .git/info/exclude
-        if [ "$KIND" = pr ]; then
-          gh pr checkout "$NUMBER"
-        elif git ls-remote --exit-code --heads origin "agent/$NUMBER" > /dev/null; then
-          git checkout "agent/$NUMBER"
-        else
-          git checkout -b "agent/$NUMBER"
-        fi
-
-    # 3. Skills and config go to ~/.claude, never into the target checkout.
-    - name: Skills and CLAUDE.md
-      shell: bash
-      run: |
-        mkdir -p ~/.claude/skills
-        cp -RL "$GITHUB_WORKSPACE/.agents/skills/." ~/.claude/skills/
-        sed "s|{{ASF}}|$GITHUB_WORKSPACE|g" "$GITHUB_ACTION_PATH/agent-skills.md" > ~/.claude/CLAUDE.md
-
-    # 4. The status comment, and agent:working.
-    - name: Status comment
-      shell: bash
-      env:
+        ASF_TASK: ${{ inputs.task }}
         ASF_REPO: ${{ inputs.repo }}
         ASF_NUMBER: ${{ inputs.number }}
-        ASF_TASK: ${{ inputs.task }}
         ASF_INTERRUPTIBLE: ${{ inputs.interruptible }}
-      run: node "$GITHUB_WORKSPACE/lib/start.ts"
+        ASF_TOKEN: ${{ steps.token.outputs.token }}
+        ASF_APP_SLUG: ${{ steps.token.outputs.app-slug }}
+      run: node "$GITHUB_WORKSPACE/bin/begin.ts"
 
-    # 5. The run.
     - name: Run ${{ inputs.task }}
       shell: bash
       env:
         ASF_TASK: ${{ inputs.task }}
+        ASF_REPO: ${{ inputs.repo }}
+        ASF_NUMBER: ${{ inputs.number }}
+        ASF_INTERRUPTIBLE: ${{ inputs.interruptible }}
         ASF_PROMPT_FILE: ${{ inputs.prompt-file }}
         ASF_PROMPT_ARGS: ${{ inputs.prompt-args }}
         ASF_MODEL: ${{ inputs.model }}
-        ASF_REPO: ${{ inputs.repo }}
-        ASF_NUMBER: ${{ inputs.number }}
-        ASF_KIND: ${{ steps.kind.outputs.kind }}
-        ASF_TARGET_DIR: ${{ runner.temp }}/target
+        GH_TOKEN: ${{ steps.token.outputs.token }}
         CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-code-oauth-token }}
       run: node "$GITHUB_WORKSPACE/run.ts"

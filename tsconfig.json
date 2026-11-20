@@ -9,7 +9,9 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
-    "types": ["node"]
+    "types": ["node"],
+    "allowJs": true,
+    "noUncheckedIndexedAccess": true
   },
-  "include": ["*.ts", "lib/**/*.ts", ".github/actions/**/*.ts"]
+  "include": ["*.ts", "*.js", "bin/**/*.ts", "lib/**/*.ts", "test/**/*.ts", ".github/actions/**/*.js"]
 }

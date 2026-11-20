@@ -19,9 +19,9 @@ export type Marker = {
 /** One piece of human input as it is now on GitHub. */
 export type Item = { id: string; nodeId: string; updatedAt: string; eyes: boolean };
 
-/** All human input on a ticket or PR. */
+/** All human input on a subject. */
 export type Snapshot = {
-  /** The ticket or PR itself; `humanEdit` is false when its last editor wasn't human input. */
+  /** The subject itself; `humanEdit` is false when its last editor wasn't a human. */
   subject: { nodeId: string; editedAt: string | null; humanEdit: boolean; eyes: boolean };
   comments: Item[];
   reviews: Item[];
@@ -29,11 +29,13 @@ export type Snapshot = {
 };
 
 const PATTERN = /<!-- asf-status (\{.*\}) -->/s;
+const KINDS = ["comments", "reviews", "reviewComments"] as const;
 
 export function emptyMarker(): Marker {
   return { v: 1, body: null, comments: {}, reviews: {}, reviewComments: {}, current: null, runs: {} };
 }
 
+/** Reads the marker from a status comment. A missing, broken or unknown one reads as empty. */
 export function parseMarker(text: string | undefined): Marker {
   const json = text?.match(PATTERN)?.[1];
   if (!json) return emptyMarker();
@@ -50,9 +52,9 @@ export function renderStatus(visible: string, marker: Marker): string {
 }
 
 /**
- * Compares the input on GitHub with what the marker has seen.
- * `changed` is true when there is human input since the last run (new, edited or deleted);
- * `handled` lists the node IDs of the changed input that carries the router's 👀.
+ * Compares the human input on GitHub with what the marker has seen. `changed` is true when there
+ * is human input since the last run: new, edited or deleted. `handled` lists the node IDs of the
+ * changed input that carries the router's 👀.
  */
 export function diffInput(marker: Marker, now: Snapshot): { changed: boolean; handled: string[] } {
   let changed = false;
@@ -63,7 +65,7 @@ export function diffInput(marker: Marker, now: Snapshot): { changed: boolean; ha
     if (now.subject.eyes) handled.push(now.subject.nodeId);
   }
 
-  for (const kind of ["comments", "reviews", "reviewComments"] as const) {
+  for (const kind of KINDS) {
     const seen = marker[kind];
     for (const item of now[kind]) {
       if (seen[item.id] === item.updatedAt) continue;
@@ -78,10 +80,9 @@ export function diffInput(marker: Marker, now: Snapshot): { changed: boolean; ha
 }
 
 /** The marker for a run of `task` that starts now. */
-export function startRun(marker: Marker, now: Snapshot, task: string, runId: string): Marker {
-  const { changed } = diffInput(marker, now);
-  const runs = changed ? {} : { ...marker.runs };
-  runs[task] = (runs[task] ?? 0) + 1;
+export function startRun(marker: Marker, now: Snapshot, run: { task: string; runId: string }): Marker {
+  const runs = diffInput(marker, now).changed ? {} : { ...marker.runs };
+  runs[run.task] = (runs[run.task] ?? 0) + 1;
   const seen = (items: Item[]): Seen => Object.fromEntries(items.map((item) => [item.id, item.updatedAt]));
   return {
     v: 1,
@@ -89,7 +90,7 @@ export function startRun(marker: Marker, now: Snapshot, task: string, runId: str
     comments: seen(now.comments),
     reviews: seen(now.reviews),
     reviewComments: seen(now.reviewComments),
-    current: { task, runId },
+    current: { task: run.task, runId: run.runId },
     runs,
   };
 }

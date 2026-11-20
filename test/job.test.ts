@@ -1,0 +1,223 @@
+// An ASF job end to end: begin, run and end, as the composite action runs them.
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { BOT_ID, BOT_LOGIN } from "./support/fake-github.ts";
+import { World } from "./support/world.ts";
+
+let world: World;
+beforeEach(async () => {
+  world = await World.create();
+  world.gh.roles.set("ruben", "admin");
+});
+afterEach(async () => {
+  await world.dispose();
+});
+
+const marker = (body: string | undefined) =>
+  JSON.parse(body?.match(/<!-- asf-status (\{.*\}) -->/s)?.[1] ?? "null") as {
+    runs: Record<string, number>;
+    current: unknown;
+  };
+
+test("a ticket run works on agent/<n>, reports done and marks the input it handled", async () => {
+  world.gh.addSubject(7, "issue");
+  const input = world.gh.comment(7, "ruben", "Please add a page.", { eyes: true });
+  const job = world.job({ number: 7, claude: { commit: { file: "page.md", content: "A page" } } });
+
+  const { begin, run, end } = await job.all();
+
+  assert.equal(begin.code, 0, begin.output);
+  assert.equal(run.code, 0, run.output);
+  assert.equal(end.code, 0, end.output);
+  assert.deepEqual(world.filesOn("agent/7"), ["README.md", "page.md"]);
+  assert.equal(
+    readFileSync(join(job.home, ".gitconfig"), "utf8").includes(
+      `${String(BOT_ID)}+${BOT_LOGIN}@users.noreply.github.com`,
+    ),
+    true,
+  );
+
+  const status = world.gh.statusComment(7);
+  assert.match(status?.body ?? "", /`implement` · ✅ done · \[run\]\(.*\/actions\/runs\/9001\)/);
+  assert.deepEqual(marker(status?.body).runs, { implement: 1 });
+  assert.equal(marker(status?.body).current, null);
+  assert.deepEqual(input.reactions, [{ content: "ROCKET", by: BOT_LOGIN }]);
+  assert.deepEqual(world.gh.subject(7).labels, []);
+  assert.match(job.uploadedLog() ?? "", /Agent signaled completion/);
+  assert.equal(existsSync(join(job.home, ".claude/skills/grilling/SKILL.md")), true);
+  assert.match(readFileSync(join(job.home, ".claude/CLAUDE.md"), "utf8"), /docs\/agents\/issue-tracker\.md/);
+});
+
+test("a PR run works on the PR's own branch", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
+  const job = world.job({ number: 8, claude: { commit: { file: "fix.md", content: "A fix" } } });
+
+  const { run } = await job.all();
+
+  assert.equal(run.code, 0, run.output);
+  assert.deepEqual(world.filesOn("agent/7"), ["README.md", "branch.txt", "fix.md"]);
+  assert.equal(world.filesOn("agent/8"), undefined);
+});
+
+test("without the completion signal the run fails and the input keeps its 👀", async () => {
+  world.gh.addSubject(7, "issue");
+  const input = world.gh.comment(7, "ruben", "Please add a page.", { eyes: true });
+  const job = world.job({ number: 7, claude: { complete: false } });
+
+  const { run, end } = await job.all();
+
+  assert.equal(run.code, 1);
+  assert.match(run.output, /never emitted the completion signal \(3 iterations\)/);
+  assert.equal(end.code, 0, end.output);
+  assert.match(world.gh.statusComment(7)?.body ?? "", /❌ failed/);
+  assert.deepEqual(input.reactions, [{ content: "EYES", by: BOT_LOGIN }]);
+  assert.deepEqual(world.gh.subject(7).labels, []);
+});
+
+test("a cancelled run reports cancelled, uploads its log and removes agent:working", async () => {
+  world.gh.addSubject(7, "issue");
+  const job = world.job({ number: 7 });
+
+  assert.equal((await job.begin()).code, 0);
+  assert.deepEqual(world.gh.subject(7).labels, ["agent:working"]);
+  const run = await job.cancelRun();
+  const end = await job.end();
+
+  assert.equal(run.code, 1);
+  assert.equal(end.code, 0, end.output);
+  assert.match(world.gh.statusComment(7)?.body ?? "", /⏹ cancelled/);
+  assert.notEqual(job.uploadedLog(), undefined);
+  assert.deepEqual(world.gh.subject(7).labels, []);
+});
+
+test("input that came in during the run is dispatched as one comment response", async () => {
+  world.gh.addSubject(7, "issue");
+  const job = world.job({ number: 7 });
+
+  await job.begin();
+  world.gh.subject(7).labels.push("agent:input-pending");
+  await job.run();
+  const end = await job.end();
+
+  assert.equal(end.code, 0, end.output);
+  assert.deepEqual(world.gh.subject(7).labels, []);
+  assert.deepEqual(world.gh.dispatches, [
+    {
+      repo: "rubenterlingen/asf-demo",
+      event_type: "asf",
+      client_payload: {
+        repo: "rubenterlingen/portfolio",
+        number: 7,
+        kind: "issue",
+        event: "input-pending",
+        action: null,
+        actor: BOT_LOGIN,
+        label: null,
+        comment_id: null,
+        review_id: null,
+      },
+    },
+  ]);
+  assert.match(world.gh.statusComment(7)?.body ?? "", /Picking up the input that came in during this run/);
+});
+
+test("runs add up per task until human input resets them", async () => {
+  world.gh.addSubject(7, "issue");
+  world.gh.roles.set("visitor", "read");
+  const runs = async (task = "implement") => {
+    await world.job({ number: 7, task }).all();
+    return marker(world.gh.statusComment(7)?.body).runs;
+  };
+
+  assert.deepEqual(await runs(), { implement: 1 });
+  assert.deepEqual(await runs("review"), { implement: 1, review: 1 });
+  world.gh.comment(7, "visitor", "Not someone who directs the factory.");
+  world.gh.editBody(7, BOT_LOGIN);
+  assert.deepEqual(await runs(), { implement: 2, review: 1 });
+
+  const comment = world.gh.comment(7, "ruben", "A new comment.");
+  assert.deepEqual(await runs(), { implement: 1 });
+  comment.updatedAt = world.gh.now();
+  assert.deepEqual(await runs("review"), { review: 1 });
+  world.gh.subject(7).comments.splice(world.gh.subject(7).comments.indexOf(comment), 1);
+  assert.deepEqual(await runs(), { implement: 1 });
+  world.gh.editBody(7, "ruben", { eyes: true });
+  assert.deepEqual(await runs(), { implement: 1 });
+  assert.deepEqual(world.gh.subject(7).reactions, [{ content: "ROCKET", by: BOT_LOGIN }]);
+});
+
+test("a review on a PR is human input too", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
+  await world.job({ number: 8 }).all();
+  const review = world.gh.review(8, "ruben", "Rename it.", { eyes: true });
+
+  await world.job({ number: 8 }).all();
+
+  assert.deepEqual(marker(world.gh.statusComment(8)?.body).runs, { implement: 1 });
+  assert.deepEqual(review.reactions, [{ content: "ROCKET", by: BOT_LOGIN }]);
+});
+
+test("an interruptible run sets no agent:working and leaves pending input to the router", async () => {
+  world.gh.addSubject(7, "issue");
+  const job = world.job({ number: 7, task: "plan", interruptible: true });
+
+  await job.begin();
+  assert.deepEqual(world.gh.subject(7).labels, []);
+  world.gh.subject(7).labels.push("agent:input-pending");
+  await job.run();
+  await job.end();
+
+  assert.deepEqual(world.gh.subject(7).labels, ["agent:input-pending"]);
+  assert.deepEqual(world.gh.dispatches, []);
+});
+
+test("a run that ends after a newer one started leaves the newer one's status alone", async () => {
+  world.gh.addSubject(7, "issue");
+  const older = world.job({ number: 7, task: "respond", interruptible: true });
+  const newer = world.job({ number: 7 });
+
+  await older.begin();
+  await newer.begin();
+  await older.run();
+  await older.end();
+
+  assert.match(world.gh.statusComment(7)?.body ?? "", /`implement` · 🟡 running/);
+  assert.deepEqual(marker(world.gh.statusComment(7)?.body).current, {
+    task: "implement",
+    runId: newer.runId,
+  });
+});
+
+test("the prompt gets REPO, NUMBER, KIND and the task's own arguments", async () => {
+  world.gh.addSubject(7, "issue");
+  const log = `${world.dir}/prompts.txt`;
+  await world.job({ number: 7, claude: { promptLog: log }, promptArgs: { EXTRA: "x" } }).all();
+
+  assert.equal(readFileSync(log, "utf8"), "Work on issue 7 in rubenterlingen/portfolio. Extra: x.\n");
+});
+
+test("a job that fails before the status comment ends without touching the subject", async () => {
+  const job = world.job({ number: 99 });
+
+  const { begin, end } = await job.all();
+
+  assert.equal(begin.code, 1);
+  assert.match(begin.output, /#99 doesn't exist/);
+  assert.equal(end.code, 0, end.output);
+  assert.match(end.output, /No log to upload/);
+});
+
+test("begin refuses an interruptible that isn't true or false", async () => {
+  world.gh.addSubject(7, "issue");
+  const job = world.job({ number: 7, interruptible: "yes" as unknown as boolean });
+
+  const begin = await job.begin();
+
+  assert.equal(begin.code, 1);
+  assert.match(begin.output, /ASF_INTERRUPTIBLE must be true or false, not 'yes'/);
+  assert.equal(world.gh.statusComment(7), undefined);
+});

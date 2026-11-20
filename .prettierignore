@@ -1,0 +1,7 @@
+node_modules/
+.agents/
+.claude/
+.sandcastle/
+coverage/
+package-lock.json
+*.md
