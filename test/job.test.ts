@@ -199,7 +199,47 @@ test("the prompt gets REPO, NUMBER, KIND and the task's own arguments", async ()
   const log = `${world.dir}/prompts.txt`;
   await world.job({ number: 7, claude: { promptLog: log }, promptArgs: { EXTRA: "x" } }).all();
 
-  assert.equal(readFileSync(log, "utf8"), "Work on ticket 7 in rubenterlingen/portfolio. Extra: x.\n");
+  assert.equal(
+    readFileSync(log, "utf8"),
+    "Work on ticket 7 in rubenterlingen/portfolio. Extra: x.\nChanges:\nNone.\n",
+  );
+});
+
+test("the prompt's CHANGES lists the human input since the last successful run", async () => {
+  world.gh.addSubject(7, "ticket");
+  world.gh.roles.set("visitor", "read");
+  const edited = world.gh.comment(7, "ruben", "Make it blue.");
+  const deleted = world.gh.comment(7, "ruben", "Never mind this.");
+  await world.job({ number: 7 }).all();
+  await world.job({ number: 7, claude: { complete: false } }).all();
+
+  edited.updatedAt = world.gh.now();
+  world.gh.subject(7).comments.splice(world.gh.subject(7).comments.indexOf(deleted), 1);
+  const added = world.gh.comment(7, "ruben", "And add a footer.");
+  world.gh.comment(7, "visitor", "Not someone who directs the factory.");
+  world.gh.editBody(7, "ruben");
+  const log = `${world.dir}/prompts.txt`;
+  await world.job({ number: 7, claude: { promptLog: log } }).all();
+
+  const url = "https://github.com/rubenterlingen/portfolio/issues/7";
+  assert.equal(
+    readFileSync(log, "utf8").split("Changes:\n")[1],
+    [
+      `- edited body: ${url}`,
+      `- edited comment: ${url}#issuecomment-${String(edited.id)}`,
+      `- new comment: ${url}#issuecomment-${String(added.id)}`,
+      `- deleted comment: ${String(deleted.id)}`,
+      "",
+    ].join("\n"),
+  );
+});
+
+test("a task's max-iterations caps how often the agent is asked", async () => {
+  world.gh.addSubject(7, "ticket");
+
+  const { run } = await world.job({ number: 7, maxIterations: 1, claude: { complete: false } }).all();
+
+  assert.match(run.output, /never emitted the completion signal \(1 iterations\)/);
 });
 
 test("a job that fails before the status comment ends without touching the subject", async () => {

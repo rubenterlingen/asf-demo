@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import type { GitHub, SubjectView } from "./github.ts";
-import { finishRun, parseMarker, renderStatus, startRun, type Seen } from "./marker.ts";
+import { finishRun, parseMarker, renderStatus, startRun, type Change, type Seen } from "./marker.ts";
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
 
 export type Run = {
@@ -16,7 +16,13 @@ export type Run = {
 export type Result = "success" | "failed" | "cancelled";
 
 /** What begin() hands to the later steps, through a file on the runner. */
-export type State = { kind: Kind; statusCommentId: number; toHandle: string[]; input: Seen };
+export type State = {
+  kind: Kind;
+  statusCommentId: number;
+  toHandle: string[];
+  input: Seen;
+  changes: Change[];
+};
 
 export async function readState(stateFile: string): Promise<State | undefined> {
   return existsSync(stateFile) ? (JSON.parse(await readFile(stateFile, "utf8")) as State) : undefined;
@@ -28,7 +34,7 @@ const INPUT_PENDING = "agent:input-pending";
 const statusLine = (run: Run, state: string) => `**ASF** · \`${run.task}\` · ${state} · [run](${run.runUrl})`;
 
 export async function begin(run: Run, gh: GitHub, view: SubjectView, stateFile: string): Promise<void> {
-  const { marker, toHandle, input } = startRun(parseMarker(view.status?.body), view.snapshot, run);
+  const { marker, toHandle, input, changes } = startRun(parseMarker(view.status?.body), view.snapshot, run);
   const body = renderStatus(statusLine(run, "🟡 running"), marker);
 
   let statusCommentId: number;
@@ -38,7 +44,7 @@ export async function begin(run: Run, gh: GitHub, view: SubjectView, stateFile: 
   } else {
     statusCommentId = await gh.createComment(run.subject, body);
   }
-  const state: State = { kind: view.kind, statusCommentId, toHandle, input };
+  const state: State = { kind: view.kind, statusCommentId, toHandle, input, changes };
   await writeFile(stateFile, JSON.stringify(state));
 
   if (!run.interruptible) await gh.addLabel(run.subject, WORKING);

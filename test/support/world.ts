@@ -18,6 +18,7 @@ export type JobOptions = {
   interruptible?: boolean;
   claude?: Scenario;
   promptArgs?: Record<string, string>;
+  maxIterations?: number;
 };
 
 export class World {
@@ -198,6 +199,7 @@ export class Job {
       ASF_APP_CLIENT_ID: CLIENT_ID,
       ASF_APP_PRIVATE_KEY: APP_KEYS.privateKey,
       ASF_MODEL: "claude-opus-5-5",
+      ASF_MAX_ITERATIONS: String(this.options.maxIterations ?? 3),
       ASF_DISPATCH_TOKEN: DISPATCH_TOKEN,
       ASF_PROMPT_FILE: join(ROOT, "test/support/prompt.md"),
       ASF_PROMPT_ARGS: JSON.stringify(this.options.promptArgs ?? { EXTRA: "-" }),

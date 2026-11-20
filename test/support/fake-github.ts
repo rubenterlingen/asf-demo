@@ -23,6 +23,7 @@ type Reaction = { content: "EYES" | "ROCKET"; by: string };
 export type Comment = {
   id: number;
   nodeId: string;
+  url: string;
   body: string;
   author: string;
   updatedAt: string;
@@ -33,6 +34,7 @@ export type Review = Comment & { comments: Comment[] };
 
 export type Subject = {
   number: number;
+  url: string;
   kind: "ticket" | "pr";
   nodeId: string;
   headRef?: string;
@@ -86,8 +88,10 @@ export class FakeGitHub {
   }
 
   addSubject(number: number, kind: "ticket" | "pr", headRef?: string): Subject {
+    const path = kind === "pr" ? "pull" : "issues";
     const subject: Subject = {
       number,
+      url: `https://github.com/${this.repo}/${path}/${String(number)}`,
       kind,
       nodeId: `S_${String(number)}`,
       headRef,
@@ -109,14 +113,21 @@ export class FakeGitHub {
   }
 
   comment(number: number, author: string, body: string, { eyes = false } = {}): Comment {
-    const comment = this.newComment(author, body);
+    const comment = this.newComment(
+      author,
+      body,
+      (id) => `${this.subject(number).url}#issuecomment-${String(id)}`,
+    );
     if (eyes) comment.reactions.push({ content: "EYES", by: BOT_LOGIN });
     this.subject(number).comments.push(comment);
     return comment;
   }
 
   review(number: number, author: string, body: string, { eyes = false } = {}): Review {
-    const review: Review = { ...this.newComment(author, body), comments: [] };
+    const review: Review = {
+      ...this.newComment(author, body, (id) => `${this.subject(number).url}#pullrequestreview-${String(id)}`),
+      comments: [],
+    };
     if (eyes) review.reactions.push({ content: "EYES", by: BOT_LOGIN });
     this.subject(number).reviews.push(review);
     return review;
@@ -138,9 +149,17 @@ export class FakeGitHub {
     return this.subject(number).comments.find((c) => c.author === BOT_LOGIN && c.body.includes("asf-status"));
   }
 
-  private newComment(author: string, body: string): Comment {
+  private newComment(author: string, body: string, url: (id: number) => string): Comment {
     const id = this.nextId++;
-    return { id, nodeId: `C_${String(id)}`, body, author, updatedAt: this.now(), reactions: [] };
+    return {
+      id,
+      nodeId: `C_${String(id)}`,
+      url: url(id),
+      body,
+      author,
+      updatedAt: this.now(),
+      reactions: [],
+    };
   }
 
   private findComment(id: number): Comment | undefined {
@@ -334,6 +353,7 @@ class GraphView {
   input = (c: Comment) => ({
     id: c.nodeId,
     databaseId: c.id,
+    url: c.url,
     updatedAt: c.updatedAt,
     viewerDidAuthor: c.author === this.viewer,
     // GraphQL drops the [bot] suffix from an App's login.
@@ -349,6 +369,7 @@ class GraphView {
     return {
       __typename: subject.kind === "pr" ? "PullRequest" : "Issue",
       id: subject.nodeId,
+      url: subject.url,
       lastEditedAt: subject.lastEditedAt,
       editor: subject.editor ? { login: subject.editor.replace(/\[bot\]$/, "") } : null,
       reactionGroups: this.groups(subject.reactions),

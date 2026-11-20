@@ -21,12 +21,12 @@ export type Marker = {
 };
 
 /** One piece of human input as it is now on GitHub. */
-export type Input = { id: string; nodeId: string; updatedAt: string; eyes: boolean };
+export type Input = { id: string; nodeId: string; url: string; updatedAt: string; eyes: boolean };
 
 /** All human input on a subject as it is now. */
 export type Snapshot = {
   /** The subject itself; `humanEdit` is false when its last editor wasn't a human. */
-  subject: { nodeId: string; editedAt: string | null; humanEdit: boolean; eyes: boolean };
+  subject: { nodeId: string; url: string; editedAt: string | null; humanEdit: boolean; eyes: boolean };
   comments: Input[];
   reviews: Input[];
   reviewComments: Input[];
@@ -35,6 +35,15 @@ export type Snapshot = {
 const MARKER_START = "<!-- asf-status ";
 const PATTERN = /<!-- asf-status (\{.*\}) -->/s;
 const INPUT_KINDS = ["comments", "reviews", "reviewComments"] as const;
+const KIND_NAMES = { comments: "comment", reviews: "review", reviewComments: "review comment" } as const;
+
+/** One piece of human input that is new, edited or deleted since some moment. */
+export type Change = {
+  kind: "body" | (typeof KIND_NAMES)[keyof typeof KIND_NAMES];
+  state: "new" | "edited" | "deleted";
+  /** A link to it, or its database ID once it's deleted. */
+  where: string;
+};
 
 export const isStatusComment = (body: string): boolean => body.includes(MARKER_START);
 
@@ -60,24 +69,35 @@ export function renderStatus(visible: string, marker: Marker): string {
   return `${visible}\n\n${MARKER_START}${JSON.stringify(marker)} -->`;
 }
 
-/** Whether `now` has human input that `seen` hasn't (new, edited or deleted), and which of it has 👀. */
-function compare(seen: Seen, now: Snapshot): { changed: boolean; withEyes: string[] } {
-  let changed = false;
+/** The human input in `now` that `seen` hasn't (new, edited or deleted), and which of it has 👀. */
+function compare(seen: Seen, now: Snapshot): { changes: Change[]; withEyes: string[] } {
+  const changes: Change[] = [];
   const withEyes: string[] = [];
   if (now.subject.humanEdit && now.subject.editedAt !== seen.body) {
-    changed = true;
+    changes.push({ kind: "body", state: "edited", where: now.subject.url });
     if (now.subject.eyes) withEyes.push(now.subject.nodeId);
   }
   for (const kind of INPUT_KINDS) {
+    const deleted = new Set(Object.keys(seen[kind]));
     for (const input of now[kind]) {
-      if (seen[kind][input.id] === input.updatedAt) continue;
-      changed = true;
+      deleted.delete(input.id);
+      const before = seen[kind][input.id];
+      if (before === input.updatedAt) continue;
+      changes.push({ kind: KIND_NAMES[kind], state: before ? "edited" : "new", where: input.url });
       if (input.eyes) withEyes.push(input.nodeId);
     }
-    const ids = new Set(now[kind].map((input) => input.id));
-    if (Object.keys(seen[kind]).some((id) => !ids.has(id))) changed = true;
+    for (const id of deleted) changes.push({ kind: KIND_NAMES[kind], state: "deleted", where: id });
   }
-  return { changed, withEyes };
+  return { changes, withEyes };
+}
+
+/** Whether `now` has human input that `seen` hasn't. */
+export const hasNewInput = (seen: Seen, now: Snapshot): boolean => compare(seen, now).changes.length > 0;
+
+/** The changes as a Markdown list, for a task's prompt. */
+export function renderChanges(changes: Change[]): string {
+  if (!changes.length) return "None.";
+  return changes.map((c) => `- ${c.state} ${c.kind}: ${c.where}`).join("\n");
 }
 
 function see(before: Seen, now: Snapshot): Seen {
@@ -92,20 +112,23 @@ function see(before: Seen, now: Snapshot): Seen {
 
 /**
  * Starts a run of `task`. Returns the new marker, the node IDs of the input to give 🚀 if the run
- * succeeds, and the input as of now, which becomes `handled` when it does.
+ * succeeds, the input as of now, which becomes `handled` when it does, and what changed since the
+ * last successful run.
  */
 export function startRun(
   marker: Marker,
   now: Snapshot,
   run: { task: string; runId: string },
-): { marker: Marker; toHandle: string[]; input: Seen } {
-  const runs = compare(marker.input, now).changed ? {} : { ...marker.runs };
+): { marker: Marker; toHandle: string[]; input: Seen; changes: Change[] } {
+  const runs = hasNewInput(marker.input, now) ? {} : { ...marker.runs };
   runs[run.task] = (runs[run.task] ?? 0) + 1;
   const input = see(marker.input, now);
+  const sinceHandled = compare(marker.handled, now);
   return {
     marker: { ...marker, input, current: { task: run.task, runId: run.runId }, runs },
-    toHandle: compare(marker.handled, now).withEyes,
+    toHandle: sinceHandled.withEyes,
     input,
+    changes: sinceHandled.changes,
   };
 }
 

@@ -13,11 +13,16 @@ inputs:
     description: The task's prompt, relative to the asf-demo root.
     required: true
   prompt-args:
-    description: A JSON object of extra {{KEY}} values for the prompt. REPO, NUMBER and KIND are always set.
+    description: >
+      A JSON object of extra {{KEY}} values for the prompt. REPO, NUMBER, KIND and CHANGES (the
+      human input since the last successful run, as a Markdown list) are always set.
     default: "{}"
   model:
     description: The Claude model.
     default: claude-opus-5-5
+  max-iterations:
+    description: How often the agent may be asked to finish before the run fails.
+    default: "3"
   repo:
     description: The target repo, as owner/name.
     required: true
@@ -85,6 +90,7 @@ runs:
         ASF_PROMPT_FILE: ${{ inputs.prompt-file }}
         ASF_PROMPT_ARGS: ${{ inputs.prompt-args }}
         ASF_MODEL: ${{ inputs.model }}
+        ASF_MAX_ITERATIONS: ${{ inputs.max-iterations }}
         CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-code-oauth-token }}
       # exec: node replaces bash, so a cancelled job signals run.ts itself.
       run: exec node "$GITHUB_WORKSPACE/run.ts"

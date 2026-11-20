@@ -178,6 +178,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
           inputs.push({
             id: String(node.databaseId),
             nodeId: node.id,
+            url: node.url,
             updatedAt: node.updatedAt,
             eyes: hasEyes(node),
           });
@@ -194,6 +195,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
         snapshot: {
           subject: {
             nodeId: subject.id,
+            url: subject.url,
             editedAt: subject.lastEditedAt,
             humanEdit: await mayDirect(subject.editor?.login),
             eyes: hasEyes(subject),
@@ -261,6 +263,7 @@ type Page<T> = { pageInfo: { hasNextPage: boolean; endCursor: string | null }; n
 type Reactions = { reactionGroups: { content: string; viewerHasReacted: boolean }[] };
 type InputNode = Reactions & {
   id: string;
+  url: string;
   databaseId: number;
   updatedAt: string;
   viewerDidAuthor: boolean;
@@ -271,6 +274,7 @@ type ReviewNode = InputNode & { comments: Page<InputNode> };
 type SubjectNode = Reactions & {
   __typename: "Issue" | "PullRequest";
   id: string;
+  url: string;
   headRefName?: string;
   lastEditedAt: string | null;
   editor: { login: string } | null;
@@ -283,10 +287,10 @@ const hasEyes = (node: Reactions) =>
 
 const PAGE = "pageInfo { hasNextPage endCursor }";
 const INPUT =
-  "id databaseId updatedAt viewerDidAuthor author { login } reactionGroups { content viewerHasReacted }";
+  "id databaseId url updatedAt viewerDidAuthor author { login } reactionGroups { content viewerHasReacted }";
 const COMMENTS = `${PAGE} nodes { ${INPUT} body }`;
 const REVIEWS = `${PAGE} nodes { ${INPUT} comments(first: 100) { ${PAGE} nodes { ${INPUT} } } }`;
-const SUBJECT = "id lastEditedAt editor { login } reactionGroups { content viewerHasReacted }";
+const SUBJECT = "id url lastEditedAt editor { login } reactionGroups { content viewerHasReacted }";
 
 const SUBJECT_QUERY = `query AsfSubject($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {

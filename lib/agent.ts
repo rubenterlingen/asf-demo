@@ -11,14 +11,13 @@ export type Task = {
   promptFile: string;
   promptArgs: Record<string, string>;
   model: string;
+  maxIterations: number;
   checkout: string;
   logFile: string;
   signal: AbortSignal;
 };
 
-const MAX_ITERATIONS = 3;
-
-/** Succeeds only when the agent emits the completion signal within MAX_ITERATIONS. */
+/** Succeeds only when the agent emits the completion signal within `maxIterations`. */
 export async function runTask(task: Task): Promise<{ result: Result; message?: string }> {
   await mkdir(dirname(task.logFile), { recursive: true });
   try {
@@ -29,7 +28,7 @@ export async function runTask(task: Task): Promise<{ result: Result; message?: s
       cwd: task.checkout,
       promptFile: task.promptFile,
       promptArgs: task.promptArgs,
-      maxIterations: MAX_ITERATIONS,
+      maxIterations: task.maxIterations,
       logging: { type: "file", path: task.logFile },
       signal: task.signal,
     });
