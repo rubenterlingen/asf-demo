@@ -31,10 +31,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/run
+      - uses: ./runner/action
         with:
           task: smoke
-          prompt-file: tasks/smoke/prompt.md
+          prompt-file: runner/tasks/smoke/prompt.md
           prompt-args: '{"WAIT": "${{ inputs.wait }}"}'
           repo: ${{ inputs.repo }}
           number: ${{ inputs.number }}

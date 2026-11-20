@@ -2,8 +2,8 @@ name: ASF run
 description: >
   Runs one ASF task on a ticket or PR in a target repo. The calling workflow checks out asf-demo
   at the workspace root first, and grants `contents: write` for the input-pending dispatch.
-  All logic lives in bin/begin.ts, run.ts and bin/end.ts; this file only wires them up.
-  bin/begin.ts exports GH_TOKEN, the App's installation token, for the agent.
+  All logic lives in runner/bin/begin.ts, runner/run.ts and runner/bin/end.ts; this file only wires them up.
+  runner/bin/begin.ts exports GH_TOKEN, the App's installation token, for the agent.
 
 inputs:
   task:
@@ -57,9 +57,9 @@ runs:
         npm ci --no-audit --no-fund
         echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
 
-    # Registered before Begin, so its post step (bin/end.ts) runs even when Begin fails.
+    # Registered before Begin, so its post step (runner/bin/end.ts) runs even when Begin fails.
     - name: Register the cleanup
-      uses: ./.github/actions/run/cleanup
+      uses: ./runner/action/cleanup
       with:
         task: ${{ inputs.task }}
         repo: ${{ inputs.repo }}
@@ -78,7 +78,7 @@ runs:
         ASF_INTERRUPTIBLE: ${{ inputs.interruptible }}
         ASF_APP_CLIENT_ID: ${{ inputs.app-client-id }}
         ASF_APP_PRIVATE_KEY: ${{ inputs.app-private-key }}
-      run: node "$GITHUB_WORKSPACE/bin/begin.ts"
+      run: node "$GITHUB_WORKSPACE/runner/bin/begin.ts"
 
     - name: Run ${{ inputs.task }}
       shell: bash
@@ -93,4 +93,4 @@ runs:
         ASF_MAX_ITERATIONS: ${{ inputs.max-iterations }}
         CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-code-oauth-token }}
       # exec: node replaces bash, so a cancelled job signals run.ts itself.
-      run: exec node "$GITHUB_WORKSPACE/run.ts"
+      run: exec node "$GITHUB_WORKSPACE/runner/run.ts"

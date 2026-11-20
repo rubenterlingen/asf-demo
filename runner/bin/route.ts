@@ -1,8 +1,8 @@
 // dispatch.yml's one step: routes the event in ASF_EVENT.
-import { apiUrl, required } from "../lib/env.ts";
-import { parseEvent } from "../lib/event.ts";
-import { connect, connectAsApp } from "../lib/github.ts";
-import { route } from "../lib/router.ts";
+import { apiUrl, required } from "../../lib/env.ts";
+import { parseEvent } from "../../lib/event.ts";
+import { connect, connectAsApp } from "../../lib/github.ts";
+import { route } from "../../lib/router.ts";
 
 const event = parseEvent(required("ASF_EVENT"));
 const { gh, login } = await connectAsApp({

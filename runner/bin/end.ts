@@ -1,10 +1,10 @@
 // After the run, from the action's post step: also after a failure or cancellation.
 // It creates its own token, because the run's may have expired by now.
 import { existsSync, readFileSync } from "node:fs";
-import { uploadLog } from "../lib/artifacts.ts";
-import { apiUrl, connectFromEnv, readRun, required, stepFiles } from "../lib/env.ts";
-import { connect } from "../lib/github.ts";
-import { end, type Result } from "../lib/status.ts";
+import { uploadLog } from "../../lib/artifacts.ts";
+import { apiUrl, connectFromEnv, readRun, required, stepFiles } from "../../lib/env.ts";
+import { connect } from "../../lib/github.ts";
+import { end, type Result } from "../../lib/status.ts";
 
 const run = readRun();
 const { stateFile, resultFile, logFile } = stepFiles();

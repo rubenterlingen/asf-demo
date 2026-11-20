@@ -1,4 +1,4 @@
-// The router end to end: bin/route.ts on one event, against the fake GitHub, whose Actions side
+// The router end to end: runner/bin/route.ts on one event, against the fake GitHub, whose Actions side
 // starts ASF's real workflow files with their own run-name and concurrency. Task runs begin and
 // end through the real base, as their jobs would.
 import assert from "node:assert/strict";
