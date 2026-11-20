@@ -189,9 +189,12 @@ test("a run that ends after a newer one started leaves the newer one's status al
   const newer = world.job({ number: 7 });
 
   await older.begin();
+  world.gh.comment(7, "ruben", "In between.");
   await newer.begin();
   await older.run();
-  await older.end();
+  const end = await older.end();
+
+  assert.equal(end.code, 0, "the newer run moved the status comment; the older one lets it be");
 
   assert.match(world.gh.statusComment(7)?.body ?? "", /^🤖 ASF is implementing this ticket…/);
   assert.deepEqual(marker(world.gh.statusComment(7)?.body).current, {

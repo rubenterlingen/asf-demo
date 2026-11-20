@@ -1,7 +1,7 @@
 // The status comment and the labels around a run: begin() before the agent, end() after it.
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
-import type { GitHub, SubjectView } from "./github.ts";
+import { GitHubError, type GitHub, type SubjectView } from "./github.ts";
 import {
   finishRun,
   markerText,
@@ -40,8 +40,8 @@ const WORKING = "agent:working";
 export const INPUT_PENDING = "agent:input-pending";
 
 /**
- * A status comment that says `task` stopped for `reason`, with the marker exactly as it was: for a
- * run that never started, so the marker has nothing to record.
+ * A status comment that says the chain guard paused the factory after `runs` runs, with the marker
+ * exactly as it was: no run started, so the marker has nothing to record.
  */
 export function stopStatus(body: string, runs: number): string {
   return `🤖 ASF paused after ${String(runs)} runs without your input. Reply to continue.\n\n${markerText(body)}`;
@@ -66,7 +66,7 @@ export async function begin(run: Run, gh: GitHub, view: SubjectView, stateFile: 
   const { marker, toHandle, input, changes } = startRun(parseMarker(view.status?.body), view.snapshot, run);
   const body = renderStatus(statusLine(run.task, "running"), marker);
 
-  // The status comment sits where people read: edited in place while it's the last comment, else posted again at the bottom.
+  // Below newer comments, an edit goes unseen: post it again at the bottom, where people read.
   let statusCommentId: number;
   if (view.status?.last) {
     statusCommentId = view.status.id;
@@ -118,7 +118,13 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
     (await attempt(async () => (await gh.labels(run.subject)).includes(INPUT_PENDING), false));
 
   await attempt(async () => {
-    const before = parseMarker(await gh.readComment(run.subject.repo, state.statusCommentId));
+    // A newer run that moved the status comment to the bottom deleted this one, and owns the status now.
+    const text = await gh.readComment(run.subject.repo, state.statusCommentId).catch((error: unknown) => {
+      if (error instanceof GitHubError && error.status === 404) return undefined;
+      throw error;
+    });
+    if (text === undefined) return;
+    const before = parseMarker(text);
     const marker = finishRun(before, {
       runId: run.runId,
       succeeded: result === "success",

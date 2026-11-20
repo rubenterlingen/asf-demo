@@ -153,8 +153,8 @@ function matches(
 
 /**
  * The task runs on the subject that are queued or in progress and haven't finished their work: a
- * run's `end` happens while its job is still in progress. A run that the marker names is running;
- * one whose link is in the status comment otherwise has ended; one that isn't there yet hasn't begun.
+ * run's `end` happens while its job is still in progress. A run that the marker names as current is
+ * running; one that began last but isn't current has ended; any other hasn't begun yet.
  * Runs that can't wait for input come first.
  */
 async function runningTasks(
