@@ -144,7 +144,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     return { reviews, reviewComments };
   }
 
-  /** Per login, whether it may direct the factory on a repo: triage or higher. */
+  /** mayDirect's answers, per repo and login. */
   const roles = new Map<string, Promise<boolean>>();
 
   const client = {

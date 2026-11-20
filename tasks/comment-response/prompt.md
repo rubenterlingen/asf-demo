@@ -11,7 +11,7 @@ When that list is "None.", the request is the {{KIND}}'s body: someone just brou
    - A clear request on a PR: make the change, commit, push to this branch, and draft a reply saying what changed.
    - A clear request to plan, grill or refine a ticket: draft "Starting a plan." and note the label `agent:plan`.
    - A clear request to implement a ticket: draft "Starting the implementation." and note the label `agent:implement`.
-   - A clear request on a ticket: update the plan in the ticket body (`gh issue edit {{NUMBER}} --body-file <file>`), or draft a reply. A ticket's run commits nothing: its code stays as it is.
+   - A clear request on a ticket: update the plan in the ticket body (`gh issue edit {{NUMBER}} --body-file <file>`), or draft a reply. On a ticket, commit nothing.
    - An unclear comment: draft one short question.
    - Input that asks for nothing, such as a thank-you or a deleted comment: no reply.
 

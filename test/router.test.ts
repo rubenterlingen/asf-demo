@@ -299,6 +299,43 @@ test("comment response hands off with a label, and finishes its own run", async 
   ]);
 });
 
+test("each task starts in the concurrency group its task table says, cancelling as it's interruptible", async () => {
+  for (const task of Object.keys(TASKS) as TaskName[]) {
+    world.gh.workflowRuns.length = 0;
+    const subject = world.gh.addSubject(7, "ticket");
+    subject.labels.push(task === "comment-response" ? "agent" : `agent:${task}`);
+
+    const exit = await world.route({
+      number: 7,
+      event: "issues",
+      action: "labeled",
+      label: subject.labels[0] ?? "",
+    });
+
+    assert.match(exit.output, new RegExp(`Started ${task} `));
+    const [run] = world.gh.workflowRuns;
+    assert.ok(run);
+    assert.equal(run.group, `asf-${REPO}-7-${TASKS[task].group}`, task);
+    assert.equal(run.cancelInProgress, TASKS[task].interruptible, task);
+  }
+});
+
+test("needs-human holds back the App's events, not a human's label", async () => {
+  ticket().labels.push("needs-human", "agent:plan");
+
+  const app = await world.route({
+    number: 7,
+    event: "issues",
+    action: "labeled",
+    label: "agent:plan",
+    actor: BOT_LOGIN,
+  });
+  const human = await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:plan" });
+
+  assert.match(app.output, /Ignored: .*#7 waits for a human \(needs-human\)/);
+  assert.match(human.output, /Started plan/);
+});
+
 test("a malformed event fails the run, naming what's wrong", async () => {
   const exit = await world.route({ number: 7, kind: "issue" as "ticket" });
 

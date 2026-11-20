@@ -2,7 +2,15 @@
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import type { GitHub, SubjectView } from "./github.ts";
-import { finishRun, parseMarker, renderStatus, startRun, type Change, type Seen } from "./marker.ts";
+import {
+  finishRun,
+  markerText,
+  parseMarker,
+  renderStatus,
+  startRun,
+  type Change,
+  type Seen,
+} from "./marker.ts";
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
 
 export type Run = {
@@ -29,15 +37,14 @@ export async function readState(stateFile: string): Promise<State | undefined> {
 }
 
 const WORKING = "agent:working";
-const INPUT_PENDING = "agent:input-pending";
+export const INPUT_PENDING = "agent:input-pending";
 
 /**
  * A status comment that says `task` stopped for `reason`, with the marker exactly as it was: for a
  * run that never started, so the marker has nothing to record.
  */
 export function stopStatus(body: string, task: string, reason: string): string {
-  const marker = body.slice(Math.max(0, body.indexOf("<!-- asf-status ")));
-  return `**ASF** · \`${task}\` · ⛔ ${reason}\n\n${marker}`;
+  return `**ASF** · \`${task}\` · ⛔ ${reason}\n\n${markerText(body)}`;
 }
 
 const statusLine = (run: Run, state: string) => `**ASF** · \`${run.task}\` · ${state} · [run](${run.runUrl})`;

@@ -10,7 +10,7 @@ Human input since the last successful run:
    - add the label: `gh issue edit {{NUMBER}} --add-label needs-human`;
    - print <promise>COMPLETE</promise> on a line of its own, and stop.
 3. Look for an open PR from this branch: `gh pr list --head agent/{{NUMBER}} --state open --json number,url`.
-4. Build the ticket by following `~/.claude/skills/implement/SKILL.md`, with the ticket as the spec. This step is done when every acceptance criterion is met, the repo's own checks pass, and every finding of the code review is fixed.
+4. Build the ticket by following `~/.claude/skills/implement/SKILL.md`, with the ticket as the spec: the `tdd` skill while building, and the `code-review` skill against `origin/main` at the end. This step is done when every acceptance criterion is met, the repo's own checks pass, and every finding of the code review is fixed.
 5. Commit and push to this branch. The App can't push files under `.github/workflows/`: leave them out of the commits, and keep their full YAML for the PR body.
 6. Write the PR body with the `pr` skill. Its first line is `Closes #{{NUMBER}}`, and any workflow YAML from step 5 goes under a "Workflow changes" heading.
    - With an open PR from step 3: `gh pr edit <number> --body-file <file>`.

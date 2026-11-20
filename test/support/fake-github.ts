@@ -63,6 +63,7 @@ export type WorkflowRun = {
   /** The workflow's run-name, with its inputs filled in. */
   title: string;
   group: string;
+  cancelInProgress: boolean;
   status: "queued" | "pending" | "in_progress" | "completed";
   conclusion: "cancelled" | null;
 };
@@ -352,6 +353,7 @@ export class FakeGitHub {
       inputs,
       title,
       group,
+      cancelInProgress: cancel,
       status: "queued",
       conclusion: null,
     };

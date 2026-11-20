@@ -5,7 +5,7 @@ Human input since the last successful run:
 {{CHANGES}}
 
 1. Read the ticket and every comment: `gh issue view {{NUMBER}} --comments`. Your earlier rounds and their answers are in the comments. The comment with `asf-status` in it is ASF's own status comment: leave it as it is.
-2. Grill with the `grilling` and `domain-modeling` skills, against the ticket and this codebase. Settle every decision you can from the answers so far. Each term and decision that settles goes into `GLOSSARY.md` or an ADR, as those skills say; commit those docs and push them to this branch. This run commits docs only.
+2. Grill with docs, which means the `grilling` and `domain-modeling` skills together, against the ticket and this codebase. Settle every decision you can from the answers so far. Each term and decision that settles goes into `GLOSSARY.md` or an ADR, as those skills say; commit those docs and push them to this branch. This run commits docs only.
 3. When the frontier still has questions, post the round as one comment, in the `grilling` skill's numbered format with a recommended answer each: `gh issue comment {{NUMBER}} --body-file <file>`. Then add the label `gh issue edit {{NUMBER}} --add-label needs-human`, print <promise>COMPLETE</promise> on a line of its own, and stop.
 4. When the frontier is empty, write a `## Plan` section at the end of the ticket body, under the original text, and keep the original text as it is. The plan has the goal, the acceptance criteria, what's out of scope, and a diagram as a fenced `mermaid` block that shows the change. Save it with `gh issue edit {{NUMBER}} --body-file <file>`.
 5. Swap the labels: `gh issue edit {{NUMBER}} --remove-label agent:plan --add-label planned`.

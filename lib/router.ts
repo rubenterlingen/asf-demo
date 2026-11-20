@@ -3,7 +3,7 @@ import { isInputEvent, type Event } from "./event.ts";
 import type { GitHub, SubjectView } from "./github.ts";
 import { hasNewInput, parseMarker, unacknowledged, type Marker } from "./marker.ts";
 import { ROUTES } from "./routes.ts";
-import { stopStatus } from "./status.ts";
+import { INPUT_PENDING, stopStatus } from "./status.ts";
 import { describeSubject, repoPath } from "./subject.ts";
 import { isTask, TASKS, type TaskName } from "./tasks.ts";
 
@@ -11,9 +11,8 @@ import { isTask, TASKS, type TaskName } from "./tasks.ts";
 export const CHAIN_LIMIT = 3;
 
 const NEEDS_HUMAN = "needs-human";
-const INPUT_PENDING = "agent:input-pending";
 
-export type Router = {
+export type RouterContext = {
   /** The App's client for the event's target repo. */
   target: GitHub;
   /** A client for ASF's own repo, where the task workflows run. */
@@ -25,7 +24,7 @@ export type Router = {
 };
 
 /** Handles one event. Returns what it did, as a line for the run's log. */
-export async function route(event: Event, router: Router): Promise<string> {
+export async function route(event: Event, router: RouterContext): Promise<string> {
   const { target } = router;
   const where = describeSubject(event.subject);
   const view = await target.readSubject(event.subject);
@@ -44,7 +43,7 @@ export async function route(event: Event, router: Router): Promise<string> {
   if (input) {
     for (const nodeId of unacknowledged(marker, view.snapshot)) await target.addEyes(nodeId);
     if (view.labels.includes(NEEDS_HUMAN)) await target.removeLabel(event.subject, NEEDS_HUMAN);
-  } else if (view.labels.includes(NEEDS_HUMAN)) {
+  } else if (fromApp && view.labels.includes(NEEDS_HUMAN)) {
     return `Ignored: ${where} waits for a human (${NEEDS_HUMAN}).`;
   }
 
@@ -118,7 +117,7 @@ function matches(
  * Runs that can't wait for input come first.
  */
 async function runningTasks(
-  router: Router,
+  router: RouterContext,
   where: string,
   view: SubjectView,
   marker: Marker,

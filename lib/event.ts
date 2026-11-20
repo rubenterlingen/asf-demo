@@ -14,7 +14,7 @@ export type Event = {
 };
 
 /** Events whose sender, when it isn't the App, gives human input. */
-const INPUT: Record<string, string[]> = {
+const INPUT_ACTIONS: Record<string, string[]> = {
   issue_comment: ["created", "edited", "deleted"],
   pull_request_review: ["submitted", "edited"],
   pull_request_review_comment: ["created", "edited", "deleted"],
@@ -23,7 +23,7 @@ const INPUT: Record<string, string[]> = {
 };
 
 export const isInputEvent = (event: Event): boolean =>
-  event.action !== null && (INPUT[event.event]?.includes(event.action) ?? false);
+  event.action !== null && (INPUT_ACTIONS[event.event]?.includes(event.action) ?? false);
 
 /** Reads a `client_payload` as JSON. A malformed one throws, naming what's wrong. */
 export function parseEvent(json: string): Event {

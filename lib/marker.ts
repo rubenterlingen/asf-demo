@@ -47,6 +47,9 @@ export type Change = {
 
 export const isStatusComment = (body: string): boolean => body.includes(MARKER_START);
 
+/** The marker as written at the end of a status comment, character for character. */
+export const markerText = (body: string): string => body.slice(Math.max(0, body.indexOf(MARKER_START)));
+
 const nothingSeen = (): Seen => ({ body: null, comments: {}, reviews: {}, reviewComments: {} });
 
 function emptyMarker(): Marker {
