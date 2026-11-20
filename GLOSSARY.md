@@ -1,0 +1,52 @@
+# ASF
+
+The language of ASF and the people who work with it.
+
+## Language
+
+When a term below isn't enough, read [`.claude/skills/software-factory/SKILL.md`](.claude/skills/software-factory/SKILL.md): it defines the general factory terms (task, trigger, run, runner, ticket tracker, ticket source, git host, orchestrator, observability platform). Add only ASF's own terms here.
+
+### Product
+
+**ASF**:
+The Agentic Software Factory: agents that do a repository's tickets, with humans at the human gates.
+_Avoid_: the bot
+
+### Work
+
+**Ticket**:
+A unit of work in the ticket tracker.
+_Avoid_: issue, story, work order
+
+**Grilling**:
+Questioning before the work, in rounds: each round asks every decision that is ready to make, with a recommended answer, until the human and the agent share an understanding of what to build.
+_Avoid_: refinement, interview, Q&A
+
+**Plan**:
+The section in a ticket that grilling produces: goal, acceptance criteria, out of scope and, where it helps, a visual.
+_Avoid_: spec, refinement
+
+**Plan task**:
+The task that grills in the ticket tracker and writes the plan.
+
+**Human gate**:
+A point where work stops until a human approves it: the plan before implementation, and the PR before merge.
+_Avoid_: approval step, checkpoint
+
+**Status comment**:
+The factory's one comment on a ticket or PR, edited in place, showing its current state.
+_Avoid_: bot comment, progress comment
+
+**Retro**:
+Looking back at agent sessions or PRs to turn recurring mistakes and review comments into coding rules, glossary terms or automated checks, so each comment is made only once. Done by hand or by the retro task.
+_Avoid_: retrospective, post-mortem
+
+### People
+
+**Product owner**:
+Someone who files, grills and approves tickets, and gives feedback on the factory's PRs and their previews.
+_Avoid_: PO, stakeholder, requester
+
+**Developer**:
+Someone who reviews and merges the factory's PRs: the last human gate.
+_Avoid_: engineer, maintainer
