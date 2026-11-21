@@ -70,11 +70,11 @@ export async function receive(request: Request, config: ReceiverConfig): Promise
   const inAsf = timer.time("connect-asf", () =>
     connectAsApp({ ...credentials, repo: parseRepo(config.asfRepo) }),
   );
+  // Its failure surfaces in the dispatch; an ignored event never awaits it, except to revoke.
   inAsf.catch(() => undefined);
   const inTarget = timer.time("connect", () =>
     connectAsApp({ ...credentials, repo: event.subject.repo, installationId: webhook.installation?.id }),
   );
-  inTarget.catch(() => undefined);
 
   let text: string;
   try {
@@ -97,7 +97,7 @@ export async function receive(request: Request, config: ReceiverConfig): Promise
   }
   const timing = timer.total();
   console.log(`${text} ${timing}`);
-  return new Response(text, { status: 200, headers: { "server-timing": timing } });
+  return reply(200, text, { "server-timing": timing });
 }
 
 /** Waits for every one of `work`, then throws the first error, if any. */
@@ -149,4 +149,5 @@ function toPayload(name: string, webhook: Webhook): Record<string, unknown> | nu
   };
 }
 
-const reply = (status: number, text: string) => new Response(text, { status });
+const reply = (status: number, text: string, headers: Record<string, string> = {}) =>
+  new Response(text, { status, headers });
