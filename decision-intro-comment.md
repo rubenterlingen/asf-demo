@@ -13,3 +13,4 @@ Superseded in part on 2026-11-21 (round 2, before #35 merged):
 - Agree box dropped. Questions are worded so a plain "yes" accepts all recommendations (like the grilling skill); no 👍.
 - `agent` alone on a ticket starts **Triage** (new task, own short prompt, not the `triage` skill): plan, implement, or a question; replies what and why; sets exactly one `agent:*` task label, which starts that task. Glossary: Triage (_Avoid_: diagnose).
 - `agent` on a PR: still being grilled (comment response vs code review).
+- PR on `agent` for PRs settled: PR B (#6) adds triage on PRs choosing comment response and/or review (side by side; started via `agent:review` and the input-pending signal). Round 2 is folded into PR #35. Spec: [spec-pr35-round2](spec-pr35-round2.md).

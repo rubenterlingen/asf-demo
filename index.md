@@ -19,6 +19,9 @@ Memory of the chief-of-staff session for ASF (`rubenterlingen/asf-demo`). Every 
 ## Measurements
 - [timings](timings.md): where the time goes from a comment to 👀 and to the reply.
 
+## Specs
+- [spec-pr35-round2](spec-pr35-round2.md): no marker, subject 👀, triage, no Agree box.
+
 ## Decisions
 - [decision-labels-and-handoff](decision-labels-and-handoff.md): `agent`, `agent:plan`, `agent:implement`, hand-off by label.
 - [decision-agree-box](decision-agree-box.md): answering a round with one click.
