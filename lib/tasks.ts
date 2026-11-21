@@ -8,27 +8,20 @@ export type TaskInfo = {
   interruptible: boolean;
   /** Comment response runs on its own; every other task shares the work group. */
   group: Group;
-  /** How the status comment says what the task does, and did: "ASF is <doing>…", "ASF <done>." */
-  doing: string;
-  done: string;
+  /** What the cleanup's reply calls the task's work: "ASF finished <work>.", "ASF couldn't finish <work>." */
+  work: string;
 };
 
 export const TASKS = {
-  implement: {
-    interruptible: false,
-    group: "work",
-    doing: "implementing this ticket",
-    done: "implemented this ticket",
-  },
-  "comment-response": { interruptible: true, group: "respond", doing: "replying", done: "replied" },
-  plan: { interruptible: true, group: "work", doing: "planning this ticket", done: "planned this ticket" },
-  smoke: { interruptible: false, group: "work", doing: "running a smoke test", done: "ran a smoke test" },
+  implement: { interruptible: false, group: "work", work: "implementing" },
+  "comment-response": { interruptible: true, group: "respond", work: "replying" },
+  plan: { interruptible: true, group: "work", work: "planning" },
+  smoke: { interruptible: false, group: "work", work: "the smoke test" },
 } as const satisfies Record<string, TaskInfo>;
 
 export type TaskName = keyof typeof TASKS;
 
 export const isTask = (name: string): name is TaskName => Object.hasOwn(TASKS, name);
 
-/** The status comment's phrases for a task; one without its own falls back to its name. */
-export const phrases = (task: string): { doing: string; done: string } =>
-  isTask(task) ? TASKS[task] : { doing: `working on ${task}`, done: `finished ${task}` };
+/** What the cleanup's reply calls a task's work; a task without its own words falls back to its name. */
+export const workOf = (task: string): string => (isTask(task) ? TASKS[task].work : task);

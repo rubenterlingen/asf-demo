@@ -7,7 +7,7 @@ description: >
 
 inputs:
   task:
-    description: The task's name, as shown in the status comment and counted by the chain guard.
+    description: The task's name, as the cleanup's reply calls it and the chain guard counts it.
     required: true
   prompt-file:
     description: The task's prompt, relative to the asf-demo root.
@@ -70,7 +70,7 @@ runs:
       with:
         node-version: 22
 
-    # Begin and end use Node's own modules only, so the status comment needn't wait for the install.
+    # Begin and end use Node's own modules only, so the intro comment needn't wait for the install.
     - name: Begin
       shell: bash
       env:

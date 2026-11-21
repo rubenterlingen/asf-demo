@@ -13,6 +13,8 @@ export type Scenario = {
   hangAfter?: string;
   /** Append the prompt it received to this file. */
   promptLog?: string;
+  /** Post this comment on the run's ticket or PR, with the run's GH_TOKEN. */
+  reply?: string;
 };
 
 const scenario = JSON.parse(process.env.FAKE_CLAUDE ?? "{}") as Scenario;
@@ -42,6 +44,18 @@ if (scenario.commit) {
   execFileSync("git", ["commit", "-qm", `Add ${scenario.commit.file}`]);
   execFileSync("git", ["push", "-q", "-u", "origin", "HEAD"]);
   say(`Committed ${scenario.commit.file}.`);
+}
+
+if (scenario.reply) {
+  const { GITHUB_API_URL, GH_TOKEN, ASF_REPO, ASF_NUMBER } = process.env;
+  const url = `${GITHUB_API_URL ?? ""}/repos/${ASF_REPO ?? ""}/issues/${ASF_NUMBER ?? ""}/comments`;
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { authorization: `Bearer ${GH_TOKEN ?? ""}` },
+    body: JSON.stringify({ body: scenario.reply }),
+  });
+  if (!response.ok) throw new Error(`The reply failed: ${String(response.status)}`);
+  say("Replied.");
 }
 
 if (scenario.hangAfter) {

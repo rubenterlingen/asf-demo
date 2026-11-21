@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { uploadLog } from "../../lib/artifacts.ts";
 import { apiUrl, connectFromEnv, readRun, required, stepFiles } from "../../lib/env.ts";
 import { connect } from "../../lib/github.ts";
-import { end, type Result } from "../../lib/status.ts";
+import { end, type Result } from "../../lib/base.ts";
 
 const run = readRun();
 const { stateFile, resultFile, logFile } = stepFiles();

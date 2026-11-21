@@ -269,7 +269,15 @@ export class Job {
 
   private env(): NodeJS.ProcessEnv {
     const { gh } = this.world;
+    // As on Actions, what an earlier step exported is in every later step's environment.
+    const exported = Object.fromEntries(
+      this.exported
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
+    );
     return {
+      ...exported,
       PATH: `${this.world.bin}:${process.env.PATH ?? ""}`,
       NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE,
       HOME: this.home,

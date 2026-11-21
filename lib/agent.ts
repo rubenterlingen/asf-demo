@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { claudeCode, copilot, run } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
-import type { Result } from "./status.ts";
+import type { Result } from "./base.ts";
 
 /** The CLI a task runs on: Claude Code, or GitHub Copilot CLI. */
 export type AgentName = "claude" | "copilot";

@@ -215,7 +215,9 @@ test("the chain guard stops a task's 4th run without human input, until a human 
     label: "agent:smoke",
     actor: BOT_LOGIN,
   });
-  const status = world.gh.statusComment(7)?.body ?? "";
+  const intro = world.gh.introComment(7)?.body ?? "";
+  const replies = () => world.gh.subject(7).comments.filter((c) => c.body.startsWith("🤖 ASF paused"));
+  const paused = replies().map((c) => [c.author, c.body]);
   const blocked = await world.route({
     number: 7,
     event: "issues",
@@ -229,10 +231,12 @@ test("the chain guard stops a task's 4th run without human input, until a human 
   });
 
   assert.match(stopped.output, /Stopped: smoke on .*#7 after 3 runs without human input/);
-  assert.match(
-    status,
-    /^🤖 ASF paused after 3 runs without your input\. Reply to continue\.\n\n<!-- asf-status \{"v":1,.*"runs":\{"smoke":3\}.*\} -->$/s,
-  );
+  assert.deepEqual(paused, [
+    [BOT_LOGIN, "🤖 ASF paused after 3 runs without your input. Reply to continue."],
+  ]);
+  assert.match(intro, /^🤖 ASF is following this ticket\./, "the intro comment stays as it is");
+  assert.match(intro, /"runs":\{"smoke":3\}/);
+  assert.equal(replies().length, 1, "paused once, not again for the events it holds back");
   assert.match(blocked.output, /Ignored: .*#7 waits for a human \(needs-human\)/);
   assert.match(human.output, /Started comment-response/);
   assert.equal(world.gh.subject(7).labels.includes("needs-human"), false);

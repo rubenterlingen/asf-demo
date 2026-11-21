@@ -187,7 +187,14 @@ export class FakeGitHub {
     for (const token of this.tokens.keys()) this.tokens.set(token, false);
   }
 
-  statusComment(number: number): Comment | undefined {
+  /** The App's comments on a subject other than its intro comment: its replies. */
+  replies(number: number): string[] {
+    return this.subject(number)
+      .comments.filter((c) => c.author === BOT_LOGIN && !c.body.includes("asf-status"))
+      .map((c) => c.body);
+  }
+
+  introComment(number: number): Comment | undefined {
     return this.subject(number).comments.find((c) => c.author === BOT_LOGIN && c.body.includes("asf-status"));
   }
 
@@ -446,6 +453,13 @@ export class FakeGitHub {
         }
         this.writes.push(`eyes ${String(variables.id)}`);
         return { data: { addReaction: { clientMutationId: null } } };
+      }
+      case "AsfRemoveEyes": {
+        const target = this.findReactable(variables.id as string);
+        if (!target) return { errors: [{ message: `Could not resolve '${String(variables.id)}'` }] };
+        target.reactions = target.reactions.filter((r) => !(r.content === "EYES" && r.by === viewer));
+        this.writes.push(`uneyes ${String(variables.id)}`);
+        return { data: { removeReaction: { clientMutationId: null } } };
       }
       default:
         return { errors: [{ message: `Unknown operation ${String(operation)}` }] };

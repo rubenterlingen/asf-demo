@@ -3,7 +3,7 @@ import { appendFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { AgentName } from "./agent.ts";
 import { connectAsApp } from "./github.ts";
-import type { Run } from "./status.ts";
+import type { Run } from "./base.ts";
 import { parseRepo } from "./subject.ts";
 
 export function required(name: string): string {

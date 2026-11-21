@@ -1,4 +1,4 @@
-// The hidden marker at the bottom of a status comment, and how human input changes it.
+// The hidden marker at the bottom of the intro comment, and how human input changes it.
 
 /** The human input as of some moment: an `updatedAt` per database ID, and the last human body edit. */
 export type Seen = {
@@ -47,10 +47,7 @@ export type Change = {
   where: string;
 };
 
-export const isStatusComment = (body: string): boolean => body.includes(MARKER_START);
-
-/** The marker as written at the end of a status comment, character for character. */
-export const markerText = (body: string): string => body.slice(Math.max(0, body.indexOf(MARKER_START)));
+export const isIntroComment = (body: string): boolean => body.includes(MARKER_START);
 
 const nothingSeen = (): Seen => ({ body: null, comments: {}, reviews: {}, reviewComments: {} });
 
@@ -58,7 +55,7 @@ function emptyMarker(): Marker {
   return { v: 1, input: nothingSeen(), handled: nothingSeen(), current: null, started: null, runs: {} };
 }
 
-/** Reads the marker from a status comment. A missing, broken or unknown one reads as empty. */
+/** Reads the marker from an intro comment. A missing, broken or unknown one reads as empty. */
 export function parseMarker(text: string | undefined): Marker {
   const json = text ? PATTERN.exec(text)?.[1] : undefined;
   if (!json) return emptyMarker();
@@ -70,7 +67,7 @@ export function parseMarker(text: string | undefined): Marker {
   }
 }
 
-export function renderStatus(visible: string, marker: Marker): string {
+export function renderIntro(visible: string, marker: Marker): string {
   return `${visible}\n\n${MARKER_START}${JSON.stringify(marker)} -->`;
 }
 
@@ -102,6 +99,22 @@ function compare(seen: Seen, now: Snapshot): { changes: Change[]; withoutEyes: s
 /** The node IDs of human input the last successful run didn't handle, and that has no 👀 yet. */
 export const unacknowledged = (marker: Marker, now: Snapshot): string[] =>
   compare(marker.handled, now).withoutEyes;
+
+/**
+ * The node IDs of what has the App's 👀 and hasn't changed since `seen`: the input a run saw at its
+ * start, and the subject unless a human edited it since.
+ */
+export function eyesOnSeen(seen: Seen, now: Snapshot): string[] {
+  const nodeIds: string[] = [];
+  const { subject } = now;
+  if (subject.eyes && !(subject.humanEdit && subject.editedAt !== seen.body)) nodeIds.push(subject.nodeId);
+  for (const kind of INPUT_KINDS) {
+    for (const input of now[kind]) {
+      if (input.eyes && seen[kind][input.id] === input.updatedAt) nodeIds.push(input.nodeId);
+    }
+  }
+  return nodeIds;
+}
 
 /** Whether `now` has human input that `seen` hasn't. */
 export const hasNewInput = (seen: Seen, now: Snapshot): boolean => compare(seen, now).changes.length > 0;

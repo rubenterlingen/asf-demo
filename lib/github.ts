@@ -1,6 +1,6 @@
 // The only module that talks to GitHub. Its methods are what ASF does, not HTTP verbs.
 import { createSign } from "node:crypto";
-import { isStatusComment, type Input, type Snapshot } from "./marker.ts";
+import { isIntroComment, type Input, type Snapshot } from "./marker.ts";
 import type { Kind, SubjectRef, TargetRepo } from "./subject.ts";
 import { repoPath } from "./subject.ts";
 
@@ -15,8 +15,10 @@ export type SubjectView = {
   fromFork: boolean;
   /** The human input on the subject. */
   snapshot: Snapshot;
-  /** The status comment the App wrote earlier, if any; `last` when no comment came after it. */
-  status: { id: number; body: string; last: boolean } | undefined;
+  /** The intro comment the App wrote earlier, if any. */
+  intro: { id: number; body: string } | undefined;
+  /** The node IDs of the App's other comments, reviews and review comments: its replies. */
+  appPosts: string[];
 };
 
 export class GitHubError extends Error {
@@ -234,7 +236,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
 
       const comments = await readComments(subject);
       const { reviews, reviewComments } = await readReviews(subject);
-      const status = comments.findLast((c) => c.viewerDidAuthor && isStatusComment(c.body));
+      const intro = comments.findLast((c) => c.viewerDidAuthor && isIntroComment(c.body));
       return {
         kind: subject.__typename === "PullRequest" ? "pr" : "ticket",
         open: subject.state === "OPEN",
@@ -253,7 +255,10 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
           reviews: await humanInput(reviews),
           reviewComments: await humanInput(reviewComments),
         },
-        status: status && { id: status.databaseId, body: status.body, last: comments.at(-1) === status },
+        intro: intro && { id: intro.databaseId, body: intro.body },
+        appPosts: [...comments, ...reviews, ...reviewComments]
+          .filter((node) => node.viewerDidAuthor && node !== intro)
+          .map((node) => node.id),
       };
     },
 
@@ -265,17 +270,8 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       return (await call<{ id: number }>("POST", `${issuePath(subject)}/comments`, { body })).id;
     },
 
-    async readComment(repo: TargetRepo, id: number): Promise<string> {
-      return (await call<{ body: string }>("GET", `/repos/${repoPath(repo)}/issues/comments/${String(id)}`))
-        .body;
-    },
-
     async updateComment(repo: TargetRepo, id: number, body: string): Promise<void> {
       await call("PATCH", `/repos/${repoPath(repo)}/issues/comments/${String(id)}`, { body });
-    },
-
-    async deleteComment(repo: TargetRepo, id: number): Promise<void> {
-      await call("DELETE", `/repos/${repoPath(repo)}/issues/comments/${String(id)}`);
     },
 
     async labels(subject: SubjectRef): Promise<string[]> {
@@ -299,6 +295,11 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     /** Puts the App's 👀 on a comment, review or subject. */
     async addEyes(nodeId: string): Promise<void> {
       await graphql(EYES_MUTATION, { id: nodeId });
+    },
+
+    /** Takes the App's 👀 off a comment, review or subject. */
+    async removeEyes(nodeId: string): Promise<void> {
+      await graphql(REMOVE_EYES_MUTATION, { id: nodeId });
     },
 
     async dispatch(repo: string, eventType: string, payload: Record<string, unknown>): Promise<void> {
@@ -402,4 +403,8 @@ const MORE_REVIEW_COMMENTS = `query AsfMoreReviewComments($id: ID!, $after: Stri
 
 const EYES_MUTATION = `mutation AsfAddEyes($id: ID!) {
   addReaction(input: { subjectId: $id, content: EYES }) { clientMutationId }
+}`;
+
+const REMOVE_EYES_MUTATION = `mutation AsfRemoveEyes($id: ID!) {
+  removeReaction(input: { subjectId: $id, content: EYES }) { clientMutationId }
 }`;

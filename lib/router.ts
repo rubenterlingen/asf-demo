@@ -3,7 +3,7 @@ import { isInputEvent, type Event } from "./event.ts";
 import type { GitHub, SubjectView } from "./github.ts";
 import { hasNewInput, parseMarker, unacknowledged, type Marker } from "./marker.ts";
 import { ROUTES } from "./routes.ts";
-import { INPUT_PENDING, stopStatus } from "./status.ts";
+import { INPUT_PENDING } from "./base.ts";
 import { describeSubject, repoPath } from "./subject.ts";
 import { isTask, TASKS, type TaskName } from "./tasks.ts";
 
@@ -35,7 +35,7 @@ export async function route(event: Event, router: RouterContext): Promise<string
   const input = isInputEvent(event);
   const fromApp = event.actor === router.appLogin;
   if (input && view.labels.includes(NEEDS_HUMAN)) await target.removeLabel(event.subject, NEEDS_HUMAN);
-  const marker = parseMarker(view.status?.body);
+  const marker = parseMarker(view.intro?.body);
 
   // The run that sends input-pending is still finishing, so it would count as running.
   const running = event.event === "input-pending" ? [] : await runningTasks(router, where, view, marker);
@@ -53,9 +53,14 @@ export async function route(event: Event, router: RouterContext): Promise<string
 
   const runs = marker.runs[task] ?? 0;
   if (runs >= CHAIN_LIMIT && !hasNewInput(marker.input, view.snapshot)) {
-    await target.addLabel(event.subject, NEEDS_HUMAN);
-    if (view.status)
-      await target.updateComment(event.subject.repo, view.status.id, stopStatus(view.status.body, runs));
+    // Paused once: needs-human holds back the App's events until a human writes.
+    if (!view.labels.includes(NEEDS_HUMAN)) {
+      await target.addLabel(event.subject, NEEDS_HUMAN);
+      await target.createComment(
+        event.subject,
+        `🤖 ASF paused after ${String(runs)} runs without your input. Reply to continue.`,
+      );
+    }
     return `Stopped: ${task} on ${where} after ${String(runs)} runs without human input.`;
   }
 
@@ -118,7 +123,7 @@ export async function acknowledge(
   appLogin: string,
 ): Promise<void> {
   if (isInputEvent(event)) {
-    for (const nodeId of unacknowledged(parseMarker(view.status?.body), view.snapshot))
+    for (const nodeId of unacknowledged(parseMarker(view.intro?.body), view.snapshot))
       await target.addEyes(nodeId);
   } else if (
     event.actor !== appLogin &&

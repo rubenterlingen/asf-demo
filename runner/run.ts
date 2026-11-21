@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { runTask } from "../lib/agent.ts";
 import { ASF_ROOT, readAgent, readRun, required, stepFiles } from "../lib/env.ts";
 import { renderChanges } from "../lib/marker.ts";
-import { readState } from "../lib/status.ts";
+import { readState } from "../lib/base.ts";
 import { repoPath } from "../lib/subject.ts";
 
 const run = readRun();
