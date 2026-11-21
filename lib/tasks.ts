@@ -6,7 +6,7 @@ export type Group = "work" | "respond";
 export type TaskInfo = {
   /** Whether new human input restarts the task, instead of waiting for its run to end. */
   interruptible: boolean;
-  /** Comment response runs on its own; every other task shares the work group. */
+  /** The tasks that talk and hand off share the respond group; the tasks they hand off to, the work group. */
   group: Group;
   /** What the cleanup's reply calls the task's work: "ASF finished <work>.", "ASF couldn't finish <work>." */
   work: string;
@@ -15,6 +15,7 @@ export type TaskInfo = {
 export const TASKS = {
   implement: { interruptible: false, group: "work", work: "implementing" },
   "comment-response": { interruptible: true, group: "respond", work: "replying" },
+  triage: { interruptible: true, group: "respond", work: "triaging" },
   plan: { interruptible: true, group: "work", work: "planning" },
   smoke: { interruptible: false, group: "work", work: "the smoke test" },
 } as const satisfies Record<string, TaskInfo>;

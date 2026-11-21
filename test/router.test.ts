@@ -195,7 +195,7 @@ test("starting a work task cancels the comment response on the same subject", as
   assert.deepEqual(started(), [`comment-response · ${REPO}#7 · completed`, `smoke · ${REPO}#7 · queued`]);
 });
 
-test("the chain guard stops a task's 4th run without human input, until a human writes", async () => {
+test("the chain guard stops a 4th run without human input, until a human writes", async () => {
   ticket().labels.push("agent:smoke");
   for (let i = 0; i < 3; i++) {
     await world.route({
@@ -215,7 +215,6 @@ test("the chain guard stops a task's 4th run without human input, until a human 
     label: "agent:smoke",
     actor: BOT_LOGIN,
   });
-  const intro = world.gh.introComment(7)?.body ?? "";
   const replies = () => world.gh.subject(7).comments.filter((c) => c.body.startsWith("🤖 ASF paused"));
   const paused = replies().map((c) => [c.author, c.body]);
   const blocked = await world.route({
@@ -234,8 +233,6 @@ test("the chain guard stops a task's 4th run without human input, until a human 
   assert.deepEqual(paused, [
     [BOT_LOGIN, "🤖 ASF paused after 3 runs without your input. Reply to continue."],
   ]);
-  assert.match(intro, /^🤖 ASF is following this ticket\./, "the intro comment stays as it is");
-  assert.match(intro, /"runs":\{"smoke":3\}/);
   assert.equal(replies().length, 1, "paused once, not again for the events it holds back");
   assert.match(blocked.output, /Ignored: .*#7 waits for a human \(needs-human\)/);
   assert.match(human.output, /Started comment-response/);
@@ -256,7 +253,7 @@ test("agent:plan starts plan, input on that ticket goes to plan, and new input r
   assert.deepEqual(world.gh.subject(7).labels, ["agent:plan"], "plan is interruptible: no agent:working");
 });
 
-test("the agent label starts a comment response, and makes the ticket's input count", async () => {
+test("agent on a ticket without a task label starts triage, and makes the ticket's input count", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
 
   const labeled = await world.route({ number: 7, event: "issues", action: "labeled", label: "agent" });
@@ -268,8 +265,39 @@ test("the agent label starts a comment response, and makes the ticket's input co
     comment_id: world.gh.comment(7, "ruben", "Help me plan this.").id,
   });
 
-  assert.match(labeled.output, /Started comment-response/);
+  assert.match(labeled.output, /Started triage/);
   assert.match(comment.output, /Started comment-response/);
+});
+
+test("agent on a ticket with a task label, or on a PR, starts a comment response", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent:plan", "agent");
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7").labels.push("agent");
+
+  const ticket = await world.route({ number: 7, event: "issues", action: "labeled", label: "agent" });
+  const pr = await world.route({ number: 8, event: "pull_request", action: "labeled", label: "agent" });
+
+  assert.match(ticket.output, /Started comment-response on .*#7/);
+  assert.match(pr.output, /Started comment-response on .*#8/);
+});
+
+test("triage hands off with a task label, and finishes its own run beside the task it started", async () => {
+  const subject = world.gh.addSubject(7, "ticket");
+  subject.labels.push("agent");
+  await world.route({ number: 7, event: "issues", action: "labeled", label: "agent" });
+  await begin("triage");
+  subject.labels.push("agent:plan");
+
+  const exit = await world.route({
+    number: 7,
+    event: "issues",
+    action: "labeled",
+    label: "agent:plan",
+    actor: BOT_LOGIN,
+  });
+
+  assert.match(exit.output, /Started plan/);
+  assert.deepEqual(started(), [`triage · ${REPO}#7 · in_progress`, `plan · ${REPO}#7 · queued`]);
 });
 
 test("comment response hands off with a label, and finishes its own run", async () => {
@@ -294,16 +322,23 @@ test("comment response hands off with a label, and finishes its own run", async 
 });
 
 test("each task starts in the concurrency group its task table says, cancelling as it's interruptible", async () => {
+  const labels: Record<TaskName, string[]> = {
+    implement: ["agent:implement"],
+    "comment-response": ["agent:plan", "agent"],
+    triage: ["agent"],
+    plan: ["agent:plan"],
+    smoke: ["agent:smoke"],
+  };
   for (const task of Object.keys(TASKS) as TaskName[]) {
     world.gh.workflowRuns.length = 0;
     const subject = world.gh.addSubject(7, "ticket");
-    subject.labels.push(task === "comment-response" ? "agent" : `agent:${task}`);
+    subject.labels.push(...labels[task]);
 
     const exit = await world.route({
       number: 7,
       event: "issues",
       action: "labeled",
-      label: subject.labels[0] ?? "",
+      label: subject.labels.at(-1) ?? "",
     });
 
     assert.match(exit.output, new RegExp(`Started ${task} `));
@@ -330,18 +365,19 @@ test("needs-human holds back the App's events, not a human's label", async () =>
   assert.match(human.output, /Started plan/);
 });
 
-test("ticking 👍 Agree in the App's question comment is input; other edits to App comments aren't", async () => {
+test("a human's edit to the App's comment isn't input; an edit to their own handled comment is", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent:plan");
-  const question = world.gh.comment(7, BOT_LOGIN, "❓ Q1 …\n\n- [ ] 👍 Agree with all recommendations");
-  const other = world.gh.comment(7, BOT_LOGIN, "A note from ASF.");
+  const question = world.gh.comment(7, BOT_LOGIN, "❓ Q1 …");
+  const answer = world.gh.comment(7, "ruben", "Blue.");
+  await world.job({ number: 7, task: "plan", interruptible: true }).all();
 
-  world.gh.editComment(other, "ruben", "A note from ASF, edited.");
-  const untouched = await world.route({ number: 7, action: "edited", comment_id: other.id });
-  world.gh.editComment(question, "ruben", question.body.replace("- [ ]", "- [x]"));
-  const ticked = await world.route({ number: 7, action: "edited", comment_id: question.id });
+  world.gh.editComment(question, "ruben", "❓ Q1 … yes");
+  const app = await world.route({ number: 7, action: "edited", comment_id: question.id });
+  world.gh.editComment(answer, "ruben", "Green.");
+  const own = await world.route({ number: 7, action: "edited", comment_id: answer.id });
 
-  assert.match(untouched.output, /Ignored: comment \d+ on .*#7 isn't human input/);
-  assert.match(ticked.output, /Started plan/);
+  assert.match(app.output, /Ignored: comment \d+ on .*#7 isn't human input/);
+  assert.match(own.output, /Started plan/);
 });
 
 test("a hand-off clears needs-human and re-adds agent:implement on the ticket: the removals are ignored, the label starts implement", async () => {
@@ -370,34 +406,35 @@ test("a malformed event fails the run, naming what's wrong", async () => {
   assert.match(exit.output, /The event's kind must be ticket or pr, not 'issue'/);
 });
 
-test("input the marker has seen, as a redelivered comment, still trips the chain guard on a needs-human ticket", async () => {
+/** A reply of the App's, tagged as run `runId` that started at `startedAt`. */
+const reply = (number: number, runId: number, startedAt: string) =>
+  world.gh.comment(number, BOT_LOGIN, `🤖 A reply.\n\n<!-- asf-reply ${String(runId)} ${startedAt} -->`);
+
+test("input older than three runs' replies, as a redelivered comment, still trips the chain guard", async () => {
   ticket().labels.push("needs-human");
   const comment = world.gh.comment(7, "ruben", "Seen already.");
-  const seen = {
-    body: null,
-    comments: { [String(comment.id)]: comment.updatedAt },
-    reviews: {},
-    reviewComments: {},
-  };
-  const state = {
-    v: 1,
-    input: seen,
-    handled: seen,
-    current: null,
-    started: null,
-    runs: { "comment-response": 3 },
-  };
-  world.gh.comment(
-    7,
-    BOT_LOGIN,
-    `🤖 ASF is following this ticket.\n\n<!-- asf-status ${JSON.stringify(state)} -->`,
-  );
+  for (const runId of [1, 2, 3]) reply(7, runId, world.gh.now());
 
   const exit = await world.route({ number: 7, comment_id: comment.id });
 
   assert.match(exit.output, /Stopped: comment-response on .*#7 after 3 runs without human input/);
   assert.equal(world.gh.subject(7).labels.includes("needs-human"), true);
-  assert.deepEqual(world.gh.replies(7), [
+  assert.equal(
+    world.gh.replies(7).at(-1),
     "🤖 ASF paused after 3 runs without your input. Reply to continue.",
-  ]);
+  );
+});
+
+test("the chain guard counts the runs that started after the last human input, each once", async () => {
+  ticket();
+  const before = world.gh.now();
+  const comment = world.gh.comment(7, "ruben", "Go on.");
+  reply(7, 1, before);
+  reply(7, 2, world.gh.now());
+  reply(7, 2, world.gh.now());
+  reply(7, 3, world.gh.now());
+
+  const exit = await world.route({ number: 7, comment_id: comment.id });
+
+  assert.match(exit.output, /Started comment-response/, "two runs since the input, not four replies");
 });

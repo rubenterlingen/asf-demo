@@ -23,6 +23,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
+  actions: read # the cleanup looks for a newer run on the subject
   contents: write # the input-pending repository_dispatch
 
 jobs:

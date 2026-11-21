@@ -3,8 +3,8 @@ import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runTask } from "../lib/agent.ts";
 import { ASF_ROOT, readAgent, readRun, required, stepFiles } from "../lib/env.ts";
-import { renderChanges } from "../lib/marker.ts";
-import { readState, replyTag } from "../lib/base.ts";
+import { renderChanges } from "../lib/input.ts";
+import { readState, tagOf } from "../lib/base.ts";
 import { repoPath } from "../lib/subject.ts";
 
 const run = readRun();
@@ -35,7 +35,7 @@ const { result, message } = await runTask({
     NUMBER: String(run.subject.number),
     KIND: state.kind,
     CHANGES: renderChanges(state.changes),
-    REPLY_TAG: replyTag(run.runId),
+    REPLY_TAG: tagOf(run, state),
   },
   model,
   maxIterations: Number(required("ASF_MAX_ITERATIONS")),

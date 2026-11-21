@@ -1,6 +1,6 @@
 // The only module that talks to GitHub. Its methods are what ASF does, not HTTP verbs.
 import { createSign } from "node:crypto";
-import { isIntroComment, type Input, type Snapshot } from "./marker.ts";
+import type { Input, Snapshot } from "./input.ts";
 import type { Kind, SubjectRef, TargetRepo } from "./subject.ts";
 import { repoPath } from "./subject.ts";
 
@@ -15,10 +15,10 @@ export type SubjectView = {
   fromFork: boolean;
   /** The human input on the subject. */
   snapshot: Snapshot;
-  /** The intro comment the App wrote earlier, if any. */
-  intro: { id: number; body: string } | undefined;
-  /** The bodies of the App's other comments, reviews and review comments: its replies. */
+  /** The bodies of the App's comments, reviews and review comments: its replies. */
   replies: string[];
+  /** When GitHub answered the read, by its own clock: what changed before then is in this view. */
+  readAt: string;
 };
 
 export class GitHubError extends Error {
@@ -33,14 +33,16 @@ export class GitHubError extends Error {
 /** Roles that may direct the factory: triage or higher. */
 const DIRECTING_ROLES = new Set(["admin", "maintain", "write", "triage"]);
 
-/** The "👍 Agree with all recommendations" box at the end of the App's questions, ticked or not. */
-const AGREE_BOX = /^- \[[ x]\] 👍 Agree with all recommendations/im;
-
 /** The App's own account, as it appears on comments and commits. */
 export const appLogin = (slug: string): string => `${slug}[bot]`;
 
 function api(apiUrl: string, credential: string) {
-  async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  /** One call, and GitHub's clock when it answered. */
+  async function request(
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<{ body: unknown; date: string }> {
     const response = await fetch(`${apiUrl}${path}`, {
       method,
       headers: {
@@ -56,19 +58,32 @@ function api(apiUrl: string, credential: string) {
         response.status,
       );
     }
-    return (response.status === 204 ? undefined : await response.json()) as T;
+    return {
+      body: response.status === 204 ? undefined : await response.json(),
+      date: new Date(response.headers.get("date") ?? Date.now()).toISOString(),
+    };
+  }
+
+  async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    return (await request(method, path, body)).body as T;
+  }
+
+  /** A query's data, and GitHub's clock when it answered. */
+  async function graphqlAt(
+    query: string,
+    variables: Record<string, unknown>,
+  ): Promise<{ data: unknown; date: string }> {
+    const { body, date } = await request("POST", "/graphql", { query, variables });
+    const result = body as { data: unknown; errors?: { message: string }[] };
+    if (result.errors?.length) throw new GitHubError(result.errors.map((e) => e.message).join("; "), 200);
+    return { data: result.data, date };
   }
 
   async function graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
-    const result = await call<{ data: T; errors?: { message: string }[] }>("POST", "/graphql", {
-      query,
-      variables,
-    });
-    if (result.errors?.length) throw new GitHubError(result.errors.map((e) => e.message).join("; "), 200);
-    return result.data;
+    return (await graphqlAt(query, variables)).data as T;
   }
 
-  return { call, graphql };
+  return { call, graphql, graphqlAt };
 }
 
 /** A JWT that proves the caller is the App, valid for 9 minutes. */
@@ -132,7 +147,7 @@ export async function connectAsApp(options: {
 export type GitHub = ReturnType<typeof connect>;
 
 export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
-  const { call, graphql } = api(apiUrl, token);
+  const { call, graphql, graphqlAt } = api(apiUrl, token);
   const issuePath = (subject: SubjectRef) =>
     `/repos/${repoPath(subject.repo)}/issues/${String(subject.number)}`;
 
@@ -146,9 +161,9 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     return nodes;
   }
 
-  async function readComments(subject: SubjectNode): Promise<CommentNode[]> {
+  async function readComments(subject: SubjectNode): Promise<InputNode[]> {
     return allPages(subject.comments, async (after) => {
-      const data = await graphql<{ node: { comments: Page<CommentNode> } }>(MORE_COMMENTS, {
+      const data = await graphql<{ node: { comments: Page<InputNode> } }>(MORE_COMMENTS, {
         id: subject.id,
         after,
       });
@@ -207,27 +222,25 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     },
 
     async readSubject(ref: SubjectRef): Promise<SubjectView> {
-      const data = await graphql<{ repository: { issueOrPullRequest: SubjectNode | null } }>(SUBJECT_QUERY, {
+      const { data, date } = await graphqlAt(SUBJECT_QUERY, {
         owner: ref.repo.owner,
         name: ref.repo.name,
         number: ref.number,
       });
-      const subject = data.repository.issueOrPullRequest;
+      const subject = (data as { repository: { issueOrPullRequest: SubjectNode | null } }).repository
+        .issueOrPullRequest;
       if (!subject) throw new GitHubError(`${repoPath(ref.repo)}#${String(ref.number)} doesn't exist`, 404);
 
       const mayDirect = (login: string | undefined) => (login ? client.mayDirect(ref.repo, login) : false);
-      const humanInput = async (nodes: (InputNode | CommentNode)[]): Promise<Input[]> => {
+      const humanInput = async (nodes: InputNode[]): Promise<Input[]> => {
         const inputs: Input[] = [];
         for (const node of nodes) {
-          // The App's question counts once a human ticked or unticked its Agree box: that human is the input.
-          const editor = "editor" in node ? node.editor : undefined;
-          const boxed = node.viewerDidAuthor && editor !== undefined && AGREE_BOX.test(node.body);
-          const human = boxed ? editor?.login : node.author?.login;
-          if ((node.viewerDidAuthor && !boxed) || !(await mayDirect(human))) continue;
+          if (node.viewerDidAuthor || !(await mayDirect(node.author?.login))) continue;
           inputs.push({
             id: String(node.databaseId),
             nodeId: node.id,
             url: node.url,
+            createdAt: node.createdAt,
             updatedAt: node.updatedAt,
             eyes: hasEyes(node),
           });
@@ -237,7 +250,6 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
 
       const comments = await readComments(subject);
       const { reviews, reviewComments } = await readReviews(subject);
-      const intro = comments.findLast((c) => c.viewerDidAuthor && isIntroComment(c.body));
       return {
         kind: subject.__typename === "PullRequest" ? "pr" : "ticket",
         open: subject.state === "OPEN",
@@ -256,10 +268,10 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
           reviews: await humanInput(reviews),
           reviewComments: await humanInput(reviewComments),
         },
-        intro: intro && { id: intro.databaseId, body: intro.body },
         replies: [...comments, ...reviews, ...reviewComments]
-          .filter((node) => node.viewerDidAuthor && node !== intro)
+          .filter((node) => node.viewerDidAuthor)
           .map((node) => node.body),
+        readAt: date,
       };
     },
 
@@ -269,15 +281,6 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
 
     async createComment(subject: SubjectRef, body: string): Promise<number> {
       return (await call<{ id: number }>("POST", `${issuePath(subject)}/comments`, { body })).id;
-    },
-
-    async readComment(repo: TargetRepo, id: number): Promise<string> {
-      const path = `/repos/${repoPath(repo)}/issues/comments/${String(id)}`;
-      return (await call<{ body: string }>("GET", path)).body;
-    },
-
-    async updateComment(repo: TargetRepo, id: number, body: string): Promise<void> {
-      await call("PATCH", `/repos/${repoPath(repo)}/issues/comments/${String(id)}`, { body });
     },
 
     async labels(subject: SubjectRef): Promise<string[]> {
@@ -351,11 +354,11 @@ type InputNode = Reactions & {
   url: string;
   body: string;
   databaseId: number;
+  createdAt: string;
   updatedAt: string;
   viewerDidAuthor: boolean;
   author: { login: string } | null;
 };
-type CommentNode = InputNode & { editor: { login: string } | null };
 type ReviewNode = InputNode & { comments: Page<InputNode> };
 type SubjectNode = Reactions & {
   __typename: "Issue" | "PullRequest";
@@ -367,7 +370,7 @@ type SubjectNode = Reactions & {
   isCrossRepository?: boolean;
   lastEditedAt: string | null;
   editor: { login: string } | null;
-  comments: Page<CommentNode>;
+  comments: Page<InputNode>;
   reviews?: Page<ReviewNode>;
 };
 
@@ -376,8 +379,8 @@ const hasEyes = (node: Reactions) =>
 
 const PAGE = "pageInfo { hasNextPage endCursor }";
 const INPUT =
-  "id databaseId url body updatedAt viewerDidAuthor author { login } reactionGroups { content viewerHasReacted }";
-const COMMENTS = `${PAGE} nodes { ${INPUT} editor { login } }`;
+  "id databaseId url body createdAt updatedAt viewerDidAuthor author { login } reactionGroups { content viewerHasReacted }";
+const COMMENTS = `${PAGE} nodes { ${INPUT} }`;
 const REVIEWS = `${PAGE} nodes { ${INPUT} comments(first: 100) { ${PAGE} nodes { ${INPUT} } } }`;
 const SUBJECT =
   "id url state labels(first: 100) { nodes { name } } lastEditedAt editor { login } reactionGroups { content viewerHasReacted }";

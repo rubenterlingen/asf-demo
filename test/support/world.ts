@@ -214,15 +214,22 @@ export class Job {
     return join(this.runner, "temp", "target");
   }
 
-  /** Runs begin, run and end, as the action does on a job that isn't cancelled. */
+  /** Runs begin, run and end, as the action does on a job that isn't cancelled, then completes its run. */
   async all(): Promise<{ begin: Exit; run: Exit; end: Exit }> {
     const begin = await this.begin();
     const run = begin.code === 0 ? await this.run() : { code: null, output: "skipped" };
     const end = await this.end();
+    const actions = this.world.gh.workflowRuns.find((r) => String(r.id) === this.runId);
+    if (actions) actions.status = "completed";
     return { begin, run, end };
   }
 
+  /** Begins the job, in progress on Actions under its own run, unless the router started that run. */
   begin(): Promise<Exit> {
+    const { gh } = this.world;
+    if (!gh.workflowRuns.some((r) => String(r.id) === this.runId)) {
+      gh.addRun(Number(this.runId), this.options.task ?? "implement", this.options.number);
+    }
     return this.node("runner/bin/begin.ts");
   }
 

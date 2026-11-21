@@ -19,13 +19,15 @@ try {
 
 try {
   const { gh, login } = await connectFromEnv(run);
-  const dispatcher = connect({ apiUrl: apiUrl(), token: required("ASF_DISPATCH_TOKEN") });
+  // GITHUB_TOKEN: it reads asf-demo's runs, and a repository_dispatch it sends still starts workflows.
+  const asf = connect({ apiUrl: apiUrl(), token: required("ASF_DISPATCH_TOKEN") });
   const asfRepo = required("GITHUB_REPOSITORY");
   errors.push(
     ...(await end(run, {
       gh,
-      // GITHUB_TOKEN is enough: a repository_dispatch it sends still starts workflows.
-      dispatch: (payload) => dispatcher.dispatch(asfRepo, "asf", payload),
+      asf,
+      asfRepo,
+      dispatch: (payload) => asf.dispatch(asfRepo, "asf", payload),
       appLogin: login,
       stateFile,
       result: existsSync(resultFile) ? (readFileSync(resultFile, "utf8") as Result) : undefined,

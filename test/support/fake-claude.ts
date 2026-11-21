@@ -53,7 +53,7 @@ if (scenario.reply) {
     method: "POST",
     headers: { authorization: `Bearer ${GH_TOKEN ?? ""}` },
     body: JSON.stringify({
-      body: [scenario.reply, /<!-- asf-reply \S+ -->/.exec(prompt)?.[0]].filter(Boolean).join("\n\n"),
+      body: [scenario.reply, /<!-- asf-reply \S+ \S+ -->/.exec(prompt)?.[0]].filter(Boolean).join("\n\n"),
     }),
   });
   if (!response.ok) throw new Error(`The reply failed: ${String(response.status)}`);

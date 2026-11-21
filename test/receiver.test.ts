@@ -74,26 +74,51 @@ test("a human's comment on a factory ticket gets 👀 and goes to the router as 
   });
 });
 
-test("a human's label that starts a task gets 👀 on the ticket and goes to the router", async () => {
-  const ticket = world.gh.addSubject(7, "ticket");
-  ticket.labels.push("agent:plan");
+test("a human's label that starts a task gets 👀 on the ticket or PR and goes to the router", async () => {
+  const labels = ["agent", "agent:plan", "agent:implement"];
+  const tickets = labels.map((label, i) => {
+    const ticket = world.gh.addSubject(10 + i, "ticket");
+    ticket.labels.push(label);
+    return ticket;
+  });
+  world.branch("agent/7");
+  const pr = world.gh.addSubject(8, "pr", "agent/7");
+  pr.labels.push("agent");
 
-  const response = await receive(
-    webhook("issues", {
+  for (const [i, label] of labels.entries()) {
+    const response = await receive(
+      webhook("issues", {
+        action: "labeled",
+        issue: { number: 10 + i },
+        label: { name: label },
+        ...sender("ruben"),
+      }),
+      config,
+    );
+    assert.equal(response.status, 200);
+  }
+  await receive(
+    webhook("pull_request", {
       action: "labeled",
-      issue: { number: 7 },
-      label: { name: "agent:plan" },
+      pull_request: { number: 8 },
+      label: { name: "agent" },
       ...sender("ruben"),
     }),
     config,
   );
 
-  assert.equal(response.status, 200);
-  assert.deepEqual(world.gh.writes.toSorted(), [`dispatch ${ASF_REPO}`, `eyes ${ticket.nodeId}`]);
-  assert.equal(world.gh.dispatches[0]?.client_payload.label, "agent:plan");
+  const eyes = [{ content: "EYES", by: BOT_LOGIN }];
+  assert.deepEqual(
+    [...tickets, pr].map((s) => s.reactions),
+    [eyes, eyes, eyes, eyes],
+  );
+  assert.deepEqual(
+    world.gh.dispatches.map((d) => d.client_payload.label),
+    [...labels, "agent"],
+  );
 });
 
-test("👀 goes on all human input since the last successful run, and not on the App's own label", async () => {
+test("👀 goes on all human input no reply has handled, and not on the App's own label", async () => {
   world.branch("agent/7");
   const pr = world.gh.addSubject(8, "pr", "agent/7");
   const missed = world.gh.comment(8, "ruben", "An earlier thought.");
@@ -145,7 +170,7 @@ test("input a run handled has no 👀 and gets none again, until a human edits i
   assert.deepEqual(handled.reactions, [{ content: "EYES", by: BOT_LOGIN }]);
 });
 
-test("input a failed run took its 👀 off gets 👀 again with the next input, as the next run takes it on", async () => {
+test("input a failed run handled gets no 👀 again: its reply said it couldn't finish", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const failed = world.gh.comment(7, "ruben", "A run failed on this.", { eyes: true });
   await world.job({ number: 7, claude: { complete: false } }).all();
@@ -162,8 +187,27 @@ test("input a failed run took its 👀 off gets 👀 again with the next input, 
     config,
   );
 
+  assert.deepEqual([failed.reactions, retry.reactions], [[], [{ content: "EYES", by: BOT_LOGIN }]]);
+});
+
+test("input a stopped run saw gets 👀 again with the next input: it posted no reply", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const seen = world.gh.comment(7, "ruben", "A run started on this.");
+  await world.job({ number: 7, task: "comment-response", interruptible: true }).begin();
+  const next = world.gh.comment(7, "ruben", "And this.");
+
+  await receive(
+    webhook("issue_comment", {
+      action: "created",
+      issue: { number: 7 },
+      comment: { id: next.id },
+      ...sender("ruben"),
+    }),
+    config,
+  );
+
   const eyes = [{ content: "EYES", by: BOT_LOGIN }];
-  assert.deepEqual([failed.reactions, retry.reactions], [eyes, eyes]);
+  assert.deepEqual([seen.reactions, next.reactions], [eyes, eyes]);
 });
 
 test("👀 an older run left on input it handled stays as it is, and the next run's end takes it off", async () => {
@@ -329,7 +373,7 @@ test("what the router would ignore ends at the receiver, without a dispatch", as
   world.branch("agent/9");
   const fork = world.gh.addSubject(9, "pr", "agent/9");
   fork.fromFork = true;
-  const intro = world.gh.comment(7, BOT_LOGIN, "🤖 ASF is following this ticket.\n\n<!-- asf-status {} -->");
+  const note = world.gh.comment(7, BOT_LOGIN, "🤖 ASF finished replying.");
 
   const replies = await Promise.all([
     receive(webhook("ping", { zen: "Keep it logically awesome." }), config),
@@ -337,7 +381,7 @@ test("what the router would ignore ends at the receiver, without a dispatch", as
       webhook("issue_comment", {
         action: "edited",
         issue: { number: 7 },
-        comment: { id: intro.id },
+        comment: { id: note.id },
         ...sender(BOT_LOGIN),
       }),
       config,

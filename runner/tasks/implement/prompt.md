@@ -1,10 +1,10 @@
 You're implementing ticket #{{NUMBER}} in {{REPO}}, on this run's branch, `agent/{{NUMBER}}`.
 
-Human input since the last successful run:
+Human input ASF hasn't handled yet:
 
 {{CHANGES}}
 
-Your reply ends the run: post it after every other change, and end it with `{{REPLY_TAG}}`. It's required, because it tells the humans the run is over. The run's one reply is step 2's or step 7's. The comment with `asf-status` in it is ASF's intro comment: leave it as it is.
+Your reply ends the run: post it after every other change, and end it with `{{REPLY_TAG}}`. It's required, because it tells the humans the run is over. The run's one reply is step 2's or step 7's.
 
 1. Read the ticket: `gh issue view {{NUMBER}} --json title,body,labels,comments`.
 2. Check the ticket is ready. With the `planned` label, its plan is settled: go on to step 3. Without it, the body needs a clear goal and acceptance criteria. When either is missing:

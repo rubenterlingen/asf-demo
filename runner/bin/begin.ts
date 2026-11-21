@@ -1,4 +1,4 @@
-// Before the agent runs: the workspace and the intro comment.
+// Before the agent runs: the workspace, and the state the later steps need.
 import { homedir } from "node:os";
 import { ASF_ROOT, connectFromEnv, exportSecret, readRun, required, stepFiles } from "../../lib/env.ts";
 import { begin } from "../../lib/base.ts";

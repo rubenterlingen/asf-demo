@@ -1,18 +1,11 @@
-// The base around every run: the intro comment, the labels, 👀 and the closing reply. begin() runs
-// before the agent, end() after it.
+// The base around every run: the labels, 👀 and the closing reply. begin() runs before the agent,
+// end() after it.
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
-import { GitHubError, type GitHub, type SubjectView } from "./github.ts";
-import {
-  eyesOnSeen,
-  finishRun,
-  hasNewInput,
-  parseMarker,
-  renderIntro,
-  startRun,
-  type Change,
-  type Seen,
-} from "./marker.ts";
+import type { GitHub, SubjectView } from "./github.ts";
+import { changesSince, eyesOnSeen, hasNewInput, see, type Change, type Seen } from "./input.ts";
+import { handledBefore, hasReplied, replyTag } from "./reply.ts";
+import { activeRuns } from "./runs.ts";
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
 import { workOf } from "./tasks.ts";
 
@@ -28,69 +21,33 @@ export type Result = "success" | "failed" | "cancelled";
 /** What begin() hands to the later steps, through a file on the runner. */
 export type State = {
   kind: Kind;
-  introCommentId: number;
+  /** When the run read the subject at its start, by GitHub's clock: its replies' tag carries it. */
+  startedAt: string;
   input: Seen;
   changes: Change[];
 };
-
-/** The hidden line the agent ends each reply with, so the cleanup knows the run replied. */
-export const replyTag = (runId: string): string => `<!-- asf-reply ${runId} -->`;
 
 export async function readState(stateFile: string): Promise<State | undefined> {
   return existsSync(stateFile) ? (JSON.parse(await readFile(stateFile, "utf8")) as State) : undefined;
 }
 
+/** The hidden line that ends each of the run's replies. */
+export const tagOf = (run: Run, state: State): string => replyTag(run.runId, state.startedAt);
+
 const WORKING = "agent:working";
 export const INPUT_PENDING = "agent:input-pending";
 
-/** The intro comment's visible text, the same on every update: only its marker changes. */
-const introText = (kind: Kind): string =>
-  `🤖 ASF is following this ${kind === "pr" ? "PR" : "ticket"}. It reacts with 👀 while it works on something you wrote, and replies when it's done.`;
-
+/** Starts a run on `view`, the subject as it was read first. */
 export async function begin(run: Run, gh: GitHub, view: SubjectView, stateFile: string): Promise<void> {
-  const { marker, input, changes } = startRun(parseMarker(view.intro?.body), view.snapshot, run);
-  const body = renderIntro(introText(view.kind), marker);
-
-  // Posted once, the first time ASF joins; after that it stays where it is, wherever that is.
-  let introCommentId: number;
-  if (view.intro) {
-    introCommentId = view.intro.id;
-    await gh.updateComment(run.subject.repo, introCommentId, body);
-  } else {
-    introCommentId = await gh.createComment(run.subject, body);
-  }
-  const state: State = { kind: view.kind, introCommentId, input, changes };
+  const state: State = {
+    kind: view.kind,
+    startedAt: view.readAt,
+    input: see(view.snapshot),
+    changes: changesSince(handledBefore(view.replies), view.snapshot),
+  };
   await writeFile(stateFile, JSON.stringify(state));
 
   if (!run.interruptible) await gh.addLabel(run.subject, WORKING);
-}
-
-/**
- * Ends the run in the intro comment's marker, read afresh right before the write so a newer run's
- * begin isn't overwritten. Returns who owns the subject now: a newer run handles the same input, so
- * the 👀 stay for it, and it replies.
- */
-async function finishMarker(
-  run: Run,
-  gh: GitHub,
-  state: State,
-  result: Result | undefined,
-  view: SubjectView | undefined,
-): Promise<"this run" | "a newer run"> {
-  const text = await gh.readComment(run.subject.repo, state.introCommentId).catch((error: unknown) => {
-    if (error instanceof GitHubError && error.status === 404) return undefined;
-    throw error;
-  });
-  // A human deleted the intro comment. Only a newer run's begin posts another.
-  if (text === undefined) return view?.intro ? "a newer run" : "this run";
-  const marker = finishRun(parseMarker(text), {
-    runId: run.runId,
-    succeeded: result === "success",
-    input: state.input,
-  });
-  if (!marker) return "a newer run";
-  await gh.updateComment(run.subject.repo, state.introCommentId, renderIntro(introText(state.kind), marker));
-  return "this run";
 }
 
 /** The cleanup's reply, for a run that failed or stopped, or ended without one of its own. */
@@ -101,6 +58,9 @@ const fallbackReply = (task: string, result: Result | undefined): string =>
 
 export type EndOptions = {
   gh: GitHub;
+  /** A client for ASF's own repo, where the task workflows run. */
+  asf: GitHub;
+  asfRepo: string;
   /** Sends the input-pending event to asf-demo. */
   dispatch: (payload: Record<string, unknown>) => Promise<void>;
   appLogin: string;
@@ -126,26 +86,27 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
     }
   };
 
-  // Without state, begin() never got as far as the intro comment or the labels.
+  // Without state, begin() never got as far as the labels.
   const state = await readState(options.stateFile);
   if (!state) return errors;
 
-  // Only a task that isn't interruptible set agent:working, and only its input waits for it.
-  const pending =
-    !run.interruptible &&
-    (await attempt(async () => (await gh.labels(run.subject)).includes(INPUT_PENDING), false));
-
   const view = await attempt(() => gh.readSubject(run.subject));
-  // On an error, the run still replies and takes its 👀 off: better twice than never.
-  const owner = await attempt(() => finishMarker(run, gh, state, result, view), "this run");
+  // A newer run on the subject handles the same input, so the 👀 stay for it, and it replies. On an
+  // error, the run still replies and takes its 👀 off: better twice than never.
+  const newer = await attempt(
+    async () =>
+      (await activeRuns(options.asf, options.asfRepo, run.subject)).some((r) => r.id > Number(run.runId)),
+    false,
+  );
   // New input restarted the run, before or during the agent: the next run handles it all, and replies.
   const restarted =
     result !== "success" && result !== "failed" && view && hasNewInput(state.input, view.snapshot);
-  if (owner === "this run" && !restarted) {
-    const replied = view?.replies.some((body) => body.includes(replyTag(run.runId)));
+  if (!newer && !restarted) {
+    const replied = view && hasReplied(view.replies, run.runId);
     // Without the subject, only a run that failed or stopped is sure to need the cleanup's reply.
     if (result !== "success" || (view && !replied)) {
-      await attempt(() => gh.createComment(run.subject, fallbackReply(run.task, result)));
+      const body = `${fallbackReply(run.task, result)}\n\n${tagOf(run, state)}`;
+      await attempt(() => gh.createComment(run.subject, body));
     }
     await attempt(async () => {
       // 👀 means working on it. Read again just before, so input a human changed since keeps its 👀.
@@ -154,9 +115,12 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
     });
   }
 
-  if (!run.interruptible) await attempt(() => gh.removeLabel(run.subject, WORKING));
-  if (pending) {
+  // Only a task that isn't interruptible sets agent:working, and only its input waits for it. Read
+  // last: until the run has replied, the router still counts it as running and adds the label.
+  if (!run.interruptible) {
+    await attempt(() => gh.removeLabel(run.subject, WORKING));
     await attempt(async () => {
+      if (!(await gh.labels(run.subject)).includes(INPUT_PENDING)) return;
       await gh.removeLabel(run.subject, INPUT_PENDING);
       // The shape #3's router receives from every source; this event fills only some of it.
       await options.dispatch({

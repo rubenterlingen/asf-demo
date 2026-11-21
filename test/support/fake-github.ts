@@ -34,6 +34,7 @@ export type Comment = {
   author: string;
   /** The last one to edit it, when that isn't the author. */
   editor?: string;
+  createdAt: string;
   updatedAt: string;
   reactions: Reaction[];
 };
@@ -90,8 +91,8 @@ export class FakeGitHub {
   url = "";
   /** Makes every 👀 fail, as when GitHub's API errors. */
   failEyes = false;
-  /** Makes every comment edit fail, as when GitHub's API errors. */
-  failCommentEdits = false;
+  /** Makes every call to the Actions API fail, as when GitHub's API errors. */
+  failActions = false;
   /** Runs once, after the next subject read was answered from the state before it. */
   private afterRead: (() => Promise<void> | void) | undefined;
   private firedRead: (() => Promise<void> | void) | undefined;
@@ -100,7 +101,7 @@ export class FakeGitHub {
   private clock = Date.parse("2026-11-20T10:00:00Z");
   private server = createServer((req, res) => {
     this.handle(req, res).catch((error: unknown) => {
-      send(res, 500, { message: String(error) });
+      send(res, 500, { message: String(error) }, new Date(this.now()).toUTCString());
     });
   });
 
@@ -180,7 +181,32 @@ export class FakeGitHub {
     if (eyes) subject.reactions.push({ content: "EYES", by: BOT_LOGIN });
   }
 
-  /** Edits a comment as `editor`, as ticking a box in it does. */
+  /**
+   * Adds a run of `<task>.yml` on subject `number`, as Actions shows it once the router started it.
+   * A job's begin adds its own, unless the router's is there.
+   */
+  addRun(
+    id: number,
+    task: string,
+    number: number,
+    status: WorkflowRun["status"] = "in_progress",
+  ): WorkflowRun {
+    const run: WorkflowRun = {
+      id,
+      workflow: `${task}.yml`,
+      ref: "refs/heads/main",
+      inputs: { repo: this.repo, number: String(number) },
+      title: `${task} · ${this.repo}#${String(number)}`,
+      group: "",
+      cancelInProgress: false,
+      status,
+      conclusion: null,
+    };
+    this.workflowRuns.push(run);
+    return run;
+  }
+
+  /** Edits a comment as `editor`. */
   editComment(comment: Comment, editor: string, body: string): void {
     comment.body = body;
     comment.editor = editor;
@@ -197,26 +223,32 @@ export class FakeGitHub {
     for (const token of this.tokens.keys()) this.tokens.set(token, false);
   }
 
-  /** The App's comments on a subject other than its intro comment, without their reply tags: its replies. */
+  /** The App's comments on a subject, without their reply tags: its replies. */
   replies(number: number): string[] {
     return this.subject(number)
-      .comments.filter((c) => c.author === BOT_LOGIN && !c.body.includes("asf-status"))
-      .map((c) => c.body.replace(/\n\n<!-- asf-reply \S+ -->$/, ""));
+      .comments.filter((c) => c.author === BOT_LOGIN)
+      .map((c) => c.body.replace(/\n\n<!-- asf-reply \S+ \S+ -->$/, ""));
   }
 
-  introComment(number: number): Comment | undefined {
-    return this.subject(number).comments.find((c) => c.author === BOT_LOGIN && c.body.includes("asf-status"));
+  /** The reply tags on a subject's comments, as `<run id> <start time>`. */
+  tags(number: number): { runId: string; startedAt: string }[] {
+    return this.subject(number).comments.flatMap((c) => {
+      const match = /<!-- asf-reply (\S+) (\S+) -->/.exec(c.body);
+      return match ? [{ runId: match[1] ?? "", startedAt: match[2] ?? "" }] : [];
+    });
   }
 
   private newComment(author: string, body: string, url: (id: number) => string): Comment {
     const id = this.nextId++;
+    const now = this.now();
     return {
       id,
       nodeId: `C_${String(id)}`,
       url: url(id),
       body,
       author,
-      updatedAt: this.now(),
+      createdAt: now,
+      updatedAt: now,
       reactions: [],
     };
   }
@@ -254,10 +286,12 @@ export class FakeGitHub {
     } else {
       reply = { status: 401, body: { message: "Bad credentials" } };
     }
+    // GitHub's clock when it answered, as its Date header has it: before the hook changes anything.
+    const date = new Date(this.now()).toUTCString();
     const hook = this.firedRead;
     this.firedRead = undefined;
     if (hook) await hook();
-    send(res, reply.status, reply.body);
+    send(res, reply.status, reply.body, date);
   }
 
   /** Calls made as the App itself, with a JWT. */
@@ -314,6 +348,7 @@ export class FakeGitHub {
       return { status: 204 };
     }
     if (path.startsWith(`/repos/${ASF_REPO}/actions/`)) {
+      if (this.failActions) return { status: 500, body: { message: "Boom" } };
       return token === DISPATCH_TOKEN
         ? this.actions(method, path.slice(`/repos/${ASF_REPO}/actions`.length), body)
         : { status: 403, body: { message: "Resource not accessible by integration" } };
@@ -326,7 +361,6 @@ export class FakeGitHub {
           subject.comments = subject.comments.filter((c) => c !== comment);
         return { status: 204 };
       }
-      if (method === "PATCH" && this.failCommentEdits) return { status: 500, body: { message: "Boom" } };
       if (method === "PATCH") {
         comment.body = (body as { body: string }).body;
         comment.updatedAt = this.now();
@@ -512,6 +546,7 @@ class GraphView {
     databaseId: c.id,
     body: c.body,
     url: c.url,
+    createdAt: c.createdAt,
     updatedAt: c.updatedAt,
     viewerDidAuthor: c.author === this.viewer,
     // GraphQL drops the [bot] suffix from an App's login.
@@ -555,8 +590,8 @@ function verifyJwt(jwt: string): boolean {
   return claims.iss === CLIENT_ID && claims.exp > Date.now() / 1000;
 }
 
-function send(res: ServerResponse, status: number, body?: unknown): void {
-  res.writeHead(status, { "content-type": "application/json" });
+function send(res: ServerResponse, status: number, body: unknown, date: string): void {
+  res.writeHead(status, { "content-type": "application/json", date });
   res.end(body === undefined ? undefined : JSON.stringify(body));
 }
 

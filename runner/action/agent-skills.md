@@ -15,4 +15,4 @@ The five default triage labels, except `ready-for-human`, which is `needs-human`
 
 ### Domain docs
 
-Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. ASF's own language (ticket, intro comment, human input) is in `{{ASF}}/GLOSSARY.md`. See `{{ASF}}/docs/agents/domain.md`.
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. ASF's own language (ticket, reply, human input) is in `{{ASF}}/GLOSSARY.md`. See `{{ASF}}/docs/agents/domain.md`.
