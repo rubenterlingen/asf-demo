@@ -1,7 +1,7 @@
 name: Implement
 
 # Started by the router (#3) on `agent:implement`, or by hand: turns a ticket into a PR.
-run-name: implement · ${{ inputs.repo }}#${{ inputs.number }}
+run-name: implement · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }}
 
 on:
   workflow_dispatch:
@@ -12,6 +12,10 @@ on:
       number:
         description: The ticket number in that repo.
         required: true
+      try:
+        description: Which try of the task this is; a failed run's cleanup starts the next.
+        required: false
+        default: "1"
 
 # The work group; not interruptible, as lib/tasks.ts says.
 concurrency:
@@ -20,7 +24,7 @@ concurrency:
 
 permissions:
   actions: read # the cleanup looks for a newer run on the subject
-  contents: write # the input-pending repository_dispatch
+  contents: write # the input-pending and retry repository_dispatches
 
 jobs:
   implement:
@@ -35,6 +39,8 @@ jobs:
           max-iterations: 5
           repo: ${{ inputs.repo }}
           number: ${{ inputs.number }}
+          try: ${{ inputs.try }}
+          agent-minutes: 27
           interruptible: false
           app-client-id: ${{ vars.ASF_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.ASF_APP_PRIVATE_KEY }}

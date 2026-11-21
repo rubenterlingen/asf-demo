@@ -1,13 +1,15 @@
-// The base around every run: the labels, the working comment, 👀 and the closing reply. begin()
-// runs before the agent, end() after it.
+// The base around every run: the labels, the working comment, 👀, the closing reply and the
+// retry. begin() runs before the agent, end() after it.
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
-import type { GitHub, SubjectView } from "./github.ts";
+import { CHAIN_LIMIT, chainRuns } from "./chain.ts";
+import type { Asf, GitHub, SubjectView } from "./github.ts";
+import { INPUT_PENDING, NEEDS_HUMAN, WORKING } from "./labels.ts";
 import { changesSince, eyesOnSeen, hasNewInput, type Change, type Snapshot } from "./input.ts";
-import { handledBefore, hasReplied, replyTag, workingComments, workingTag } from "./reply.ts";
-import { activeRuns, attemptName, groupOf, isLater } from "./runs.ts";
+import { handledBefore, hasReplied, replyTag, workingComments, workingTag, type Mark } from "./reply.ts";
+import { activeRuns, attemptName, groupOf, isLater, type TaskRun } from "./runs.ts";
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
-import { workingText, workOf } from "./tasks.ts";
+import { handsOff, isTask, replyMark, takesInput, TASKS, workingText, workOf } from "./tasks.ts";
 
 export type Run = {
   task: string;
@@ -16,12 +18,15 @@ export type Run = {
   /** The Actions run, and which attempt of it this is: a re-run is a run of its own. */
   runId: number;
   attempt: number;
+  /** Which try of the task this run is: 1, or more when the cleanup of a failed run started it. */
+  try: number;
 };
 
 /** The run attempt's name, as its tags carry it. */
 export const runName = (run: Run): string => attemptName({ id: run.runId, attempt: run.attempt });
 
-export type Result = "success" | "failed" | "cancelled";
+/** How run.ts ended: `timeout` when the agent ran out of its time, `cancelled` when the job was. */
+export type Result = "success" | "failed" | "timeout" | "cancelled";
 
 /** What begin() hands to the later steps, through a file on the runner. */
 export type State = {
@@ -33,6 +38,8 @@ export type State = {
   changes: Change[];
   /** The run's working comment, which the cleanup deletes; undefined when posting it failed. */
   workingCommentId?: number;
+  /** For a task that hands off: the other tasks at work on the subject; undefined when Actions couldn't say. */
+  running?: string[];
 };
 
 /**
@@ -46,17 +53,28 @@ export async function readState(stateFile: string): Promise<State | undefined> {
   return existsSync(stateFile) ? (JSON.parse(await readFile(stateFile, "utf8")) as State) : undefined;
 }
 
-const WORKING = "agent:working";
-export const INPUT_PENDING = "agent:input-pending";
-
 /** Starts a run on `view`, the subject as it was read first. */
-export async function begin(run: Run, gh: GitHub, view: SubjectView, stateFile: string): Promise<void> {
+export async function begin(
+  run: Run,
+  gh: GitHub,
+  view: SubjectView,
+  stateFile: string,
+  asf: Asf,
+): Promise<void> {
   const state: State = {
     kind: view.kind,
     startedAt: new Date(Date.parse(view.readAt) - READ_MARGIN_MS).toISOString(),
     seen: view.snapshot,
     changes: changesSince(handledBefore(view), view.snapshot),
   };
+  if (handsOff(run.task)) {
+    try {
+      const others = (await activeRuns(asf, run.subject)).filter((r) => r.id !== run.runId);
+      state.running = [...new Set(others.map((r) => r.task))];
+    } catch (error) {
+      console.error("The runs at work beside this one are unknown:", error);
+    }
+  }
   // Says the run started, and on what, until it ends. Without it the run still works.
   const body = `${workingText(run.task)}\n\n${workingTag(runName(run))}`;
   try {
@@ -70,17 +88,16 @@ export async function begin(run: Run, gh: GitHub, view: SubjectView, stateFile: 
 }
 
 /** The cleanup's reply, for a run that failed or stopped, or ended without one of its own. */
-const fallbackReply = (task: string, result: Result | undefined): string =>
-  result === "success"
-    ? `I've finished ${workOf(task)}.`
-    : `I couldn't finish ${workOf(task)}. Reply to try again.`;
+function fallbackReply(run: Run, result: Result | undefined): string {
+  if (result === "success") return `I've finished ${workOf(run.task)}.`;
+  const tries = run.try > 1 ? ` after ${String(run.try)} tries` : "";
+  return `I couldn't finish ${workOf(run.task)}${tries}. Reply to try again.`;
+}
 
 export type EndOptions = {
   gh: GitHub;
-  /** A client for ASF's own repo, where the task workflows run. */
-  asf: GitHub;
-  asfRepo: string;
-  /** Sends the input-pending event to asf-demo. */
+  asf: Asf;
+  /** Sends an event to the router in asf-demo: input-pending, or a retry. */
   dispatch: (payload: Record<string, unknown>) => Promise<void>;
   appLogin: string;
   stateFile: string;
@@ -111,9 +128,22 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   if (!state) return errors;
   const self = { id: run.runId, attempt: run.attempt };
   const name = runName(run);
+  /** The router's event for this subject, as every source sends it. */
+  const event = (fields: Record<string, unknown>) => ({
+    repo: repoPath(run.subject.repo),
+    number: run.subject.number,
+    kind: state.kind,
+    action: null,
+    actor: options.appLogin,
+    label: null,
+    comment_id: null,
+    review_id: null,
+    ...fields,
+  });
 
   const view = await attempt(() => gh.readSubject(run.subject));
-  const active = await attempt(() => activeRuns(options.asf, options.asfRepo, run.subject));
+  const readRuns = () => activeRuns(options.asf, run.subject);
+  const active = await attempt(readRuns);
   // A later run in the same group that is still at work replaces this one: it handles the same
   // input, so the 👀 stay for it, and it replies. A run in the other group works beside this one.
   // Without the runs, the run still replies and takes its 👀 off: better twice than never.
@@ -123,9 +153,15 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
       isLater(other, self) &&
       !(view && hasReplied(view, attemptName(other))),
   );
-  // New input restarted the run, before or during the agent: the next run handles it all, and replies.
+  // New input restarted the run, before or during the agent: the next run handles it all, and
+  // replies. Input never restarts a task that doesn't take it, such as review.
   const restarted =
-    result !== "success" && result !== "failed" && view && hasNewInput(state.seen, view.snapshot);
+    takesInput(run.task) &&
+    result !== "success" &&
+    result !== "failed" &&
+    result !== "timeout" &&
+    view &&
+    hasNewInput(state.seen, view.snapshot);
 
   // The working comment goes whichever way the run ended; the reply, or the next run's, follows.
   const { workingCommentId } = state;
@@ -141,44 +177,99 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
       await attempt(() => gh.deleteComment(run.subject.repo, leftover.commentId));
     }
   }
-  // A run that new input stopped, or a newer run replaced, posts nothing: the next run replies.
-  if (!replaced && !restarted) {
-    const replied = view && hasReplied(view, name);
+
+  // A run whose agent replied has said its piece, also when it failed after: that reply stands,
+  // with no fallback from the cleanup and no retry, and it handled the input.
+  const replied = view !== undefined && hasReplied(view, name);
+  // A run that failed or ran out of time before its agent replied tries again while the chain
+  // guard allows: each try counts as a run. It posts nothing and keeps the 👀 for the next try.
+  // Input that came in meanwhile starts the count of tries afresh, as a human was there.
+  const others = (active ?? []).filter((other) => !isSelf(other, self));
+  const retries =
+    !replaced &&
+    !replied &&
+    view !== undefined &&
+    isTask(run.task) &&
+    (result === "failed" || result === "timeout") &&
+    !view.labels.includes(NEEDS_HUMAN) &&
+    ((await attempt(() => chainRuns(gh, run.subject, view, options.appLogin, others))) ?? CHAIN_LIMIT) +
+      run.try <
+      CHAIN_LIMIT;
+  const nextTry = view && hasNewInput(state.seen, view.snapshot) ? 1 : run.try + 1;
+
+  /** The cleanup's reply when the run has none, and 👀 off what it took on: the run is over. */
+  const wrapUp = async () => {
     // Without the subject, only a run that failed or stopped is sure to need the cleanup's reply.
     // That reply marks the run as failed, so its input stays unhandled for the next run.
     const failed = result !== "success";
-    if (failed || (view && !replied)) {
-      const body = `${fallbackReply(run.task, result)}\n\n${replyTag(name, state.startedAt, { failed })}`;
-      await attempt(() => gh.createComment(run.subject, body));
+    if (!replied && (failed || view)) {
+      const tag = runTag(run, state, failed ? "failed" : replyMark(run.task));
+      await attempt(() => gh.createComment(run.subject, `${fallbackReply(run, result)}\n\n${tag}`));
     }
     await attempt(async () => {
       // 👀 means working on it. Read again just before, so input a human changed since keeps its 👀.
+      // A task that takes no input leaves the input's 👀 to the one that does, and the subject's
+      // stays while another run on it is still at work.
       const now = await gh.readSubject(run.subject);
-      for (const nodeId of eyesOnSeen(state.seen, now.snapshot)) await attempt(() => gh.removeEyes(nodeId));
+      const othersAtWork = (active ?? []).some((other) => !isSelf(other, self));
+      for (const nodeId of eyesOnSeen(state.seen, now.snapshot)) {
+        const subject = nodeId === now.snapshot.subject.nodeId;
+        if (subject ? othersAtWork : !takesInput(run.task)) continue;
+        await attempt(() => gh.removeEyes(nodeId));
+      }
     });
-  }
+  };
+  // A run that new input stopped, or a newer run replaced, posts nothing: the next run replies.
+  if (!replaced && !restarted && !retries) await wrapUp();
 
-  // Only a task that isn't interruptible sets agent:working, and only its input waits for it. Read
-  // last: until the run has replied, the router still counts it as running and adds the label.
-  if (!run.interruptible) {
-    await attempt(() => gh.removeLabel(run.subject, WORKING));
-    await attempt(async () => {
-      if (!(await gh.labels(run.subject)).includes(INPUT_PENDING)) return;
-      await gh.removeLabel(run.subject, INPUT_PENDING);
-      // The shape #3's router receives from every source; this event fills only some of it.
-      await options.dispatch({
-        repo: repoPath(run.subject.repo),
-        number: run.subject.number,
-        kind: state.kind,
-        event: "input-pending",
-        action: null,
-        actor: options.appLogin,
-        label: null,
-        comment_id: null,
-        review_id: null,
-      });
-    });
+  // Only a task that isn't interruptible sets agent:working, and only its input waits for it.
+  if (!run.interruptible) await attempt(() => gh.removeLabel(run.subject, WORKING));
+  // Pending input goes on from the end of the run it waits for, or from triage's hand-off; a run
+  // that tries again leaves it to its next try. Triage leaves it to a run that isn't interruptible
+  // and still at work; when Actions can't say, it reads again, then sends it on anyway and fails
+  // the step, so the input never waits for nothing. Read last: until the run has replied, the
+  // router still counts it as running and adds the label.
+  let sends = !run.interruptible;
+  if (handsOff(run.task)) {
+    let runs = active;
+    if (!runs) {
+      try {
+        runs = await readRuns();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    sends = !runs?.some((other) => !isSelf(other, self) && !TASKS[other.task].interruptible);
+  }
+  /** Whether the router got the event; a failed dispatch is recorded. */
+  const send = async (fields: Record<string, unknown>) =>
+    (await attempt(async () => {
+      await options.dispatch(event(fields));
+      return true;
+    })) ?? false;
+  // Removing the label is the claim, so two runs that end at once rarely both send the event; when
+  // they do, the second comment response replaces the first in its concurrency group. A dispatch
+  // that fails puts the label back, so the input still waits for a run to send it on.
+  const forwardPending = async () => {
+    if (!sends || !(await attempt(() => gh.removeLabel(run.subject, INPUT_PENDING)))) return;
+    if (!(await send({ event: "input-pending" })))
+      await attempt(() => gh.addLabel(run.subject, INPUT_PENDING));
+  };
+
+  // The retry goes last, so the next try's start can't cancel this cleanup before it's done. One
+  // that can't be sent ends the run as its last try would: the fallback, 👀 off, input sent on.
+  if (!retries) {
+    await forwardPending();
+  } else if (!(await send({ event: "retry", task: run.task, try: nextTry }))) {
+    await wrapUp();
+    await forwardPending();
   }
 
   return errors;
 }
+
+/** The tag that ends each of a run's replies. */
+export const runTag = (run: Run, state: State, mark: Mark | null): string =>
+  replyTag({ run: runName(run), startedAt: state.startedAt, mark, task: run.task, tries: run.try });
+
+const isSelf = (other: TaskRun, self: { id: number }): boolean => other.id === self.id;

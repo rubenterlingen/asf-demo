@@ -1,9 +1,10 @@
 // The task runs on a subject that GitHub Actions hasn't completed: queued, waiting or in progress.
-import type { GitHub } from "./github.ts";
+import type { Asf } from "./github.ts";
 import { describeSubject, type SubjectRef } from "./subject.ts";
 import { isTask, TASKS, type TaskName } from "./tasks.ts";
 
-export type TaskRun = { id: number; attempt: number; task: TaskName };
+/** `try` is which try of its task the run is: 1, or more for a retry. */
+export type TaskRun = { id: number; attempt: number; task: TaskName; try: number };
 
 /** A run attempt's name, as its replies' tag carries it: a re-run is a run of its own. */
 export const attemptName = (run: { id: number | string; attempt: number | string }): string =>
@@ -16,13 +17,22 @@ export const isLater = (a: { id: number; attempt: number }, b: { id: number; att
 /** The concurrency group a task runs in; a task the table doesn't know runs on its own. */
 export const groupOf = (task: string): string => (isTask(task) ? TASKS[task].group : task);
 
-/** Reads them from the run-name every task workflow has: `<task> · <owner>/<name>#<number>`. */
-export async function activeRuns(asf: GitHub, asfRepo: string, subject: SubjectRef): Promise<TaskRun[]> {
+/**
+ * Reads them from the run-name every task workflow has: `<task> · <owner>/<name>#<number> · try
+ * <n>`. A run from before the try was in it is a first try.
+ */
+export async function activeRuns(asf: Asf, subject: SubjectRef): Promise<TaskRun[]> {
   const where = describeSubject(subject);
   const runs: TaskRun[] = [];
-  for (const run of await asf.activeRuns(asfRepo)) {
-    const [task, on] = run.title.split(" · ");
-    if (on === where && task && isTask(task)) runs.push({ id: run.id, attempt: run.attempt, task });
+  for (const run of await asf.gh.activeRuns(asf.repo)) {
+    const [task, on, tryPart] = run.title.split(" · ");
+    if (on !== where || !task || !isTask(task)) continue;
+    runs.push({
+      id: run.id,
+      attempt: run.attempt,
+      task,
+      try: Number(/^try (\d+)$/.exec(tryPart ?? "")?.[1] ?? 1),
+    });
   }
   return runs;
 }

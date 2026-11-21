@@ -1,12 +1,26 @@
 // The tasks the router can start. Each runs as .github/workflows/<name>.yml, whose concurrency
 // group and cancel-in-progress repeat what this table says.
+import type { Mark } from "./reply.ts";
 
-export type Group = "work" | "respond";
+export type Group = "work" | "respond" | "review";
 
 export type TaskInfo = {
-  /** Whether new human input restarts the task, instead of waiting for its run to end. */
+  /**
+   * Whether a newer run of the task replaces the run in progress. A run that isn't interruptible
+   * finishes first, and the input that comes in meanwhile waits for it.
+   */
   interruptible: boolean;
-  /** The tasks that talk and hand off share the respond group; the tasks they hand off to, the work group. */
+  /**
+   * False for a task human input never goes to: review, which a push starts. Its replies answer no
+   * input, so they leave the input for a comment response.
+   */
+  takesInput?: false;
+  /** Triage: its reply can hand the input on to a comment response, which its end then starts. */
+  handsOff?: true;
+  /**
+   * The tasks that talk and hand off share the respond group; the tasks they hand off to, the work
+   * group. Review has a group of its own, so it runs beside a comment response on its PR.
+   */
   group: Group;
   /** What the cleanup's reply calls the task's work: "I've finished <work>.", "I couldn't finish <work>." */
   work: string;
@@ -17,8 +31,21 @@ export type TaskInfo = {
 export const TASKS = {
   implement: { interruptible: false, group: "work", work: "implementing this", working: "Building…" },
   "comment-response": { interruptible: true, group: "respond", work: "answering you", working: "Thinking…" },
-  triage: { interruptible: true, group: "respond", work: "triaging this", working: "Thinking…" },
+  triage: {
+    interruptible: true,
+    handsOff: true,
+    group: "respond",
+    work: "triaging this",
+    working: "Thinking…",
+  },
   plan: { interruptible: true, group: "work", work: "planning this", working: "Thinking…" },
+  review: {
+    interruptible: true,
+    takesInput: false,
+    group: "review",
+    work: "reviewing this",
+    working: "Reviewing…",
+  },
   smoke: { interruptible: false, group: "work", work: "the smoke test", working: "Thinking…" },
 } as const satisfies Record<string, TaskInfo>;
 
@@ -26,8 +53,20 @@ export type TaskName = keyof typeof TASKS;
 
 export const isTask = (name: string): name is TaskName => Object.hasOwn(TASKS, name);
 
+/** The task's row; a task the table doesn't know is a plain one that takes input. */
+const info = (task: string): Partial<TaskInfo> => (isTask(task) ? TASKS[task] : {});
+
 /** What the cleanup's reply calls a task's work; a task without its own words falls back to its name. */
-export const workOf = (task: string): string => (isTask(task) ? TASKS[task].work : task);
+export const workOf = (task: string): string => info(task).work ?? task;
+
+/** Whether human input goes to a task's runs. */
+export const takesInput = (task: string): boolean => info(task).takesInput ?? true;
+
+/** Whether a task's reply can hand its input on to a comment response. */
+export const handsOff = (task: string): boolean => info(task).handsOff ?? false;
+
+/** The mark a successful run's replies carry: a task that takes no input answers none. */
+export const replyMark = (task: string): Mark | null => (takesInput(task) ? null : "answers-no-input");
 
 /** The working comment's text; a task without its own says it's thinking. */
-export const workingText = (task: string): string => (isTask(task) ? TASKS[task].working : "Thinking…");
+export const workingText = (task: string): string => info(task).working ?? "Thinking…";

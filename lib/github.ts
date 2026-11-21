@@ -150,6 +150,9 @@ export async function connectAsApp(options: {
 
 export type GitHub = ReturnType<typeof connect>;
 
+/** ASF's own repo, as owner/name, where the task workflows run, and a client for it. */
+export type Asf = { gh: GitHub; repo: string };
+
 export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
   const { call, graphql, graphqlAt } = api(apiUrl, token);
   const issuePath = (subject: SubjectRef) =>
@@ -310,13 +313,32 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       await call("POST", `${issuePath(subject)}/labels`, { labels: [label] });
     },
 
-    /** Removes a label; a label that isn't there is fine. */
-    async removeLabel(subject: SubjectRef, label: string): Promise<void> {
+    /**
+     * Removes a label; a label that isn't there is fine. Returns whether this call removed it, so
+     * of two callers at once only one takes it.
+     */
+    async removeLabel(subject: SubjectRef, label: string): Promise<boolean> {
       try {
         await call("DELETE", `${issuePath(subject)}/labels/${encodeURIComponent(label)}`);
+        return true;
       } catch (error) {
         if (!(error instanceof GitHubError && error.status === 404)) throw error;
+        return false;
       }
+    },
+
+    /** When someone other than `exceptLogin` last pushed to `branch`, in ms; undefined when no one did lately. */
+    async lastPushAt(repo: TargetRepo, branch: string, exceptLogin: string): Promise<number | undefined> {
+      type Activity = { timestamp: string; activity_type: string; actor: { login: string } | null };
+      const ref = encodeURIComponent(`refs/heads/${branch}`);
+      const activities = await call<Activity[]>(
+        "GET",
+        `/repos/${repoPath(repo)}/activity?ref=${ref}&per_page=100`,
+      );
+      const times = activities
+        .filter((a) => ["push", "force_push"].includes(a.activity_type) && a.actor?.login !== exceptLogin)
+        .map((a) => Date.parse(a.timestamp));
+      return times.length ? Math.max(...times) : undefined;
     },
 
     /** Puts the App's 👀 on a comment, review or subject. */

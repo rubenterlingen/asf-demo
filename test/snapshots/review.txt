@@ -1,0 +1,22 @@
+## ruben adds agent:review
+
+PR #8 from agent/7 👀
+Labels: agent, agent:review
+
+## while review works
+
+PR #8 from agent/7 👀
+Labels: agent, agent:review
+
+asf-demo[bot]:
+  Reviewing…
+
+## when the runs are over
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot] reviewed (COMMENT):
+  2 findings: 1 Standards, 1 Spec. Worst: **2 · Spec**, the plan asks for a retry.
+  > src/fetch.ts:10: **1 · Standards**: `data` says nothing; name it `pages`.
+  > src/fetch.ts:11: **2 · Spec**: the plan asks for a retry on a 502; this gives up.

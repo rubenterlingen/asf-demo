@@ -1,0 +1,73 @@
+## ruben adds agent:review
+
+PR #8 from agent/7 👀
+Labels: agent, agent:review
+
+## while review works
+
+PR #8 from agent/7 👀
+Labels: agent, agent:review
+
+asf-demo[bot]:
+  Reviewing…
+
+## when the runs are over
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot] reviewed (COMMENT):
+  3 findings.
+  > src/fetch.ts:10: **1 · Standards**: a long name.
+  > src/fetch.ts:11: **2 · Spec**: no retry.
+  > src/fetch.ts:12: **3 · Standards**: a dead branch.
+
+## ruben comments
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot] reviewed (COMMENT):
+  3 findings.
+  > src/fetch.ts:10: **1 · Standards**: a long name.
+  > src/fetch.ts:11: **2 · Spec**: no retry.
+  > src/fetch.ts:12: **3 · Standards**: a dead branch.
+
+ruben:
+  Fix 1 and 3.
+  👀
+
+## while comment-response works
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot] reviewed (COMMENT):
+  3 findings.
+  > src/fetch.ts:10: **1 · Standards**: a long name.
+  > src/fetch.ts:11: **2 · Spec**: no retry.
+  > src/fetch.ts:12: **3 · Standards**: a dead branch.
+
+ruben:
+  Fix 1 and 3.
+  👀
+
+asf-demo[bot]:
+  Thinking…
+
+## when the runs are over
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot] reviewed (COMMENT):
+  3 findings.
+  > src/fetch.ts:10: **1 · Standards**: a long name.
+  > src/fetch.ts:11: **2 · Spec**: no retry.
+  > src/fetch.ts:12: **3 · Standards**: a dead branch.
+
+ruben:
+  Fix 1 and 3.
+
+asf-demo[bot]:
+  I renamed it and took the dead branch out, in one commit.

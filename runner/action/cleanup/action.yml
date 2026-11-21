@@ -12,6 +12,8 @@ inputs:
     required: true
   interruptible:
     required: true
+  try:
+    default: "1"
   app_client_id:
     required: true
   app_private_key:

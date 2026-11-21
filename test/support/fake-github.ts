@@ -38,9 +38,13 @@ export type Comment = {
   createdAt: string;
   updatedAt: string;
   reactions: Reaction[];
+  /** A review comment's file and line. */
+  path?: string;
+  line?: number;
 };
 
-export type Review = Comment & { comments: Comment[] };
+/** `event` is how the App posted it: COMMENT, APPROVE or REQUEST_CHANGES. */
+export type Review = Comment & { comments: Comment[]; event?: string };
 
 export type Subject = {
   number: number;
@@ -89,6 +93,12 @@ export class FakeGitHub {
   /** The repos each installation token was made for, by name. */
   private readonly tokenRepos = new Map<string, string[]>();
   readonly workflowRuns: WorkflowRun[] = [];
+  /** The labels added or removed through the API, in order: each a webhook on GitHub. */
+  readonly labelEvents: { number: number; action: "labeled" | "unlabeled"; label: string; actor: string }[] =
+    [];
+  /** The pushes to branches, as the repository activity API lists them. */
+  readonly activity: { ref: string; activity_type: "push"; timestamp: string; actor: { login: string } }[] =
+    [];
   /** Installation tokens the fake handed out; `false` once expired or revoked. */
   readonly tokens = new Map<string, boolean>();
   url = "";
@@ -98,6 +108,8 @@ export class FakeGitHub {
   failActions = false;
   /** Makes every new comment fail, as when GitHub's API errors. */
   failNewComments = false;
+  /** Makes every dispatch of these router events fail, such as `retry` or `input-pending`. */
+  failDispatchOf: string[] = [];
   /** Runs once, after the next subject read was answered from the state before it. */
   private afterRead: (() => Promise<void> | void) | undefined;
   private firedRead: (() => Promise<void> | void) | undefined;
@@ -194,15 +206,19 @@ export class FakeGitHub {
     id: number,
     task: string,
     number: number,
-    { status = "in_progress", attempt = 1 }: { status?: WorkflowRun["status"]; attempt?: number } = {},
+    {
+      status = "in_progress",
+      attempt = 1,
+      try: tryNumber = 1,
+    }: { status?: WorkflowRun["status"]; attempt?: number; try?: number } = {},
   ): WorkflowRun {
     const run: WorkflowRun = {
       id,
       attempt,
       workflow: `${task}.yml`,
       ref: "refs/heads/main",
-      inputs: { repo: this.repo, number: String(number) },
-      title: `${task} · ${this.repo}#${String(number)}`,
+      inputs: { repo: this.repo, number: String(number), try: String(tryNumber) },
+      title: `${task} · ${this.repo}#${String(number)} · try ${String(tryNumber)}`,
       group: "",
       cancelInProgress: false,
       status,
@@ -210,6 +226,16 @@ export class FakeGitHub {
     };
     this.workflowRuns.push(run);
     return run;
+  }
+
+  /** Records a push to `branch` by `login`, as GitHub's activity API shows it. */
+  push(branch: string, login: string): void {
+    this.activity.push({
+      ref: `refs/heads/${branch}`,
+      activity_type: "push",
+      timestamp: this.now(),
+      actor: { login },
+    });
   }
 
   /** Edits a comment as `editor`. */
@@ -242,6 +268,16 @@ export class FakeGitHub {
       const ending = readTag(c.body);
       return c.author === BOT_LOGIN && ending.kind === "working" ? [`${ending.run} ${ending.text}`] : [];
     });
+  }
+
+  /** The App's reviews on a PR, as `<event> <body without its tag>`, each with its inline comments. */
+  appReviews(number: number): { review: string; comments: string[] }[] {
+    return this.subject(number)
+      .reviews.filter((r) => r.author === BOT_LOGIN)
+      .map((r) => ({
+        review: `${r.event ?? ""} ${readTag(r.body).text}`,
+        comments: r.comments.map((c) => `${c.path ?? ""}:${String(c.line ?? "")} ${c.body}`),
+      }));
   }
 
   /** The reply tags on a subject's comments, as ASF reads them. */
@@ -358,7 +394,11 @@ export class FakeGitHub {
       const repo = match[1] ?? "";
       const appToken = this.tokenRepos.get(token)?.includes(repo.split("/")[1] ?? "") ?? false;
       if (token !== DISPATCH_TOKEN && !appToken) return { status: 403, body: { message: "Wrong token" } };
-      this.dispatches.push({ repo, ...(body as Omit<Dispatch, "repo">) });
+      const dispatch = { repo, ...(body as Omit<Dispatch, "repo">) };
+      if (this.failDispatchOf.includes(String(dispatch.client_payload.event))) {
+        return { status: 500, body: { message: "Boom" } };
+      }
+      this.dispatches.push(dispatch);
       this.writes.push(`dispatch ${repo}`);
       return { status: 204 };
     }
@@ -387,17 +427,38 @@ export class FakeGitHub {
       const comment = this.comment(Number(match[1]), viewer, (body as { body: string }).body);
       return { status: 201, body: { id: comment.id, body: comment.body } };
     }
+    if (method === "GET" && path === `${repo}/activity`) {
+      // Newest first, as GitHub lists a branch's pushes.
+      const ref = query.get("ref");
+      return { status: 200, body: [...this.activity].reverse().filter((a) => a.ref === ref) };
+    }
+    if (method === "POST" && (match = new RegExp(`^${repo}/pulls/(\\d+)/reviews$`).exec(path))) {
+      const number = Number(match[1]);
+      type Finding = { path: string; line: number; body: string };
+      const posted = body as { body: string; event: string; comments?: Finding[] };
+      const review = this.review(number, viewer, posted.body);
+      review.event = posted.event;
+      review.comments = (posted.comments ?? []).map((c) => ({
+        ...this.newComment(viewer, c.body, (id) => `${this.subject(number).url}#discussion_r${String(id)}`),
+        path: c.path,
+        line: c.line,
+      }));
+      return { status: 200, body: { id: review.id } };
+    }
     if ((match = new RegExp(`^${repo}/issues/(\\d+)/labels(?:/(.+))?$`).exec(path))) {
       const subject = this.subjects.get(Number(match[1]));
       if (!subject) return { status: 404, body: {} };
       const name = match[2];
       if (method === "POST") {
         for (const label of (body as { labels: string[] }).labels) {
-          if (!subject.labels.includes(label)) subject.labels.push(label);
+          if (subject.labels.includes(label)) continue;
+          subject.labels.push(label);
+          this.labelEvents.push({ number: subject.number, action: "labeled", label, actor: viewer });
         }
       } else if (method === "DELETE" && name) {
         if (!subject.labels.includes(name)) return { status: 404, body: { message: "Label does not exist" } };
         subject.labels = subject.labels.filter((label) => label !== name);
+        this.labelEvents.push({ number: subject.number, action: "unlabeled", label: name, actor: viewer });
       }
       return { status: 200, body: subject.labels.map((label) => ({ name: label })) };
     }

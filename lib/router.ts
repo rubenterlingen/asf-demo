@@ -1,25 +1,19 @@
 // The router: takes one event from a target repo and either starts the right task or ends.
 import { isInputEvent, type Event } from "./event.ts";
-import type { GitHub, SubjectView } from "./github.ts";
+import type { Asf, GitHub, SubjectView } from "./github.ts";
 import { unacknowledged } from "./input.ts";
-import { handledBefore, hasReplied, PAUSE_TAG, runsSinceInput } from "./reply.ts";
+import { INPUT_PENDING, NEEDS_HUMAN } from "./labels.ts";
+import { handledBefore, hasReplied, PAUSE_TAG } from "./reply.ts";
 import { ROUTES } from "./routes.ts";
-import { INPUT_PENDING } from "./base.ts";
+import { CHAIN_LIMIT, chainRuns } from "./chain.ts";
 import { activeRuns, attemptName, type TaskRun } from "./runs.ts";
 import { describeSubject, repoPath } from "./subject.ts";
-import { TASKS, type TaskName } from "./tasks.ts";
-
-/** How often the factory may run on a subject with no human input in between. */
-export const CHAIN_LIMIT = 3;
-
-const NEEDS_HUMAN = "needs-human";
+import { isTask, takesInput, TASKS, type TaskName } from "./tasks.ts";
 
 export type RouterContext = {
   /** The App's client for the event's target repo. */
   target: GitHub;
-  /** A client for ASF's own repo, where the task workflows run. */
-  asf: GitHub;
-  asfRepo: string;
+  asf: Asf;
   /** The ref the router runs from: tasks run from the same one. */
   ref: string;
   appLogin: string;
@@ -36,26 +30,42 @@ export async function route(event: Event, router: RouterContext): Promise<string
 
   const input = isInputEvent(event);
   const fromApp = event.actor === router.appLogin;
-  // Human input lifts needs-human: from here on, the subject no longer waits.
-  const waitsForHuman = view.labels.includes(NEEDS_HUMAN) && !input;
-  if (input && view.labels.includes(NEEDS_HUMAN)) await target.removeLabel(event.subject, NEEDS_HUMAN);
+  // Human input, or a human's push, lifts needs-human: from here on, the subject no longer waits.
+  const human = input || (isPush(event) && !fromApp);
+  const waitsForHuman = view.labels.includes(NEEDS_HUMAN) && !human;
+  if (human && view.labels.includes(NEEDS_HUMAN)) await target.removeLabel(event.subject, NEEDS_HUMAN);
 
-  // The run that sends input-pending is still finishing, so it would count as running.
-  const running = event.event === "input-pending" ? [] : await runningTasks(router, event, view);
+  const active = await activeRuns(router.asf, event.subject);
+  // The run that sends input-pending or a retry is still finishing, so it would count as running.
+  const finishing = event.event === "input-pending" || event.event === "retry";
+  const running = finishing ? [] : runningTasks(active, view);
+  // A retry starts the task of the run that failed, as its next try. Its run's cleanup has
+  // checked the chain guard, and it replies if this start fails, so it starts whatever holds.
+  const retry = event.event === "retry" && event.task && isTask(event.task) ? event.task : undefined;
+  if (retry) return start(retry, event, router, running);
   let task: TaskName | undefined;
   if (input) {
-    const waiting = running.find((run) => !TASKS[run.task].interruptible);
+    // A review runs beside the input: it goes to a comment response.
+    const takers = running.filter((run) => takesInput(run.task));
+    const waiting = takers.find((run) => !TASKS[run.task].interruptible);
     if (waiting) {
       await target.addLabel(event.subject, INPUT_PENDING);
       return `Waiting: ${waiting.task} is running on ${where}, so the input waits for it (${INPUT_PENDING}).`;
     }
-    task = running[0]?.task;
+    task = takers[0]?.task;
   }
   task ??= ROUTES.find((r) => matches(r.when, event, view, input))?.task;
   if (!task) return `Ignored: no route for ${event.event} ${event.action ?? ""} on ${where}.`;
+  // A review at work goes on: only a push replaces it. So taking agent:review off and on again
+  // restarts only a review that isn't at work, however late the label lands.
+  if (task === "review" && !isPush(event) && running.some((r) => r.task === "review")) {
+    return `Ignored: a review is already at work on ${where}.`;
+  }
 
-  const runs = runsSinceInput(view, view.snapshot);
-  if (runs >= CHAIN_LIMIT) {
+  // Pending input is a human's, waiting for its answer since before the runs it waited for: the
+  // chain guard holds back only what the factory starts by itself.
+  const runs = await chainRuns(target, event.subject, view, router.appLogin, active);
+  if (runs >= CHAIN_LIMIT && event.event !== "input-pending") {
     // Paused once: needs-human holds back the App's events until a human writes.
     if (!waitsForHuman) {
       await target.addLabel(event.subject, NEEDS_HUMAN);
@@ -70,15 +80,29 @@ export async function route(event: Event, router: RouterContext): Promise<string
   // A comment response that hands off to a work task finishes its own run.
   if (TASKS[task].group === "work" && !fromApp) {
     for (const run of running.filter((r) => TASKS[r.task].group === "respond")) {
-      await router.asf.cancelRun(router.asfRepo, run.id);
+      await router.asf.gh.cancelRun(router.asf.repo, run.id);
     }
   }
-  await router.asf.startWorkflow(router.asfRepo, `${task}.yml`, router.ref, {
+  return start(task, event, router, running);
+}
+
+/** Starts `task` on the event's subject, as the event's try; `running` says whether it replaces one. */
+async function start(
+  task: TaskName,
+  event: Event,
+  router: RouterContext,
+  running: TaskRun[],
+): Promise<string> {
+  await router.asf.gh.startWorkflow(router.asf.repo, `${task}.yml`, router.ref, {
     repo: repoPath(event.subject.repo),
     number: String(event.subject.number),
+    try: String(event.try),
   });
-  return `Started ${task} on ${where}${running.some((r) => r.task === task) ? ", in place of its run in progress" : ""}.`;
+  const replaces = running.some((r) => r.task === task) ? ", in place of its run in progress" : "";
+  return `Started ${task} on ${describeSubject(event.subject)}${replaces}.`;
 }
+
+const isPush = (event: Event): boolean => event.event === "pull_request" && event.action === "synchronize";
 
 /**
  * Why the factory ignores the event, or undefined when it takes it on. The router and the webhook
@@ -109,7 +133,8 @@ export async function rejection(
       return `Ignored: comment ${String(event.commentId)} on ${where} isn't human input.`;
     }
   }
-  if (fromApp && !input && view.labels.includes(NEEDS_HUMAN)) {
+  // A retry is held back by nothing: its run's cleanup checked, and the subject still has its 👀.
+  if (fromApp && !input && event.event !== "retry" && view.labels.includes(NEEDS_HUMAN)) {
     return `Ignored: ${where} waits for a human (${NEEDS_HUMAN}).`;
   }
   return undefined;
@@ -172,9 +197,8 @@ function matches(
  * would start a second implement, or a comment response beside one. The failed route shows in the
  * Dispatch workflow's runs, where a re-run routes the event again.
  */
-async function runningTasks(router: RouterContext, event: Event, view: SubjectView): Promise<TaskRun[]> {
-  const runs = await activeRuns(router.asf, router.asfRepo, event.subject);
-  return runs
+function runningTasks(active: TaskRun[], view: SubjectView): TaskRun[] {
+  return active
     .filter((run) => TASKS[run.task].interruptible || !hasReplied(view, attemptName(run)))
     .sort((a, b) => Number(TASKS[a.task].interruptible) - Number(TASKS[b.task].interruptible));
 }

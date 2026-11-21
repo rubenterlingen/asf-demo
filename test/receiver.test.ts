@@ -173,7 +173,7 @@ test("input a run handled has no 👀 and gets none again, until a human edits i
 test("input a failed run took its 👀 off gets 👀 again with the next input: it's still unhandled", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const failed = world.gh.comment(7, "ruben", "A run failed on this.", { eyes: true });
-  await world.job({ number: 7, claude: { complete: false } }).all();
+  await world.job({ number: 7, try: 3, claude: { complete: false } }).all();
   assert.deepEqual(failed.reactions, []);
   const retry = world.gh.comment(7, "ruben", "Try again.");
 
@@ -456,4 +456,57 @@ test("on a ticket from before the reply tags, 👀 goes only on input after the 
   );
 
   assert.deepEqual([old.reactions, comment.reactions], [[], [{ content: "EYES", by: BOT_LOGIN }]]);
+});
+
+test("a push to a factory PR goes to the router as pull_request synchronize, without 👀", async () => {
+  world.branch("agent/7");
+  const pr = world.gh.addSubject(8, "pr", "agent/7");
+  pr.labels.push("agent", "agent:review");
+
+  const pushes = [];
+  for (const login of ["ruben", BOT_LOGIN]) {
+    const response = await receive(
+      webhook("pull_request", { action: "synchronize", pull_request: { number: 8 }, ...sender(login) }),
+      config,
+    );
+    pushes.push(`${String(response.status)} ${await response.text()}`.replace(/ \S+;dur=.*$/, ""));
+  }
+
+  assert.deepEqual(pushes, [
+    `200 Forwarded: pull_request synchronize on ${REPO}#8.`,
+    `200 Forwarded: pull_request synchronize on ${REPO}#8.`,
+  ]);
+  assert.deepEqual(
+    world.gh.dispatches.map((d) => [d.client_payload.event, d.client_payload.action, d.client_payload.actor]),
+    [
+      ["pull_request", "synchronize", "ruben"],
+      ["pull_request", "synchronize", BOT_LOGIN],
+    ],
+  );
+  assert.deepEqual(pr.reactions, []);
+});
+
+test("agent:review gets 👀 on the PR; agent added beside it gets none, as it starts nothing", async () => {
+  world.branch("agent/7");
+  const pr = world.gh.addSubject(8, "pr", "agent/7");
+  pr.labels.push("agent:review");
+  const labeled = (name: string) =>
+    receive(
+      webhook("pull_request", {
+        action: "labeled",
+        pull_request: { number: 8 },
+        label: { name },
+        ...sender("ruben"),
+      }),
+      config,
+    );
+
+  await labeled("agent:review");
+  const eyes = [...pr.reactions];
+  pr.reactions.length = 0;
+  pr.labels.push("agent");
+  await labeled("agent");
+
+  assert.deepEqual(eyes, [{ content: "EYES", by: BOT_LOGIN }]);
+  assert.deepEqual(pr.reactions, []);
 });

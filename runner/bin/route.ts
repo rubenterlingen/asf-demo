@@ -1,7 +1,7 @@
 // dispatch.yml's one step: routes the event in ASF_EVENT.
-import { apiUrl, required } from "../../lib/env.ts";
+import { apiUrl, connectAsf, required } from "../../lib/env.ts";
 import { parseEvent } from "../../lib/event.ts";
-import { connect, connectAsApp } from "../../lib/github.ts";
+import { connectAsApp } from "../../lib/github.ts";
 import { route } from "../../lib/router.ts";
 
 const event = parseEvent(required("ASF_EVENT"));
@@ -15,8 +15,7 @@ try {
   console.log(
     await route(event, {
       target: gh,
-      asf: connect({ apiUrl: apiUrl(), token: required("ASF_DISPATCH_TOKEN") }),
-      asfRepo: required("GITHUB_REPOSITORY"),
+      asf: connectAsf(),
       ref: required("GITHUB_REF"),
       appLogin: login,
     }),

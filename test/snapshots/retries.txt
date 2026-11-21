@@ -1,0 +1,77 @@
+## ruben adds agent:implement
+
+Ticket #7 👀
+Labels: agent:implement
+
+## ruben comments
+
+Ticket #7 👀
+Labels: agent:implement
+
+ruben:
+  Please start with the header.
+  👀
+
+## while implement works
+
+Ticket #7 👀
+Labels: agent:implement, agent:input-pending, agent:working
+
+ruben:
+  Please start with the header.
+  👀
+
+asf-demo[bot]:
+  Building…
+
+## while implement works (try 2)
+
+Ticket #7 👀
+Labels: agent:implement, agent:input-pending, agent:working
+
+ruben:
+  Please start with the header.
+  👀
+
+asf-demo[bot]:
+  Building…
+
+## while implement works (try 3)
+
+Ticket #7 👀
+Labels: agent:implement, agent:input-pending, agent:working
+
+ruben:
+  Please start with the header.
+  👀
+
+asf-demo[bot]:
+  Building…
+
+## while comment-response works
+
+Ticket #7
+Labels: agent:implement
+
+ruben:
+  Please start with the header.
+
+asf-demo[bot]:
+  I couldn't finish implementing this after 3 tries. Reply to try again.
+
+asf-demo[bot]:
+  Thinking…
+
+## when the runs are over
+
+Ticket #7
+Labels: agent:implement
+
+ruben:
+  Please start with the header.
+
+asf-demo[bot]:
+  I couldn't finish implementing this after 3 tries. Reply to try again.
+
+asf-demo[bot]:
+  I've finished answering you.

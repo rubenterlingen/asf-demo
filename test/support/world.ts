@@ -33,6 +33,9 @@ export type Payload = {
   label: string | null;
   comment_id: number | null;
   review_id: number | null;
+  /** A retry's task and try. */
+  task?: string;
+  try?: number;
 };
 
 export type JobOptions = {
@@ -52,6 +55,12 @@ export type JobOptions = {
   workflow?: string;
   /** Run from a checkout of asf-demo without node_modules, as the action's Begin and cleanup can. */
   uninstalled?: boolean;
+  /** Which try of its task the run is, as a retry's workflow input says (default 1). */
+  try?: number;
+  /** The agent's own time limit, in minutes: a fraction for a test. */
+  agentMinutes?: number;
+  /** When the job started, in ms, as its first step records it; by default when run.ts starts. */
+  jobStartedAt?: number;
 };
 
 /** What a task workflow passes to the run action. */
@@ -249,7 +258,17 @@ export class Job {
   }
 
   /** Starts run.ts, waits for the fake Claude to start, and stops it the way a cancelled job does. */
-  async cancelRun(): Promise<Exit> {
+  cancelRun(): Promise<Exit> {
+    return this.hangingRun((child) => child.kill("SIGINT"));
+  }
+
+  /** Starts run.ts with an agent that hangs, until the run's own time limit (`agentMinutes`) stops it. */
+  timeoutRun(): Promise<Exit> {
+    return this.hangingRun();
+  }
+
+  /** Runs run.ts with an agent that hangs once started; `stop` is called on run.ts then. */
+  private async hangingRun(stop?: (child: ReturnType<typeof spawn>) => void): Promise<Exit> {
     const started = join(this.runner, "claude-started");
     const exit = await this.node(
       "runner/run.ts",
@@ -258,7 +277,7 @@ export class Job {
         const timer = setInterval(() => {
           if (existsSync(started)) {
             clearInterval(timer);
-            child.kill("SIGINT");
+            stop?.(child);
           }
         }, 50);
         child.on("exit", () => {
@@ -319,6 +338,9 @@ export class Job {
       ASF_APP_PRIVATE_KEY: APP_KEYS.privateKey,
       ASF_MODEL: "claude-opus-5-5",
       ASF_MAX_ITERATIONS: String(this.options.maxIterations ?? 3),
+      ASF_TRY: this.options.try === undefined ? "" : String(this.options.try),
+      ASF_AGENT_MINUTES: this.options.agentMinutes === undefined ? "" : String(this.options.agentMinutes),
+      ASF_JOB_STARTED: this.options.jobStartedAt === undefined ? "" : String(this.options.jobStartedAt),
       ASF_DISPATCH_TOKEN: DISPATCH_TOKEN,
       ASF_PROMPT_FILE: this.promptFile,
       ASF_PROMPT_ARGS: JSON.stringify(this.options.promptArgs ?? { EXTRA: "-" }),

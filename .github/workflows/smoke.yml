@@ -1,7 +1,7 @@
 name: Smoke
 
 # Run by hand, or by the router on `agent:smoke`: proves a run works on one ticket or PR, end to end.
-run-name: smoke · ${{ inputs.repo }}#${{ inputs.number }}
+run-name: smoke · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }}
 
 on:
   workflow_dispatch:
@@ -16,6 +16,10 @@ on:
       wait:
         description: Seconds the agent sleeps first, so a run can be cancelled during the agent step.
         default: "0"
+      try:
+        description: Which try of the task this is; a failed run's cleanup starts the next.
+        required: false
+        default: "1"
 
 # The work group; not interruptible, as lib/tasks.ts says.
 concurrency:
@@ -24,7 +28,7 @@ concurrency:
 
 permissions:
   actions: read # the cleanup looks for a newer run on the subject
-  contents: write # the input-pending repository_dispatch
+  contents: write # the input-pending and retry repository_dispatches
 
 jobs:
   smoke:
@@ -39,6 +43,8 @@ jobs:
           prompt-args: '{"WAIT": "${{ inputs.wait }}"}'
           repo: ${{ inputs.repo }}
           number: ${{ inputs.number }}
+          try: ${{ inputs.try }}
+          agent-minutes: 12
           interruptible: false
           app-client-id: ${{ vars.ASF_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.ASF_APP_PRIVATE_KEY }}
