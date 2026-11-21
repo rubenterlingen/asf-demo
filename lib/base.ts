@@ -60,8 +60,8 @@ export async function begin(run: Run, gh: GitHub, view: SubjectView, stateFile: 
 /** The cleanup's reply, for a run that failed or stopped, or ended without one of its own. */
 const fallbackReply = (task: string, result: Result | undefined): string =>
   result === "success"
-    ? `🤖 ASF finished ${workOf(task)}.`
-    : `🤖 ASF couldn't finish ${workOf(task)}. Reply to try again.`;
+    ? `I've finished ${workOf(task)}.`
+    : `I couldn't finish ${workOf(task)}. Reply to try again.`;
 
 export type EndOptions = {
   gh: GitHub;
@@ -118,8 +118,11 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   if (!replaced && !restarted) {
     const replied = view && hasReplied(view, attemptName(self));
     // Without the subject, only a run that failed or stopped is sure to need the cleanup's reply.
-    if (result !== "success" || (view && !replied)) {
-      const body = `${fallbackReply(run.task, result)}\n\n${replyTag(attemptName(self), state.startedAt)}`;
+    // That reply marks the run as failed, so its input stays unhandled for the next run.
+    const failed = result !== "success";
+    if (failed || (view && !replied)) {
+      const tag = replyTag(attemptName(self), state.startedAt, failed);
+      const body = `${fallbackReply(run.task, result)}\n\n${tag}`;
       await attempt(() => gh.createComment(run.subject, body));
     }
     await attempt(async () => {

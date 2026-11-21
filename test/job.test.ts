@@ -26,7 +26,7 @@ test("a ticket run works on agent/<n>, ends with the agent's reply and takes its
   const input = world.gh.comment(7, "ruben", "Please add a page.", { eyes: true });
   const job = world.job({
     number: 7,
-    claude: { commit: { file: "page.md", content: "A page" }, reply: "🤖 ASF opened #9." },
+    claude: { commit: { file: "page.md", content: "A page" }, reply: "I opened #9." },
   });
 
   const { begin, run, end } = await job.all();
@@ -44,7 +44,7 @@ test("a ticket run works on agent/<n>, ends with the agent's reply and takes its
 
   assert.deepEqual(
     world.gh.replies(7),
-    ["🤖 ASF opened #9."],
+    ["I opened #9."],
     "the agent replied, so the cleanup doesn't, and ASF posts nothing else",
   );
   assert.deepEqual(input.reactions, [], "👀 means working on it: the run is over");
@@ -80,7 +80,7 @@ test("without the completion signal the run fails, replies that it couldn't fini
   assert.equal(end.code, 0, end.output);
   assert.deepEqual(world.gh.replies(7), [
     "Half a page.",
-    "🤖 ASF couldn't finish implementing. Reply to try again.",
+    "I couldn't finish implementing this. Reply to try again.",
   ]);
   assert.deepEqual(input.reactions, []);
   assert.deepEqual(world.gh.subject(7).labels, []);
@@ -89,13 +89,18 @@ test("without the completion signal the run fails, replies that it couldn't fini
 test("every reply of a run carries one tag: the run's id and attempt, and its start by GitHub's clock", async () => {
   world.gh.addSubject(7, "ticket");
   const input = world.gh.comment(7, "ruben", "Please add a page.");
-  const job = world.job({ number: 7, claude: { complete: false, reply: "Half a page." } });
+  const job = world.job({ number: 7, maxIterations: 1, claude: { complete: false, reply: "Half a page." } });
 
   await job.all();
 
   const [agent, cleanup] = world.gh.tags(7);
   assert.ok(agent && cleanup);
-  assert.deepEqual(agent, cleanup, "the agent's reply and the cleanup's carry the same tag");
+  assert.deepEqual(
+    { ...agent, failed: true },
+    cleanup,
+    "the cleanup's reply carries the run's tag, marked as failed",
+  );
+  assert.equal(agent.failed, false);
   assert.equal(agent.runId, `${job.runId}-1`);
   const [reply] = world.gh.subject(7).comments.filter((c) => c.author === BOT_LOGIN);
   assert.ok(Date.parse(input.updatedAt) < Date.parse(agent.startedAt), "after the input it saw");
@@ -104,13 +109,13 @@ test("every reply of a run carries one tag: the run's id and attempt, and its st
 
 test("a re-run is a run of its own: attempt 1's reply isn't its reply", async () => {
   world.gh.addSubject(7, "ticket");
-  const first = world.job({ number: 7, claude: { reply: "🤖 ASF opened #9." } });
+  const first = world.job({ number: 7, claude: { reply: "I opened #9." } });
   await first.all();
   const log = `${world.dir}/prompts.txt`;
 
   await world.job({ number: 7, runId: first.runId, attempt: 2, claude: { promptLog: log } }).all();
 
-  assert.deepEqual(world.gh.replies(7), ["🤖 ASF opened #9.", "🤖 ASF finished implementing."]);
+  assert.deepEqual(world.gh.replies(7), ["I opened #9.", "I've finished implementing this."]);
   assert.deepEqual(
     world.gh.tags(7).map((tag) => tag.runId),
     [`${first.runId}-1`, `${first.runId}-2`],
@@ -176,7 +181,7 @@ test("a run cancelled without new input, as by a timeout, replies, uploads its l
 
   assert.equal(run.code, 1);
   assert.equal(end.code, 0, end.output);
-  assert.deepEqual(world.gh.replies(7), ["🤖 ASF couldn't finish implementing. Reply to try again."]);
+  assert.deepEqual(world.gh.replies(7), ["I couldn't finish implementing this. Reply to try again."]);
   assert.deepEqual(input.reactions, []);
   assert.notEqual(job.uploadedLog(), undefined);
   assert.deepEqual(world.gh.subject(7).labels, []);
@@ -307,8 +312,8 @@ test("a newer run in the other group, or one that already replied, leaves this r
   await older.run();
   await older.end();
 
-  assert.deepEqual(world.gh.replies(7), ["🤖 ASF finished replying."], "implement works beside it");
-  assert.deepEqual(world.gh.replies(8), ["Planned.", "🤖 ASF finished planning."]);
+  assert.deepEqual(world.gh.replies(7), ["I've finished answering you."], "implement works beside it");
+  assert.deepEqual(world.gh.replies(8), ["Planned.", "I've finished planning this."]);
   assert.deepEqual(
     inputs.map((input) => input.reactions),
     [[], []],
@@ -326,7 +331,7 @@ test("a run that ended on Actions doesn't count as newer", async () => {
   await older.run();
   await older.end();
 
-  assert.deepEqual(world.gh.replies(7), ["🤖 ASF finished replying."]);
+  assert.deepEqual(world.gh.replies(7), ["I've finished answering you."]);
   assert.deepEqual(input.reactions, []);
 });
 
@@ -384,17 +389,31 @@ test("an edit to the App's own comment, even by a human, isn't input", async () 
   assert.equal(lastChanges(log), "None.\n");
 });
 
-test("a run that couldn't finish still replies, so the input it saw counts as handled", async () => {
+test("a run that fails, times out or is cancelled by hand leaves its input unhandled for the next run", async () => {
   world.gh.addSubject(7, "ticket");
   const input = world.gh.comment(7, "ruben", "Please add a page.", { eyes: true });
   const log = `${world.dir}/prompts.txt`;
 
-  await world.job({ number: 7, claude: { complete: false, promptLog: log } }).all();
-  assert.equal(lastChanges(log), `- new comment: ${input.url}\n`);
+  await world
+    .job({ number: 7, maxIterations: 1, claude: { complete: false, reply: "Half a page.", promptLog: log } })
+    .all();
+  assert.deepEqual(input.reactions, [], "👀 goes, as the run is over");
+  const cancelled = world.job({ number: 7 });
+  await cancelled.begin();
+  await cancelled.cancelRun();
+  await cancelled.end();
+  const retry = world.gh.comment(7, "ruben", "Try again.");
   await world.job({ number: 7, claude: { promptLog: log } }).all();
 
-  assert.equal(lastChanges(log), "None.\n");
-  assert.deepEqual(input.reactions, []);
+  assert.equal(lastChanges(log), `- new comment: ${input.url}\n- new comment: ${retry.url}\n`);
+  assert.deepEqual(
+    world.gh.tags(7).map((tag) => tag.failed),
+    [false, true, true, false],
+    "the agent's own reply in a failed run doesn't count as handling it",
+  );
+  const next = `${world.dir}/next.txt`;
+  await world.job({ number: 7, claude: { promptLog: next } }).all();
+  assert.equal(lastChanges(next), "None.\n", "a run that succeeded handled it");
 });
 
 test("a run that new input stopped leaves the input it saw unhandled, for the next run's CHANGES", async () => {
@@ -468,7 +487,7 @@ test("begin and the cleanup need no node_modules, so they run before the install
   const end = await job.end();
 
   assert.equal(end.code, 0, end.output);
-  assert.deepEqual(world.gh.replies(7), ["🤖 ASF couldn't finish implementing. Reply to try again."]);
+  assert.deepEqual(world.gh.replies(7), ["I couldn't finish implementing this. Reply to try again."]);
   assert.deepEqual(world.gh.subject(7).labels, []);
 });
 
@@ -482,7 +501,7 @@ test("the cleanup creates its own token, so it still works once the run's token 
   const end = await job.end();
 
   assert.equal(end.code, 0, end.output);
-  assert.deepEqual(world.gh.replies(7), ["🤖 ASF finished implementing."]);
+  assert.deepEqual(world.gh.replies(7), ["I've finished implementing this."]);
   assert.deepEqual(world.gh.subject(7).labels, []);
   assert.equal([...world.gh.tokens.values()].includes(true), false, "the cleanup revokes its token");
 });
@@ -591,8 +610,10 @@ test("triage runs its own prompt on a ticket, as an interruptible task that repl
   const prompt = readFileSync(log, "utf8");
   assert.match(prompt, /^You're triaging ticket #7 in rubenterlingen\/portfolio/);
   assert.match(prompt, /`gh issue edit 7 --add-label agent:plan`/);
+  // The fake agent doesn't follow the steps, so the re-read before the label is checked as text.
+  assert.match(prompt, /Read the labels again.*`gh issue view 7 --json labels`/);
   assert.doesNotMatch(prompt, /\{\{/);
-  assert.deepEqual(world.gh.replies(7), ["🤖 ASF couldn't finish triaging. Reply to try again."]);
+  assert.deepEqual(world.gh.replies(7), ["I couldn't finish triaging this. Reply to try again."]);
 });
 
 test("👀 on the subject itself, as for a label that started the task, goes once the run ends", async () => {
@@ -629,9 +650,9 @@ test("a run that succeeds without a reply gets a short one from the cleanup, in 
   await world.job({ number: 7, task: "review" }).all();
 
   assert.deepEqual(world.gh.replies(7), [
-    "🤖 ASF finished implementing.",
-    "🤖 ASF finished the smoke test.",
-    "🤖 ASF finished review.",
+    "I've finished implementing this.",
+    "I've finished the smoke test.",
+    "I've finished review.",
   ]);
 });
 
@@ -646,7 +667,7 @@ test("a failed read of the Actions runs still lets the cleanup reply and take it
   const end = await job.end();
 
   assert.equal(end.code, 1, "the failed read fails the step");
-  assert.deepEqual(world.gh.replies(7), ["🤖 ASF finished implementing."]);
+  assert.deepEqual(world.gh.replies(7), ["I've finished implementing this."]);
   assert.deepEqual(input.reactions, []);
   assert.deepEqual(world.gh.subject(7).labels, []);
 });
@@ -701,7 +722,7 @@ test("a reply from another run doesn't count as this run's: a work run that says
   await implement.run();
   await implement.end();
 
-  assert.deepEqual(world.gh.replies(7), ["Starting the implementation.", "🤖 ASF finished implementing."]);
+  assert.deepEqual(world.gh.replies(7), ["Starting the implementation.", "I've finished implementing this."]);
 });
 
 test("a job cancelled before the agent started, because new input restarted it, posts nothing and keeps its 👀", async () => {

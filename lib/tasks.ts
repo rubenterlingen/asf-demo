@@ -8,15 +8,15 @@ export type TaskInfo = {
   interruptible: boolean;
   /** The tasks that talk and hand off share the respond group; the tasks they hand off to, the work group. */
   group: Group;
-  /** What the cleanup's reply calls the task's work: "ASF finished <work>.", "ASF couldn't finish <work>." */
+  /** What the cleanup's reply calls the task's work: "I've finished <work>.", "I couldn't finish <work>." */
   work: string;
 };
 
 export const TASKS = {
-  implement: { interruptible: false, group: "work", work: "implementing" },
-  "comment-response": { interruptible: true, group: "respond", work: "replying" },
-  triage: { interruptible: true, group: "respond", work: "triaging" },
-  plan: { interruptible: true, group: "work", work: "planning" },
+  implement: { interruptible: false, group: "work", work: "implementing this" },
+  "comment-response": { interruptible: true, group: "respond", work: "answering you" },
+  triage: { interruptible: true, group: "respond", work: "triaging this" },
+  plan: { interruptible: true, group: "work", work: "planning this" },
   smoke: { interruptible: false, group: "work", work: "the smoke test" },
 } as const satisfies Record<string, TaskInfo>;
 

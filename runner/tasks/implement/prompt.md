@@ -17,5 +17,5 @@ Your reply ends the run: post it after every other change, and end it with `{{RE
 6. Write the PR body with the `pr` skill. Its first line is `Closes #{{NUMBER}}`, and any workflow YAML from step 5 goes under a "Workflow changes" heading.
    - With an open PR from step 3: `gh pr edit <number> --body-file <file>`.
    - Otherwise: `gh pr create --head agent/{{NUMBER}} --title "<the ticket's title>" --body-file <file>`.
-7. Reply on the ticket with one line naming the PR: `gh issue comment {{NUMBER}} --body "🤖 ASF opened #<number>."`, or `"🤖 ASF updated #<number>."` for the PR from step 3.
+7. Reply on the ticket with one line naming the PR: `gh issue comment {{NUMBER}} --body "I opened #<number>."`, or `"I updated #<number>."` for the PR from step 3.
 8. Print <promise>COMPLETE</promise> on a line of its own.

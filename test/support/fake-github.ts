@@ -230,14 +230,16 @@ export class FakeGitHub {
   replies(number: number): string[] {
     return this.subject(number)
       .comments.filter((c) => c.author === BOT_LOGIN)
-      .map((c) => c.body.replace(/\n\n<!-- asf-reply \S+ \S+ -->$/, ""));
+      .map((c) => c.body.replace(/\n\n<!-- asf-(reply \S+ \S+( failed)?|paused) -->$/, ""));
   }
 
-  /** The reply tags on a subject's comments, as `<run id> <start time>`. */
-  tags(number: number): { runId: string; startedAt: string }[] {
+  /** The reply tags on a subject's comments: the run and its attempt, its start, and whether it failed. */
+  tags(number: number): { runId: string; startedAt: string; failed: boolean }[] {
     return this.subject(number).comments.flatMap((c) => {
-      const match = /<!-- asf-reply (\S+) (\S+) -->/.exec(c.body);
-      return match ? [{ runId: match[1] ?? "", startedAt: match[2] ?? "" }] : [];
+      const match = /<!-- asf-reply (\S+) (\S+)( failed)? -->/.exec(c.body);
+      return match
+        ? [{ runId: match[1] ?? "", startedAt: match[2] ?? "", failed: match[3] !== undefined }]
+        : [];
     });
   }
 

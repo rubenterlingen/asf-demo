@@ -170,7 +170,7 @@ test("input a run handled has no 👀 and gets none again, until a human edits i
   assert.deepEqual(handled.reactions, [{ content: "EYES", by: BOT_LOGIN }]);
 });
 
-test("input a failed run handled gets no 👀 again: its reply said it couldn't finish", async () => {
+test("input a failed run took its 👀 off gets 👀 again with the next input: it's still unhandled", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const failed = world.gh.comment(7, "ruben", "A run failed on this.", { eyes: true });
   await world.job({ number: 7, claude: { complete: false } }).all();
@@ -187,7 +187,8 @@ test("input a failed run handled gets no 👀 again: its reply said it couldn't 
     config,
   );
 
-  assert.deepEqual([failed.reactions, retry.reactions], [[], [{ content: "EYES", by: BOT_LOGIN }]]);
+  const eyes = [{ content: "EYES", by: BOT_LOGIN }];
+  assert.deepEqual([failed.reactions, retry.reactions], [eyes, eyes]);
 });
 
 test("input a stopped run saw gets 👀 again with the next input: it posted no reply", async () => {
@@ -419,6 +420,23 @@ test("the receiver's config comes from Vercel's environment, and names what's mi
     apiUrl: "https://api.github.com",
   });
   assert.throws(() => configFromEnv({ ...env, ASF_REPO: "" }), /ASF_REPO is not set/);
+});
+
+test("agent added to a ticket with a task label gets no 👀: it starts nothing", async () => {
+  const ticket = world.gh.addSubject(7, "ticket");
+  ticket.labels.push("agent:plan", "agent");
+
+  await receive(
+    webhook("issues", {
+      action: "labeled",
+      issue: { number: 7 },
+      label: { name: "agent" },
+      ...sender("ruben"),
+    }),
+    config,
+  );
+
+  assert.deepEqual(ticket.reactions, []);
 });
 
 test("on a ticket from before the reply tags, 👀 goes only on input after the App's newest comment", async () => {

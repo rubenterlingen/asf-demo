@@ -4,7 +4,7 @@ Human input ASF hasn't handled yet:
 
 {{CHANGES}}
 
-Your reply is required: it tells the humans what happens next. End it with `{{REPLY_TAG}}`. The run's one reply is step 3's, and it goes before step 4's label, because that label starts the next task.
+Your reply is required: it tells the humans what happens next. End it with `{{REPLY_TAG}}`. The run's one reply is step 4's, and it goes before step 5's label, because that label starts the next task.
 
 1. Read the ticket and every comment: `gh issue view {{NUMBER}} --json title,body,labels,comments`. This step is done when you know the ticket's goal, its labels, and every decision its comments settled or left open.
 2. Pick the ticket's next step, the first that fits:
@@ -14,9 +14,11 @@ Your reply is required: it tells the humans what happens next. End it with `{{RE
 
    This step is done when you can name the step and its reason in one sentence each.
 
-3. Reply on the ticket with one comment: `gh issue comment {{NUMBER}} --body-file <file>`.
-   - Implement: "🤖 ASF will implement this ticket: <reason>."
-   - Plan: "🤖 ASF will plan this ticket first: <reason>."
-   - Question: first add `needs-human`: `gh issue edit {{NUMBER}} --add-label needs-human`. Then reply with the question, as the `grilling` skill writes one, and go on to step 5.
-4. Start the step with its label, as two commands: `gh issue edit {{NUMBER}} --remove-label needs-human,agent:plan,agent:implement`, then `gh issue edit {{NUMBER}} --add-label agent:plan` for a plan, or `--add-label agent:implement` for an implementation. The ticket ends with exactly one of the two.
-5. Print <promise>COMPLETE</promise> on a line of its own.
+3. Read the labels again, as someone may have started a task while you ran: `gh issue view {{NUMBER}} --json labels`. With `agent:plan` or `agent:implement` on the ticket now, that task is already running: your step is **Running**, whatever step 2 picked.
+4. Reply on the ticket with one comment: `gh issue comment {{NUMBER}} --body-file <file>`.
+   - Implement: "I'll implement this ticket: <reason>."
+   - Plan: "I'll plan this ticket first: <reason>."
+   - Running: "Planning is already running on this ticket, so I'll leave it to that." for `agent:plan`, or "Implementing" for `agent:implement`. Leave the labels as they are, and go on to step 6.
+   - Question: first add `needs-human`: `gh issue edit {{NUMBER}} --add-label needs-human`. Then reply with the question, as the `grilling` skill writes one, and go on to step 6.
+5. Start the step with its label, as two commands: `gh issue edit {{NUMBER}} --remove-label needs-human,agent:plan,agent:implement`, then `gh issue edit {{NUMBER}} --add-label agent:plan` for a plan, or `--add-label agent:implement` for an implementation. The ticket ends with exactly one of the two.
+6. Print <promise>COMPLETE</promise> on a line of its own.

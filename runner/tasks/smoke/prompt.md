@@ -5,5 +5,5 @@ Your reply ends the run: post it after every other change, and end it with `{{RE
 1. Run `sleep {{WAIT}}`.
 2. Run `gh api repos/{{REPO}}/issues/{{NUMBER}} --jq .title`.
 3. Print the title it returns.
-4. Reply with one line: `gh issue comment {{NUMBER}} --body "🤖 ASF finished the smoke test."`.
+4. Reply with one line: `gh issue comment {{NUMBER}} --body "I finished the smoke test."`.
 5. Print <promise>COMPLETE</promise> on a line of its own.

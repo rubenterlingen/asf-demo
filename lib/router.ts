@@ -2,7 +2,7 @@
 import { isInputEvent, type Event } from "./event.ts";
 import type { GitHub, SubjectView } from "./github.ts";
 import { unacknowledged } from "./input.ts";
-import { handledBefore, hasReplied, runsSinceInput } from "./reply.ts";
+import { handledBefore, hasReplied, PAUSE_TAG, runsSinceInput } from "./reply.ts";
 import { ROUTES } from "./routes.ts";
 import { INPUT_PENDING } from "./base.ts";
 import { activeRuns, attemptName, type TaskRun } from "./runs.ts";
@@ -61,7 +61,7 @@ export async function route(event: Event, router: RouterContext): Promise<string
       await target.addLabel(event.subject, NEEDS_HUMAN);
       await target.createComment(
         event.subject,
-        `🤖 ASF paused after ${String(runs)} runs without your input. Reply to continue.`,
+        `I've paused after ${String(runs)} runs without your input. Reply to continue.\n\n${PAUSE_TAG}`,
       );
     }
     return `Stopped: ${task} on ${where} after ${String(runs)} runs without human input.`;

@@ -34,7 +34,7 @@ export const ROUTES: Route[] = [
     },
     task: "triage",
   },
-  { when: { event: "issues", action: "labeled", label: "agent", kind: "ticket" }, task: "comment-response" },
+  // `agent` on a ticket that has a task label starts nothing: that label's task is the one at work.
   {
     when: { event: "pull_request", action: "labeled", label: "agent", kind: "pr" },
     task: "comment-response",
