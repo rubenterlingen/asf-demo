@@ -5,3 +5,8 @@ Measured 2026-11-21 on main 45d8c39 (runs in rubenterlingen/asf-demo), comment �
 - Router queue 3 s, Route step 5–6 s; task created ~11 s after dispatch (runs 44824255273, 44824753847).
 - Task queue 4 s; setup-node + `npm ci` ≈ 22 s (636 MB cache, 401 packages, node_modules 1.1 GB incl. 361 MB claude-code); Begin ≈ 10 s; agent ≈ 40 s to the reply (Copilot, Opus); end 4 s (plan runs 44824280037, 44824779950).
 - Receiver before 👀: 3 REST calls to mint a token (`GET /app`, installation, access_tokens), one GraphQL `readSubject`, `mayDirect` per login, then 👀. After 👀: revoke, 3 more calls for an asf-demo token, then the dispatch (lib/receiver.ts:73-78).
+
+Measured 2026-11-21 on PR #34's branch (450411e), Smoke on portfolio#87, action start → agent start:
+- Before (main, run 44879835795): 37.4 s (setup-node 9.8, `npm ci` 14.0, Begin 13.3).
+- Cache miss (run 44892570355): 21.7 s (setup-node 5.0, Begin 5.7, `npm ci` 6.0 for 265 packages, cache save 4.3).
+- Cache hit (run 44892911906): 9.3 s (setup-node 0.6, Begin 5.9, cache restore 2.7). Status comment at +6.5 s instead of +37 s.
