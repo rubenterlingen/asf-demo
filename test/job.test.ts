@@ -391,6 +391,30 @@ test("a run that ends after a newer one in its group started leaves the 👀 and
   assert.equal(end.code, 0, end.output);
   assert.deepEqual(world.gh.replies(7), []);
   assert.deepEqual(input.reactions, EYES);
+  assert.deepEqual(world.gh.working(7), [`${newer.runId}-1 Thinking…`], "only the newer one's is left");
+});
+
+test("a working comment from a run stopped during its begin, before its state, is swept by the next run", async () => {
+  world.gh.addSubject(7, "ticket");
+  world.gh.addRun(8001, "plan", 7, { status: "completed" });
+  world.gh.comment(7, BOT_LOGIN, "Thinking…\n\n<!-- asf-working 8001-1 -->");
+  const other = world.job({ number: 7, task: "comment-response", interruptible: true });
+  await other.begin();
+
+  await world.job({ number: 7 }).all();
+
+  assert.deepEqual(world.gh.working(7), [`${other.runId}-1 Thinking…`], "a run still at work keeps its own");
+});
+
+test("a working comment of an earlier attempt whose cleanup never ran is swept by the re-run", async () => {
+  world.gh.addSubject(7, "ticket");
+  const lost = world.job({ number: 7 });
+  await lost.begin();
+
+  const end = (await world.job({ number: 7, runId: lost.runId, attempt: 2 }).all()).end;
+
+  assert.equal(end.code, 0, end.output);
+  assert.deepEqual(world.gh.working(7), []);
 });
 
 test("a newer run in the other group, or one that already replied, leaves this run its reply and 👀", async () => {

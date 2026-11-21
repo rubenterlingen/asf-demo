@@ -50,7 +50,7 @@ The factory's comment that ends a run on a ticket or PR: the agent's answer, or 
 _Avoid_: status update, response, status comment, intro comment
 
 **Working comment**:
-The factory's short comment that it has started on something, replaced by its reply when the run ends.
+The factory's short comment that it has started on something; it is deleted when the run ends, and the reply follows as its own comment.
 _Avoid_: placeholder, status comment
 
 **Human input**:

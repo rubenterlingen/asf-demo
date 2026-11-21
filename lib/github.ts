@@ -272,9 +272,14 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
           reviews: await humanInput(reviews),
           reviewComments: await humanInput(reviewComments),
         },
-        replies: [...comments, ...reviews, ...reviewComments]
-          .filter((node) => node.viewerDidAuthor)
-          .map((node) => ({ body: node.body, createdAt: node.createdAt })),
+        replies: [
+          ...comments
+            .filter((node) => node.viewerDidAuthor)
+            .map((node) => ({ body: node.body, createdAt: node.createdAt, commentId: node.databaseId })),
+          ...[...reviews, ...reviewComments]
+            .filter((node) => node.viewerDidAuthor)
+            .map((node) => ({ body: node.body, createdAt: node.createdAt })),
+        ],
         readAt: date,
       };
     },

@@ -1,10 +1,10 @@
-// The base around every run: the labels, 👀 and the closing reply. begin() runs before the agent,
-// end() after it.
+// The base around every run: the labels, the working comment, 👀 and the closing reply. begin()
+// runs before the agent, end() after it.
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import type { GitHub, SubjectView } from "./github.ts";
 import { changesSince, eyesOnSeen, hasNewInput, type Change, type Snapshot } from "./input.ts";
-import { handledBefore, hasReplied, replyTag, workingTag } from "./reply.ts";
+import { handledBefore, hasReplied, replyTag, workingComments, workingTag } from "./reply.ts";
 import { activeRuns, attemptName, groupOf, isLater } from "./runs.ts";
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
 import { workingText, workOf } from "./tasks.ts";
@@ -17,6 +17,9 @@ export type Run = {
   runId: number;
   attempt: number;
 };
+
+/** The run attempt's name, as its tags carry it. */
+export const runName = (run: Run): string => attemptName({ id: run.runId, attempt: run.attempt });
 
 export type Result = "success" | "failed" | "cancelled";
 
@@ -54,8 +57,8 @@ export async function begin(run: Run, gh: GitHub, view: SubjectView, stateFile: 
     seen: view.snapshot,
     changes: changesSince(handledBefore(view), view.snapshot),
   };
-  // Says the run started, and on what, until its reply replaces it. Without it the run still works.
-  const body = `${workingText(run.task)}\n\n${workingTag(attemptName({ id: run.runId, attempt: run.attempt }))}`;
+  // Says the run started, and on what, until it ends. Without it the run still works.
+  const body = `${workingText(run.task)}\n\n${workingTag(runName(run))}`;
   try {
     state.workingCommentId = await gh.createComment(run.subject, body);
   } catch (error) {
@@ -102,33 +105,41 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
     }
   };
 
-  // Without state, begin() never got as far as the labels.
+  // Without state, begin() never got as far as the labels. A working comment it posted is left to
+  // the next run's sweep below.
   const state = await readState(options.stateFile);
   if (!state) return errors;
   const self = { id: run.runId, attempt: run.attempt };
+  const name = runName(run);
 
   const view = await attempt(() => gh.readSubject(run.subject));
+  const active = await attempt(() => activeRuns(options.asf, options.asfRepo, run.subject));
   // A later run in the same group that is still at work replaces this one: it handles the same
   // input, so the 👀 stay for it, and it replies. A run in the other group works beside this one.
-  // On an error, the run still replies and takes its 👀 off: better twice than never.
-  const replaced = await attempt(
-    async () =>
-      (await activeRuns(options.asf, options.asfRepo, run.subject)).some(
-        (other) =>
-          groupOf(other.task) === groupOf(run.task) &&
-          isLater(other, self) &&
-          !(view && hasReplied(view, attemptName(other))),
-      ),
-    false,
+  // Without the runs, the run still replies and takes its 👀 off: better twice than never.
+  const replaced = (active ?? []).some(
+    (other) =>
+      groupOf(other.task) === groupOf(run.task) &&
+      isLater(other, self) &&
+      !(view && hasReplied(view, attemptName(other))),
   );
   // New input restarted the run, before or during the agent: the next run handles it all, and replies.
   const restarted =
     result !== "success" && result !== "failed" && view && hasNewInput(state.seen, view.snapshot);
-  const name = attemptName(self);
-  // The reply, or the next run's, replaces the working comment, whichever way the run ended.
+
+  // The working comment goes whichever way the run ended; the reply, or the next run's, follows.
   const { workingCommentId } = state;
   if (workingCommentId !== undefined) {
     await attempt(() => gh.deleteComment(run.subject.repo, workingCommentId));
+  }
+  // So do those of runs that are over but never deleted theirs: a cleanup that never ran, or one
+  // stopped while its begin posted the comment. A run Actions still has keeps its own.
+  if (view && active) {
+    const live = new Set(active.map(attemptName));
+    for (const leftover of workingComments(view)) {
+      if (leftover.run === name || live.has(leftover.run)) continue;
+      await attempt(() => gh.deleteComment(run.subject.repo, leftover.commentId));
+    }
   }
   // A run that new input stopped, or a newer run replaced, posts nothing: the next run replies.
   if (!replaced && !restarted) {

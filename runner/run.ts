@@ -4,9 +4,8 @@ import { resolve } from "node:path";
 import { runTask } from "../lib/agent.ts";
 import { ASF_ROOT, readAgent, readRun, required, stepFiles } from "../lib/env.ts";
 import { renderChanges } from "../lib/input.ts";
-import { readState } from "../lib/base.ts";
+import { readState, runName } from "../lib/base.ts";
 import { replyTag } from "../lib/reply.ts";
-import { attemptName } from "../lib/runs.ts";
 import { repoPath } from "../lib/subject.ts";
 
 const run = readRun();
@@ -37,7 +36,7 @@ const { result, message } = await runTask({
     NUMBER: String(run.subject.number),
     KIND: state.kind,
     CHANGES: renderChanges(state.changes),
-    REPLY_TAG: replyTag(attemptName({ id: run.runId, attempt: run.attempt }), state.startedAt),
+    REPLY_TAG: replyTag(runName(run), state.startedAt),
   },
   model,
   maxIterations: Number(required("ASF_MAX_ITERATIONS")),

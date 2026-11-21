@@ -232,23 +232,23 @@ export class FakeGitHub {
   /** The App's comments on a subject, without their tags: its replies, as people see them. */
   replies(number: number): string[] {
     return this.subject(number)
-      .comments.filter((c) => c.author === BOT_LOGIN && readTag(c.body).working === undefined)
+      .comments.filter((c) => c.author === BOT_LOGIN && readTag(c.body).kind !== "working")
       .map((c) => readTag(c.body).text);
   }
 
   /** The App's working comments on a subject, as `<run> <text>`. */
   working(number: number): string[] {
     return this.subject(number).comments.flatMap((c) => {
-      const { working, text } = readTag(c.body);
-      return c.author === BOT_LOGIN && working !== undefined ? [`${working} ${text}`] : [];
+      const ending = readTag(c.body);
+      return c.author === BOT_LOGIN && ending.kind === "working" ? [`${ending.run} ${ending.text}`] : [];
     });
   }
 
   /** The reply tags on a subject's comments, as ASF reads them. */
   tags(number: number): Tag[] {
     return this.subject(number).comments.flatMap((c) => {
-      const { tag } = readTag(c.body);
-      return tag ? [tag] : [];
+      const ending = readTag(c.body);
+      return ending.kind === "reply" ? [ending.tag] : [];
     });
   }
 

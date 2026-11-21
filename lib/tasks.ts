@@ -10,14 +10,16 @@ export type TaskInfo = {
   group: Group;
   /** What the cleanup's reply calls the task's work: "I've finished <work>.", "I couldn't finish <work>." */
   work: string;
+  /** The working comment's text, while a run of the task works. */
+  working: string;
 };
 
 export const TASKS = {
-  implement: { interruptible: false, group: "work", work: "implementing this" },
-  "comment-response": { interruptible: true, group: "respond", work: "answering you" },
-  triage: { interruptible: true, group: "respond", work: "triaging this" },
-  plan: { interruptible: true, group: "work", work: "planning this" },
-  smoke: { interruptible: false, group: "work", work: "the smoke test" },
+  implement: { interruptible: false, group: "work", work: "implementing this", working: "Building…" },
+  "comment-response": { interruptible: true, group: "respond", work: "answering you", working: "Thinking…" },
+  triage: { interruptible: true, group: "respond", work: "triaging this", working: "Thinking…" },
+  plan: { interruptible: true, group: "work", work: "planning this", working: "Thinking…" },
+  smoke: { interruptible: false, group: "work", work: "the smoke test", working: "Thinking…" },
 } as const satisfies Record<string, TaskInfo>;
 
 export type TaskName = keyof typeof TASKS;
@@ -27,5 +29,5 @@ export const isTask = (name: string): name is TaskName => Object.hasOwn(TASKS, n
 /** What the cleanup's reply calls a task's work; a task without its own words falls back to its name. */
 export const workOf = (task: string): string => (isTask(task) ? TASKS[task].work : task);
 
-/** The working comment's text: implement builds, every other task thinks. */
-export const workingText = (task: string): string => (task === "implement" ? "Building…" : "Thinking…");
+/** The working comment's text; a task without its own says it's thinking. */
+export const workingText = (task: string): string => (isTask(task) ? TASKS[task].working : "Thinking…");
