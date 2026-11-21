@@ -40,7 +40,8 @@ export type Comment = {
   reactions: Reaction[];
 };
 
-export type Review = Comment & { comments: Comment[] };
+/** `event` is how the App posted it: COMMENT, APPROVE or REQUEST_CHANGES. */
+export type Review = Comment & { comments: Comment[]; event?: string };
 
 export type Subject = {
   number: number;
@@ -244,6 +245,16 @@ export class FakeGitHub {
     });
   }
 
+  /** The App's reviews on a PR, as `<event> <body without its tag>`, each with its inline comments. */
+  appReviews(number: number): { review: string; comments: string[] }[] {
+    return this.subject(number)
+      .reviews.filter((r) => r.author === BOT_LOGIN)
+      .map((r) => ({
+        review: `${r.event ?? ""} ${readTag(r.body).text}`,
+        comments: r.comments.map((c) => c.body),
+      }));
+  }
+
   /** The reply tags on a subject's comments, as ASF reads them. */
   tags(number: number): Tag[] {
     return this.subject(number).comments.flatMap((c) => {
@@ -386,6 +397,16 @@ export class FakeGitHub {
       if (this.failNewComments) return { status: 500, body: { message: "Boom" } };
       const comment = this.comment(Number(match[1]), viewer, (body as { body: string }).body);
       return { status: 201, body: { id: comment.id, body: comment.body } };
+    }
+    if (method === "POST" && (match = new RegExp(`^${repo}/pulls/(\\d+)/reviews$`).exec(path))) {
+      const number = Number(match[1]);
+      const posted = body as { body: string; event: string; comments?: { body: string }[] };
+      const review = this.review(number, viewer, posted.body);
+      review.event = posted.event;
+      review.comments = (posted.comments ?? []).map((c) =>
+        this.newComment(viewer, c.body, (id) => `${this.subject(number).url}#discussion_r${String(id)}`),
+      );
+      return { status: 200, body: { id: review.id } };
     }
     if ((match = new RegExp(`^${repo}/issues/(\\d+)/labels(?:/(.+))?$`).exec(path))) {
       const subject = this.subjects.get(Number(match[1]));

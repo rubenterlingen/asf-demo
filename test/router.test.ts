@@ -358,13 +358,36 @@ test("a ticket created with only agent starts only triage", async () => {
   assert.deepEqual(started(), [`triage · ${REPO}#7 · queued`]);
 });
 
-test("agent on a PR starts a comment response", async () => {
+test("agent on a PR without agent:review starts triage", async () => {
   world.branch("agent/7");
   world.gh.addSubject(8, "pr", "agent/7").labels.push("agent");
 
   const pr = await world.route({ number: 8, event: "pull_request", action: "labeled", label: "agent" });
 
-  assert.match(pr.output, /Started comment-response on .*#8/);
+  assert.match(pr.output, /Started triage on .*#8/);
+});
+
+test("a PR created with agent and agent:review starts only a review, whichever label comes first", async () => {
+  world.branch("agent/7");
+  for (const number of [8, 9])
+    world.gh.addSubject(number, "pr", "agent/7").labels.push("agent", "agent:review");
+
+  const exits = [];
+  for (const [number, labels] of [
+    [8, ["agent", "agent:review"]],
+    [9, ["agent:review", "agent"]],
+  ] as const) {
+    for (const label of labels)
+      exits.push(
+        await world.route({ number, event: "pull_request", action: "labeled", label, actor: BOT_LOGIN }),
+      );
+  }
+
+  assert.deepEqual(
+    exits.map((exit) => /^\w+/.exec(exit.output)?.[0]),
+    ["Ignored", "Started", "Started", "Ignored"],
+  );
+  assert.deepEqual(started(), [`review · ${REPO}#8 · queued`, `review · ${REPO}#9 · queued`]);
 });
 
 test("triage hands off with a task label, and finishes its own run beside the task it started", async () => {
@@ -413,17 +436,26 @@ test("each task starts in the concurrency group its task table says, cancelling 
     "comment-response": "agent",
     triage: "agent",
     plan: "agent:plan",
+    review: "agent:review",
     smoke: "agent:smoke",
   };
+  world.branch("agent/6");
   for (const task of Object.keys(TASKS) as TaskName[]) {
     world.gh.workflowRuns.length = 0;
-    world.gh.addSubject(7, "ticket").labels.push(labels[task]);
+    // Review works on a PR; every other task here on a ticket.
+    const kind = task === "review" ? "pr" : "ticket";
+    world.gh.addSubject(7, kind, "agent/6").labels.push(labels[task]);
 
     // Comment response starts on input; every other task on its label.
     const exit = await world.route(
       task === "comment-response"
         ? { number: 7, comment_id: world.gh.comment(7, "ruben", "Hello.").id }
-        : { number: 7, event: "issues", action: "labeled", label: labels[task] },
+        : {
+            number: 7,
+            event: kind === "pr" ? "pull_request" : "issues",
+            action: "labeled",
+            label: labels[task],
+          },
     );
 
     assert.match(exit.output, new RegExp(`Started ${task} `));
@@ -556,4 +588,84 @@ test("working comments don't count for the chain guard", async () => {
   });
 
   assert.match(exit.output, /Started smoke/);
+});
+
+/** A factory PR, #8 from `agent/7`, with `labels`. */
+const pr = (...labels: string[]) => {
+  world.branch("agent/7");
+  const subject = world.gh.addSubject(8, "pr", "agent/7");
+  subject.labels.push(...labels);
+  return subject;
+};
+
+test("agent:review on a PR starts a review, and every later push to it starts a new one", async () => {
+  pr("agent", "agent:review");
+
+  const labeled = await world.route({
+    number: 8,
+    event: "pull_request",
+    action: "labeled",
+    label: "agent:review",
+  });
+  await begin("review", 8);
+  const pushed = await world.route({ number: 8, event: "pull_request", action: "synchronize" });
+  await begin("review", 8);
+  const byApp = await world.route({
+    number: 8,
+    event: "pull_request",
+    action: "synchronize",
+    actor: BOT_LOGIN,
+  });
+
+  assert.match(labeled.output, /Started review on .*#8/);
+  assert.match(pushed.output, /Started review on .*#8, in place of its run in progress/);
+  assert.match(byApp.output, /Started review on .*#8, in place of its run in progress/);
+  assert.deepEqual(started(), [
+    `review · ${REPO}#8 · completed`,
+    `review · ${REPO}#8 · completed`,
+    `review · ${REPO}#8 · queued`,
+  ]);
+});
+
+test("a push to a PR without agent:review starts nothing", async () => {
+  pr("agent");
+
+  const exit = await world.route({ number: 8, event: "pull_request", action: "synchronize" });
+
+  assert.match(exit.output, /Ignored: no route for pull_request synchronize on .*#8/);
+  assert.deepEqual(started(), []);
+});
+
+test("review runs beside comment response: input on the PR doesn't restart a review, nor a review a comment response", async () => {
+  pr("agent", "agent:review");
+  await world.route({ number: 8, event: "pull_request", action: "labeled", label: "agent:review" });
+  await begin("review", 8);
+
+  const comment = await world.route({ number: 8, comment_id: world.gh.comment(8, "ruben", "Why?").id });
+  await begin("comment-response", 8);
+  const pushed = await world.route({ number: 8, event: "pull_request", action: "synchronize" });
+
+  assert.match(comment.output, /Started comment-response on .*#8\.$/m);
+  assert.match(pushed.output, /Started review on .*#8, in place of its run in progress/);
+  assert.deepEqual(started(), [
+    `review · ${REPO}#8 · completed`,
+    `comment-response · ${REPO}#8 · in_progress`,
+    `review · ${REPO}#8 · queued`,
+  ]);
+  assert.deepEqual(world.gh.subject(8).labels, ["agent", "agent:review"], "neither waits: no agent:working");
+});
+
+test("the chain guard stops a loop of the App's pushes and reviews, until a human writes", async () => {
+  pr("agent", "agent:review");
+  const push = { number: 8, event: "pull_request", action: "synchronize", actor: BOT_LOGIN };
+  for (let i = 0; i < 3; i++) {
+    await world.route(push);
+    await finish(await begin("review", 8));
+  }
+
+  const stopped = await world.route(push);
+
+  assert.match(stopped.output, /Stopped: review on .*#8 after 3 runs without human input/);
+  assert.equal(world.gh.subject(8).labels.includes("needs-human"), true);
+  assert.match((await world.route(push)).output, /Ignored: .*#8 waits for a human/);
 });

@@ -24,20 +24,20 @@ export const ROUTES: Route[] = [
     task: "implement",
   },
   { when: { event: "issues", action: "labeled", label: "agent:plan", kind: "ticket" }, task: "plan" },
+  { when: { event: "pull_request", action: "labeled", label: "agent:review", kind: "pr" }, task: "review" },
+  // Every push to a PR with agent:review, a human's or the App's.
+  {
+    when: { event: "pull_request", action: "synchronize", kind: "pr", hasLabel: "agent:review" },
+    task: "review",
+  },
+  // `agent` on a ticket or PR that has a task label starts nothing: that label's task is the one at work.
   {
     when: {
-      event: "issues",
       action: "labeled",
       label: "agent",
-      kind: "ticket",
-      lacksLabels: ["agent:plan", "agent:implement"],
+      lacksLabels: ["agent:plan", "agent:implement", "agent:review"],
     },
     task: "triage",
-  },
-  // `agent` on a ticket that has a task label starts nothing: that label's task is the one at work.
-  {
-    when: { event: "pull_request", action: "labeled", label: "agent", kind: "pr" },
-    task: "comment-response",
   },
   { when: { event: "input-pending" }, task: "comment-response" },
   { when: { input: true, hasLabel: "agent:plan" }, task: "plan" },

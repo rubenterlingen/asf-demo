@@ -1,0 +1,45 @@
+name: Review
+
+# Started by the router (#3) on `agent:review`, and on every push to a PR that has it, or by hand:
+# reviews the PR against its base and posts the findings as one review.
+run-name: review · ${{ inputs.repo }}#${{ inputs.number }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: The target repo, as owner/name.
+        required: true
+      number:
+        description: The PR number in that repo.
+        required: true
+
+# The review group, beside a comment response on the same PR; interruptible, as lib/tasks.ts says:
+# a new push cancels the run in progress.
+concurrency:
+  group: asf-${{ inputs.repo }}-${{ inputs.number }}-review
+  cancel-in-progress: true
+
+permissions:
+  actions: read # the cleanup looks for a newer run on the subject
+  contents: write # the input-pending repository_dispatch
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./runner/action
+        with:
+          task: review
+          prompt-file: runner/tasks/review/prompt.md
+          repo: ${{ inputs.repo }}
+          number: ${{ inputs.number }}
+          interruptible: true
+          app-client-id: ${{ vars.ASF_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.ASF_APP_PRIVATE_KEY }}
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          agent: ${{ vars.ASF_AGENT || 'claude' }}
+          copilot-model: ${{ vars.ASF_COPILOT_MODEL }}
+          copilot-github-token: ${{ secrets.COPILOT_GITHUB_TOKEN }}

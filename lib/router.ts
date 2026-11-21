@@ -44,12 +44,14 @@ export async function route(event: Event, router: RouterContext): Promise<string
   const running = event.event === "input-pending" ? [] : await runningTasks(router, event, view);
   let task: TaskName | undefined;
   if (input) {
-    const waiting = running.find((run) => !TASKS[run.task].interruptible);
+    // A review runs beside the input: it goes to a comment response.
+    const takers = running.filter((run) => TASKS[run.task].takesInput);
+    const waiting = takers.find((run) => !TASKS[run.task].interruptible);
     if (waiting) {
       await target.addLabel(event.subject, INPUT_PENDING);
       return `Waiting: ${waiting.task} is running on ${where}, so the input waits for it (${INPUT_PENDING}).`;
     }
-    task = running[0]?.task;
+    task = takers[0]?.task;
   }
   task ??= ROUTES.find((r) => matches(r.when, event, view, input))?.task;
   if (!task) return `Ignored: no route for ${event.event} ${event.action ?? ""} on ${where}.`;

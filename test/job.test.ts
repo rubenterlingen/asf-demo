@@ -775,12 +775,14 @@ test("a run that succeeds without a reply gets a short one from the cleanup, in 
 
   await world.job({ number: 7 }).all();
   await world.job({ number: 7, task: "smoke", interruptible: false }).all();
-  await world.job({ number: 7, task: "review" }).all();
+  await world.job({ number: 7, task: "review", interruptible: true }).all();
+  await world.job({ number: 7, task: "retro" }).all();
 
   assert.deepEqual(world.gh.replies(7), [
     "I've finished implementing this.",
     "I've finished the smoke test.",
-    "I've finished review.",
+    "I've finished reviewing this.",
+    "I've finished retro.",
   ]);
 });
 
@@ -865,4 +867,79 @@ test("a job cancelled before the agent started, because new input restarted it, 
   assert.equal(end.code, 0, end.output);
   assert.deepEqual(world.gh.replies(7), []);
   assert.deepEqual(first.reactions, EYES);
+});
+
+test("review runs its own prompt on a PR, as an interruptible task, under a working comment of its own", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
+  const log = `${world.dir}/prompts.txt`;
+  const job = world.job({ number: 8, workflow: "review", claude: { promptLog: log, complete: false } });
+
+  await job.begin();
+  const working = world.gh.working(8);
+  const labels = [...world.gh.subject(8).labels];
+  await job.run();
+  await job.end();
+
+  assert.deepEqual(working, [`${job.runId}-1 Reviewing…`]);
+  assert.deepEqual(labels, [], "interruptible: no agent:working");
+  const prompt = readFileSync(log, "utf8");
+  assert.match(prompt, /^You're reviewing PR #8 in rubenterlingen\/portfolio/);
+  assert.match(prompt, /`code-review` skill/);
+  assert.match(prompt, /"event": "COMMENT"/);
+  assert.match(prompt, /gh api repos\/rubenterlingen\/portfolio\/pulls\/8\/reviews/);
+  assert.doesNotMatch(prompt, /\{\{/);
+  assert.deepEqual(world.gh.replies(8), ["I couldn't finish reviewing this. Reply to try again."]);
+});
+
+test("a review the App posts is the run's reply: its body's tag counts, its inline comments don't", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
+  const before = world.gh.comment(8, "ruben", "Please look at this.");
+  const review = world.job({
+    number: 8,
+    task: "review",
+    interruptible: true,
+    claude: { review: { body: "1 Standards finding.", comments: ["**1 · Standards**: a long name."] } },
+  });
+
+  await review.all();
+  const after = world.gh.comment(8, "ruben", "Fix 1.");
+  const log = `${world.dir}/prompts.txt`;
+  await world
+    .job({ number: 8, task: "comment-response", interruptible: true, claude: { promptLog: log } })
+    .all();
+
+  assert.deepEqual(world.gh.appReviews(8), [
+    { review: "COMMENT 1 Standards finding.", comments: ["**1 · Standards**: a long name."] },
+  ]);
+  assert.deepEqual(world.gh.replies(8), ["I've finished answering you."], "no fallback for the review");
+  assert.equal(lastChanges(log), `- new comment: ${after.url}\n`, `${before.url} was handled by the review`);
+});
+
+test("new input during a review doesn't stop it: a review cancelled by hand still says it couldn't finish", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
+  const job = world.job({ number: 8, task: "review", interruptible: true });
+
+  await job.begin();
+  world.gh.comment(8, "ruben", "A question on the side.");
+  await job.cancelRun();
+  await job.end();
+
+  assert.deepEqual(world.gh.replies(8), ["I couldn't finish reviewing this. Reply to try again."]);
+});
+
+test("a review that a new push replaced posts nothing: the newer review replies", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
+  const older = world.job({ number: 8, task: "review", interruptible: true });
+  const newer = world.job({ number: 8, task: "review", interruptible: true });
+
+  await older.begin();
+  await newer.begin();
+  await older.cancelRun();
+  await older.end();
+
+  assert.deepEqual(world.gh.replies(8), []);
 });

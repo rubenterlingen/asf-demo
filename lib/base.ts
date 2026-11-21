@@ -7,7 +7,7 @@ import { changesSince, eyesOnSeen, hasNewInput, type Change, type Snapshot } fro
 import { handledBefore, hasReplied, replyTag, workingComments, workingTag } from "./reply.ts";
 import { activeRuns, attemptName, groupOf, isLater } from "./runs.ts";
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
-import { workingText, workOf } from "./tasks.ts";
+import { takesInput, workingText, workOf } from "./tasks.ts";
 
 export type Run = {
   task: string;
@@ -123,9 +123,14 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
       isLater(other, self) &&
       !(view && hasReplied(view, attemptName(other))),
   );
-  // New input restarted the run, before or during the agent: the next run handles it all, and replies.
+  // New input restarted the run, before or during the agent: the next run handles it all, and
+  // replies. Input never restarts a task that doesn't take it, such as review.
   const restarted =
-    result !== "success" && result !== "failed" && view && hasNewInput(state.seen, view.snapshot);
+    takesInput(run.task) &&
+    result !== "success" &&
+    result !== "failed" &&
+    view &&
+    hasNewInput(state.seen, view.snapshot);
 
   // The working comment goes whichever way the run ended; the reply, or the next run's, follows.
   const { workingCommentId } = state;
