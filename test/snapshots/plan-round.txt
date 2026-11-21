@@ -1,0 +1,11 @@
+Ticket #7
+Labels: agent:plan
+
+asf-demo[bot]:
+  ❓ Which colour should the page be? I recommend blue.
+
+ruben:
+  Blue.
+
+asf-demo[bot]:
+  I wrote the plan in the ticket body.

@@ -90,6 +90,8 @@ export class FakeGitHub {
   /** The repos each installation token was made for, by name. */
   private readonly tokenRepos = new Map<string, string[]>();
   readonly workflowRuns: WorkflowRun[] = [];
+  /** The labels added through the API, in order: each a `labeled` webhook on GitHub. */
+  readonly labelEvents: { number: number; label: string; actor: string }[] = [];
   /** The pushes to branches, as the repository activity API lists them. */
   readonly activity: { ref: string; activity_type: "push"; timestamp: string; actor: { login: string } }[] =
     [];
@@ -432,7 +434,9 @@ export class FakeGitHub {
       const name = match[2];
       if (method === "POST") {
         for (const label of (body as { labels: string[] }).labels) {
-          if (!subject.labels.includes(label)) subject.labels.push(label);
+          if (subject.labels.includes(label)) continue;
+          subject.labels.push(label);
+          this.labelEvents.push({ number: subject.number, label, actor: viewer });
         }
       } else if (method === "DELETE" && name) {
         if (!subject.labels.includes(name)) return { status: 404, body: { message: "Label does not exist" } };

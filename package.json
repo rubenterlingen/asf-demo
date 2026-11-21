@@ -14,6 +14,7 @@
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "test": "node --test --test-concurrency=4 'test/**/*.test.ts'",
+    "test:snapshots": "UPDATE_SNAPSHOTS=1 node --test test/conversation.test.ts",
     "coverage": "c8 --check-coverage --lines 90 --include 'lib/**' --include 'runner/**/*.ts' --reporter text npm test"
   },
   "dependencies": {

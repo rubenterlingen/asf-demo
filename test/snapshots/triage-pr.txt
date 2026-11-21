@@ -1,0 +1,15 @@
+PR #8 from agent/7
+Labels: agent, agent:review
+
+ruben:
+  Why a new module?
+
+asf-demo[bot]:
+  I'll answer the open comments: one asks why. I'll review this PR: no review covers its commits.
+
+asf-demo[bot] reviewed (COMMENT):
+  1 Standards finding.
+  > on a line: **1 · Standards**: a long name.
+
+asf-demo[bot]:
+  It keeps the parser apart from the client.
