@@ -679,6 +679,11 @@ test("implement runs its own prompt on a ticket, with 5 iterations, as a task th
     /gh api repos\/rubenterlingen\/portfolio\/pulls\/<number>\/comments/,
     "implement reads its PR",
   );
+  assert.match(
+    prompt,
+    /`gh pr create --head agent\/7 --title "<the ticket's title>" --body-file <file> --label agent --label agent:review`/,
+    "one call opens the PR with both labels: agent alone would start triage",
+  );
   assert.doesNotMatch(prompt, /\{\{/);
 });
 
