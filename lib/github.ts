@@ -17,8 +17,8 @@ export type SubjectView = {
   snapshot: Snapshot;
   /** The intro comment the App wrote earlier, if any. */
   intro: { id: number; body: string } | undefined;
-  /** The node IDs of the App's other comments, reviews and review comments: its replies. */
-  appPosts: string[];
+  /** The bodies of the App's other comments, reviews and review comments: its replies. */
+  replies: string[];
 };
 
 export class GitHubError extends Error {
@@ -220,8 +220,9 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
         const inputs: Input[] = [];
         for (const node of nodes) {
           // The App's question counts once a human ticked or unticked its Agree box: that human is the input.
-          const boxed = node.viewerDidAuthor && "body" in node && AGREE_BOX.test(node.body);
-          const human = boxed ? node.editor?.login : node.author?.login;
+          const editor = "editor" in node ? node.editor : undefined;
+          const boxed = node.viewerDidAuthor && editor !== undefined && AGREE_BOX.test(node.body);
+          const human = boxed ? editor?.login : node.author?.login;
           if ((node.viewerDidAuthor && !boxed) || !(await mayDirect(human))) continue;
           inputs.push({
             id: String(node.databaseId),
@@ -256,9 +257,9 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
           reviewComments: await humanInput(reviewComments),
         },
         intro: intro && { id: intro.databaseId, body: intro.body },
-        appPosts: [...comments, ...reviews, ...reviewComments]
+        replies: [...comments, ...reviews, ...reviewComments]
           .filter((node) => node.viewerDidAuthor && node !== intro)
-          .map((node) => node.id),
+          .map((node) => node.body),
       };
     },
 
@@ -268,6 +269,11 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
 
     async createComment(subject: SubjectRef, body: string): Promise<number> {
       return (await call<{ id: number }>("POST", `${issuePath(subject)}/comments`, { body })).id;
+    },
+
+    async readComment(repo: TargetRepo, id: number): Promise<string> {
+      const path = `/repos/${repoPath(repo)}/issues/comments/${String(id)}`;
+      return (await call<{ body: string }>("GET", path)).body;
     },
 
     async updateComment(repo: TargetRepo, id: number, body: string): Promise<void> {
@@ -343,12 +349,13 @@ type Reactions = { reactionGroups: { content: string; viewerHasReacted: boolean 
 type InputNode = Reactions & {
   id: string;
   url: string;
+  body: string;
   databaseId: number;
   updatedAt: string;
   viewerDidAuthor: boolean;
   author: { login: string } | null;
 };
-type CommentNode = InputNode & { body: string; editor: { login: string } | null };
+type CommentNode = InputNode & { editor: { login: string } | null };
 type ReviewNode = InputNode & { comments: Page<InputNode> };
 type SubjectNode = Reactions & {
   __typename: "Issue" | "PullRequest";
@@ -369,8 +376,8 @@ const hasEyes = (node: Reactions) =>
 
 const PAGE = "pageInfo { hasNextPage endCursor }";
 const INPUT =
-  "id databaseId url updatedAt viewerDidAuthor author { login } reactionGroups { content viewerHasReacted }";
-const COMMENTS = `${PAGE} nodes { ${INPUT} body editor { login } }`;
+  "id databaseId url body updatedAt viewerDidAuthor author { login } reactionGroups { content viewerHasReacted }";
+const COMMENTS = `${PAGE} nodes { ${INPUT} editor { login } }`;
 const REVIEWS = `${PAGE} nodes { ${INPUT} comments(first: 100) { ${PAGE} nodes { ${INPUT} } } }`;
 const SUBJECT =
   "id url state labels(first: 100) { nodes { name } } lastEditedAt editor { login } reactionGroups { content viewerHasReacted }";

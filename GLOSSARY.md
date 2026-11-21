@@ -42,8 +42,12 @@ A point where work stops until a human approves it: the plan before implementati
 _Avoid_: approval step, checkpoint
 
 **Intro comment**:
-The factory's first comment on a ticket or PR: it says the factory is following it, and holds the factory's memory of what it has seen.
+The factory's comment that says it is following a ticket or PR, and holds the factory's memory of what it has seen there.
 _Avoid_: status comment, bot comment
+
+**Reply**:
+The factory's comment that ends a run on a ticket or PR: the agent's answer, or a short line saying the run finished or couldn't.
+_Avoid_: status update, response
 
 **Human input**:
 A comment, review or edit to a ticket or PR by someone allowed to direct the factory there, including their tick in the factory's Agree box; never the factory's own words. Without it, the factory runs only a few times on a ticket before it stops and waits.

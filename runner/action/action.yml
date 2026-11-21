@@ -14,8 +14,9 @@ inputs:
     required: true
   prompt-args:
     description: >
-      A JSON object of extra {{KEY}} values for the prompt. REPO, NUMBER, KIND and CHANGES (the
-      human input since the last successful run, as a Markdown list) are always set.
+      A JSON object of extra {{KEY}} values for the prompt. REPO, NUMBER, KIND, CHANGES (the
+      human input since the last successful run, as a Markdown list) and REPLY_TAG (the hidden
+      line that marks the run's own replies) are always set.
     default: "{}"
   model:
     description: The Claude model.

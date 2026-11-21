@@ -369,3 +369,35 @@ test("a malformed event fails the run, naming what's wrong", async () => {
   assert.equal(exit.code, 1);
   assert.match(exit.output, /The event's kind must be ticket or pr, not 'issue'/);
 });
+
+test("input the marker has seen, as a redelivered comment, still trips the chain guard on a needs-human ticket", async () => {
+  ticket().labels.push("needs-human");
+  const comment = world.gh.comment(7, "ruben", "Seen already.");
+  const seen = {
+    body: null,
+    comments: { [String(comment.id)]: comment.updatedAt },
+    reviews: {},
+    reviewComments: {},
+  };
+  const state = {
+    v: 1,
+    input: seen,
+    handled: seen,
+    current: null,
+    started: null,
+    runs: { "comment-response": 3 },
+  };
+  world.gh.comment(
+    7,
+    BOT_LOGIN,
+    `🤖 ASF is following this ticket.\n\n<!-- asf-status ${JSON.stringify(state)} -->`,
+  );
+
+  const exit = await world.route({ number: 7, comment_id: comment.id });
+
+  assert.match(exit.output, /Stopped: comment-response on .*#7 after 3 runs without human input/);
+  assert.equal(world.gh.subject(7).labels.includes("needs-human"), true);
+  assert.deepEqual(world.gh.replies(7), [
+    "🤖 ASF paused after 3 runs without your input. Reply to continue.",
+  ]);
+});

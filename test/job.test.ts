@@ -250,7 +250,7 @@ test("the prompt gets REPO, NUMBER, KIND and the task's own arguments", async ()
 
   assert.equal(
     readFileSync(log, "utf8"),
-    "Work on ticket 7 in rubenterlingen/portfolio. Extra: x.\nChanges:\nNone.\n",
+    "Work on ticket 7 in rubenterlingen/portfolio. Extra: x.\nReply tag: <!-- asf-reply 9001 -->\nChanges:\nNone.\n",
   );
 });
 
@@ -534,7 +534,7 @@ test("on a PR the intro comment says this PR", async () => {
   assert.equal(world.gh.introComment(8)?.body.split("\n\n<!-- asf-status ")[0], INTRO.pr);
 });
 
-test("an old status comment stays where it is, and gets the intro text with its marker kept", async () => {
+test("a legacy status comment stays where it is, and gets the intro text with its marker kept", async () => {
   world.gh.addSubject(7, "ticket");
   const old = world.gh.comment(
     7,
@@ -570,4 +570,107 @@ test("a run that succeeds without a reply gets a short one from the cleanup, in 
     "🤖 ASF finished the smoke test.",
     "🤖 ASF finished review.",
   ]);
+});
+
+test("a failed marker write still lets the cleanup reply and take its 👀 off", async () => {
+  world.gh.addSubject(7, "ticket");
+  const input = world.gh.comment(7, "ruben", "Please add a page.", { eyes: true });
+  const job = world.job({ number: 7 });
+
+  await job.begin();
+  await job.run();
+  world.gh.failCommentEdits = true;
+  const end = await job.end();
+
+  assert.equal(end.code, 1, "the failed write fails the step");
+  assert.deepEqual(world.gh.replies(7), ["🤖 ASF finished implementing."]);
+  assert.deepEqual(input.reactions, []);
+  assert.deepEqual(world.gh.subject(7).labels, []);
+});
+
+test("a comment a human edits while the cleanup runs keeps its 👀", async () => {
+  world.gh.addSubject(7, "ticket");
+  const input = world.gh.comment(7, "ruben", "Plan a page.", { eyes: true });
+  const job = world.job({ number: 7, task: "plan", interruptible: true, claude: { reply: "Planned." } });
+
+  await job.begin();
+  await job.run();
+  world.gh.afterNextRead(() => {
+    world.gh.editComment(input, "ruben", "Plan a blue page.");
+  });
+  await job.end();
+
+  assert.deepEqual(input.reactions, [{ content: "EYES", by: BOT_LOGIN }]);
+});
+
+test("a newer run that begins while the cleanup reads keeps its marker, its 👀 and its reply", async () => {
+  world.gh.addSubject(7, "ticket");
+  const input = world.gh.comment(7, "ruben", "Plan a page.", { eyes: true });
+  const older = world.job({ number: 7, task: "plan", interruptible: true });
+  const newer = world.job({ number: 7, task: "plan", interruptible: true });
+
+  await older.begin();
+  await older.run();
+  world.gh.afterNextRead(async () => {
+    world.gh.comment(7, "ruben", "And a footer.", { eyes: true });
+    assert.equal((await newer.begin()).code, 0);
+  });
+  await older.end();
+
+  assert.deepEqual(marker(world.gh.introComment(7)?.body).current, { task: "plan", runId: newer.runId });
+  assert.deepEqual(world.gh.replies(7), []);
+  assert.deepEqual(input.reactions, [{ content: "EYES", by: BOT_LOGIN }]);
+});
+
+test("with its intro comment deleted, a run that a newer one took over still leaves it all to that one", async () => {
+  world.gh.addSubject(7, "ticket");
+  const input = world.gh.comment(7, "ruben", "Hello.", { eyes: true });
+  const older = world.job({ number: 7, task: "respond", interruptible: true });
+  const newer = world.job({ number: 7 });
+
+  await older.begin();
+  const subject = world.gh.subject(7);
+  subject.comments = subject.comments.filter((c) => !c.body.includes("asf-status"));
+  world.gh.comment(7, "ruben", "In between.");
+  await newer.begin();
+  await older.run();
+  const end = await older.end();
+
+  assert.equal(end.code, 0, end.output);
+  assert.deepEqual(world.gh.replies(7), []);
+  assert.deepEqual(input.reactions, [{ content: "EYES", by: BOT_LOGIN }]);
+});
+
+test("a reply from another run doesn't count as this run's: a work run that says nothing still gets one", async () => {
+  world.gh.addSubject(7, "ticket");
+  const respond = world.job({
+    number: 7,
+    task: "comment-response",
+    interruptible: true,
+    claude: { reply: "Starting the implementation." },
+  });
+  const implement = world.job({ number: 7 });
+
+  await respond.begin();
+  await implement.begin();
+  await respond.run();
+  await respond.end();
+  await implement.run();
+  await implement.end();
+
+  assert.deepEqual(world.gh.replies(7), ["Starting the implementation.", "🤖 ASF finished implementing."]);
+});
+
+test("a job cancelled before the agent started, because new input restarted it, posts nothing and keeps its 👀", async () => {
+  world.gh.addSubject(7, "ticket");
+  const first = world.gh.comment(7, "ruben", "Plan a page.", { eyes: true });
+  const job = world.job({ number: 7, task: "plan", interruptible: true });
+
+  await job.begin();
+  world.gh.comment(7, "ruben", "And a footer.", { eyes: true });
+  const end = await job.end();
+
+  assert.equal(end.code, 0, end.output);
+  assert.deepEqual(world.gh.replies(7), []);
+  assert.deepEqual(first.reactions, [{ content: "EYES", by: BOT_LOGIN }]);
 });

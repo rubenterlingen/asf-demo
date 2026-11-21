@@ -2,7 +2,7 @@
 // before the agent, end() after it.
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
-import type { GitHub, SubjectView } from "./github.ts";
+import { GitHubError, type GitHub, type SubjectView } from "./github.ts";
 import {
   eyesOnSeen,
   finishRun,
@@ -31,9 +31,10 @@ export type State = {
   introCommentId: number;
   input: Seen;
   changes: Change[];
-  /** The App's replies when the run began: one that isn't among them is the run's own. */
-  appPosts: string[];
 };
+
+/** The hidden line the agent ends each reply with, so the cleanup knows the run replied. */
+export const replyTag = (runId: string): string => `<!-- asf-reply ${runId} -->`;
 
 export async function readState(stateFile: string): Promise<State | undefined> {
   return existsSync(stateFile) ? (JSON.parse(await readFile(stateFile, "utf8")) as State) : undefined;
@@ -58,10 +59,38 @@ export async function begin(run: Run, gh: GitHub, view: SubjectView, stateFile: 
   } else {
     introCommentId = await gh.createComment(run.subject, body);
   }
-  const state: State = { kind: view.kind, introCommentId, input, changes, appPosts: view.appPosts };
+  const state: State = { kind: view.kind, introCommentId, input, changes };
   await writeFile(stateFile, JSON.stringify(state));
 
   if (!run.interruptible) await gh.addLabel(run.subject, WORKING);
+}
+
+/**
+ * Ends the run in the intro comment's marker, read afresh right before the write so a newer run's
+ * begin isn't overwritten. Returns who owns the subject now: a newer run handles the same input, so
+ * the 👀 stay for it, and it replies.
+ */
+async function finishMarker(
+  run: Run,
+  gh: GitHub,
+  state: State,
+  result: Result | undefined,
+  view: SubjectView | undefined,
+): Promise<"this run" | "a newer run"> {
+  const text = await gh.readComment(run.subject.repo, state.introCommentId).catch((error: unknown) => {
+    if (error instanceof GitHubError && error.status === 404) return undefined;
+    throw error;
+  });
+  // A human deleted the intro comment. Only a newer run's begin posts another.
+  if (text === undefined) return view?.intro ? "a newer run" : "this run";
+  const marker = finishRun(parseMarker(text), {
+    runId: run.runId,
+    succeeded: result === "success",
+    input: state.input,
+  });
+  if (!marker) return "a newer run";
+  await gh.updateComment(run.subject.repo, state.introCommentId, renderIntro(introText(state.kind), marker));
+  return "this run";
 }
 
 /** The cleanup's reply, for a run that failed or stopped, or ended without one of its own. */
@@ -106,30 +135,24 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
     !run.interruptible &&
     (await attempt(async () => (await gh.labels(run.subject)).includes(INPUT_PENDING), false));
 
-  await attempt(async () => {
-    const view = await gh.readSubject(run.subject);
-    // A human may have deleted the intro comment: the next run posts a new one.
-    const intro = view.intro?.id === state.introCommentId ? view.intro : undefined;
-    if (intro) {
-      const marker = finishRun(parseMarker(intro.body), {
-        runId: run.runId,
-        succeeded: result === "success",
-        input: state.input,
-      });
-      // A run that started after this one (a work run cancels a comment response) owns the subject
-      // now: it handles the same input, so the 👀 stay, and it replies.
-      if (!marker) return;
-      await gh.updateComment(run.subject.repo, intro.id, renderIntro(introText(state.kind), marker));
-    }
-    // New input restarted the run: the next run handles it all, and replies.
-    if (result === "cancelled" && hasNewInput(state.input, view.snapshot)) return;
-
-    const replied = view.appPosts.some((nodeId) => !state.appPosts.includes(nodeId));
-    if (result !== "success" || !replied)
+  const view = await attempt(() => gh.readSubject(run.subject));
+  // On an error, the run still replies and takes its 👀 off: better twice than never.
+  const owner = await attempt(() => finishMarker(run, gh, state, result, view), "this run");
+  // New input restarted the run, before or during the agent: the next run handles it all, and replies.
+  const restarted =
+    result !== "success" && result !== "failed" && view && hasNewInput(state.input, view.snapshot);
+  if (owner === "this run" && !restarted) {
+    const replied = view?.replies.some((body) => body.includes(replyTag(run.runId)));
+    // Without the subject, only a run that failed or stopped is sure to need the cleanup's reply.
+    if (result !== "success" || (view && !replied)) {
       await attempt(() => gh.createComment(run.subject, fallbackReply(run.task, result)));
-    // 👀 means working on it. What came in or changed during the run keeps its 👀 for the next one.
-    for (const nodeId of eyesOnSeen(state.input, view.snapshot)) await attempt(() => gh.removeEyes(nodeId));
-  });
+    }
+    await attempt(async () => {
+      // 👀 means working on it. Read again just before, so input a human changed since keeps its 👀.
+      const now = await gh.readSubject(run.subject);
+      for (const nodeId of eyesOnSeen(state.input, now.snapshot)) await attempt(() => gh.removeEyes(nodeId));
+    });
+  }
 
   if (!run.interruptible) await attempt(() => gh.removeLabel(run.subject, WORKING));
   if (pending) {

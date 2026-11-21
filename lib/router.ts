@@ -34,6 +34,8 @@ export async function route(event: Event, router: RouterContext): Promise<string
 
   const input = isInputEvent(event);
   const fromApp = event.actor === router.appLogin;
+  // Human input lifts needs-human: from here on, the subject no longer waits.
+  const waitsForHuman = view.labels.includes(NEEDS_HUMAN) && !input;
   if (input && view.labels.includes(NEEDS_HUMAN)) await target.removeLabel(event.subject, NEEDS_HUMAN);
   const marker = parseMarker(view.intro?.body);
 
@@ -54,7 +56,7 @@ export async function route(event: Event, router: RouterContext): Promise<string
   const runs = marker.runs[task] ?? 0;
   if (runs >= CHAIN_LIMIT && !hasNewInput(marker.input, view.snapshot)) {
     // Paused once: needs-human holds back the App's events until a human writes.
-    if (!view.labels.includes(NEEDS_HUMAN)) {
+    if (!waitsForHuman) {
       await target.addLabel(event.subject, NEEDS_HUMAN);
       await target.createComment(
         event.subject,

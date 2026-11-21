@@ -90,6 +90,11 @@ export class FakeGitHub {
   url = "";
   /** Makes every 👀 fail, as when GitHub's API errors. */
   failEyes = false;
+  /** Makes every comment edit fail, as when GitHub's API errors. */
+  failCommentEdits = false;
+  /** Runs once, after the next subject read was answered from the state before it. */
+  private afterRead: (() => Promise<void> | void) | undefined;
+  private firedRead: (() => Promise<void> | void) | undefined;
 
   private nextId = 1000;
   private clock = Date.parse("2026-11-20T10:00:00Z");
@@ -182,16 +187,21 @@ export class FakeGitHub {
     comment.updatedAt = this.now();
   }
 
+  /** Runs `hook` once, right after the next subject read: what it changes, that read doesn't see. */
+  afterNextRead(hook: () => Promise<void> | void): void {
+    this.afterRead = hook;
+  }
+
   /** Expires every installation token handed out so far, as an hour passing would. */
   expireTokens(): void {
     for (const token of this.tokens.keys()) this.tokens.set(token, false);
   }
 
-  /** The App's comments on a subject other than its intro comment: its replies. */
+  /** The App's comments on a subject other than its intro comment, without their reply tags: its replies. */
   replies(number: number): string[] {
     return this.subject(number)
       .comments.filter((c) => c.author === BOT_LOGIN && !c.body.includes("asf-status"))
-      .map((c) => c.body);
+      .map((c) => c.body.replace(/\n\n<!-- asf-reply \S+ -->$/, ""));
   }
 
   introComment(number: number): Comment | undefined {
@@ -244,6 +254,9 @@ export class FakeGitHub {
     } else {
       reply = { status: 401, body: { message: "Bad credentials" } };
     }
+    const hook = this.firedRead;
+    this.firedRead = undefined;
+    if (hook) await hook();
     send(res, reply.status, reply.body);
   }
 
@@ -313,6 +326,7 @@ export class FakeGitHub {
           subject.comments = subject.comments.filter((c) => c !== comment);
         return { status: 204 };
       }
+      if (method === "PATCH" && this.failCommentEdits) return { status: 500, body: { message: "Boom" } };
       if (method === "PATCH") {
         comment.body = (body as { body: string }).body;
         comment.updatedAt = this.now();
@@ -421,6 +435,8 @@ export class FakeGitHub {
 
     switch (operation) {
       case "AsfSubject": {
+        this.firedRead = this.afterRead;
+        this.afterRead = undefined;
         const subject = this.subjects.get(variables.number as number);
         return { data: { repository: { issueOrPullRequest: subject ? view.subject(subject) : null } } };
       }
@@ -494,6 +510,7 @@ class GraphView {
   input = (c: Comment) => ({
     id: c.nodeId,
     databaseId: c.id,
+    body: c.body,
     url: c.url,
     updatedAt: c.updatedAt,
     viewerDidAuthor: c.author === this.viewer,

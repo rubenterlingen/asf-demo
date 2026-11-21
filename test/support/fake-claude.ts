@@ -13,7 +13,7 @@ export type Scenario = {
   hangAfter?: string;
   /** Append the prompt it received to this file. */
   promptLog?: string;
-  /** Post this comment on the run's ticket or PR, with the run's GH_TOKEN. */
+  /** Post this comment on the run's ticket or PR, with the run's GH_TOKEN, and the reply tag its prompt gives. */
   reply?: string;
 };
 
@@ -52,7 +52,9 @@ if (scenario.reply) {
   const response = await fetch(url, {
     method: "POST",
     headers: { authorization: `Bearer ${GH_TOKEN ?? ""}` },
-    body: JSON.stringify({ body: scenario.reply }),
+    body: JSON.stringify({
+      body: [scenario.reply, /<!-- asf-reply \S+ -->/.exec(prompt)?.[0]].filter(Boolean).join("\n\n"),
+    }),
   });
   if (!response.ok) throw new Error(`The reply failed: ${String(response.status)}`);
   say("Replied.");
