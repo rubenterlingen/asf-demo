@@ -17,7 +17,7 @@ Your replies end the run: post them after every other change, and end each with 
    - A small change, one commit to at most 3 files that changes only what the comment points at: make it, commit, push to this branch, and draft a reply saying what changed.
    - Another implementation round, a change that needs a new test, changes behaviour elsewhere, or touches more than 3 files: hand off to implement. Draft "Handing this to implement on #<n>." and note `agent:implement` for ticket `<n>`.
    - A comment that questions the plan itself: hand off to plan. Draft "Handing this to plan on #<n>." and note `agent:plan` for ticket `<n>`.
-   - A request to try again, when my latest reply here says I couldn't finish reviewing this: restart the review. Draft "Starting the review again." and note `agent:review` for this PR.
+   - A request to try again, when my latest reply here is a failed review's: its hidden tag at the end reads `failed task=review` (`gh api repos/{{REPO}}/issues/{{NUMBER}}/comments --jq 'map(select(.user.type == "Bot")) | last | .body'` shows it raw). Restart the review: draft "Starting the review again." and note `agent:review` for this PR.
 
    On a ticket:
    - A clear request to plan, grill or refine: hand off to plan. Draft "Starting a plan." and note `agent:plan` for this ticket.

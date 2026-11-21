@@ -704,7 +704,10 @@ test("comment response runs its own prompt on a PR, with the input it answers, a
   assert.match(run.output, /never emitted the completion signal \(3 iterations\)/);
   const prompt = readFileSync(log, "utf8");
   assert.match(prompt, /^You're answering human input on pr #8 in rubenterlingen\/portfolio/);
-  assert.match(prompt, /couldn't finish reviewing this: restart the review.*note `agent:review` for this PR/);
+  assert.match(
+    prompt,
+    /a failed review's: its hidden tag at the end reads `failed task=review`.*note `agent:review` for this PR/,
+  );
   assert.match(prompt, new RegExp(`- new comment: ${comment.url}\n`));
   assert.doesNotMatch(prompt, /\{\{/);
 });

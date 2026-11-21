@@ -38,7 +38,7 @@ End your reply with `{{REPLY_TAG}}`.
 
    This step is done when you can name your pick and its reason in one sentence.
 
-3. Before you reply, see whether a review is at work. The tasks Actions had at work on this PR when you started: {{RUNNING}} With `review` among them, your review pick is **Running**. The `agent:review` label alone proves nothing: it stays on the PR after a review ends. Note whether the PR has `agent:review` now: `gh issue view {{NUMBER}} --json labels`.
+3. Before you reply, see whether a review is at work. The tasks Actions had at work on this PR when you started: {{RUNNING}} With `review` among them, your review pick is **Running**. Only Actions knows: the `agent:review` label stays on the PR after a review ends. This step is done when you know whether your review pick is Running.
 4. Reply on the PR with one comment, `gh issue comment {{NUMBER}} --body-file <file>`, made of the sentences for your pick, in this order:
    - Comment response: "I'll answer the open comments: <reason>."
    - Review: "I'll review this PR: <reason>."
@@ -49,5 +49,5 @@ End your reply with `{{REPLY_TAG}}`.
 
 5. Start your pick, one command per label, after `gh issue edit {{NUMBER}} --remove-label needs-human`. Nothing and Running add no label.
    - Comment response: `gh issue edit {{NUMBER}} --add-label agent:input-pending`. This run's end hands it on.
-   - Review: read the labels once more, `gh issue view {{NUMBER}} --json labels`. When `agent:review` appeared since step 3, a review started after your reply: leave it. When it was there in step 3 already, remove it first, `gh issue edit {{NUMBER}} --remove-label agent:review`, because adding the label is what starts the review. Then `gh issue edit {{NUMBER}} --add-label agent:review`.
+   - Review: `gh issue edit {{NUMBER}} --remove-label agent:review`, then `gh issue edit {{NUMBER}} --add-label agent:review`, because adding the label is what starts the review. A review that started since step 3 keeps going: the label starts one only while none is at work.
 6. Print <promise>COMPLETE</promise> on a line of its own.
