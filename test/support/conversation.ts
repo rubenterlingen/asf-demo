@@ -9,7 +9,7 @@ import { join, resolve } from "node:path";
 import { receive, type ReceiverConfig } from "../../lib/receiver.ts";
 import { readTag } from "../../lib/reply.ts";
 import type { Scenario } from "./fake-claude.ts";
-import { APP_KEYS, ASF_REPO, BOT_LOGIN, CLIENT_ID, INSTALLATION_ID, type Comment } from "./fake-github.ts";
+import { APP_KEYS, ASF_REPO, CLIENT_ID, INSTALLATION_ID, type Comment } from "./fake-github.ts";
 import { REPO, type Payload, type World } from "./world.ts";
 
 const SECRET = "conversation-secret";
