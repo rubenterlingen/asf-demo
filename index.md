@@ -25,7 +25,8 @@ Memory of the chief-of-staff session for ASF (`rubenterlingen/asf-demo`). Every 
 - [decision-pr-comment-kinds](decision-pr-comment-kinds.md): answer, small change, implement or plan.
 - [decision-layout](decision-layout.md): `lib/`, `runner/`, `web/`.
 - [decision-copilot](decision-copilot.md): Copilot CLI as the agent.
-- [decision-status-comment](decision-status-comment.md): the agent's voice, at the bottom, no run link.
+- [decision-status-comment](decision-status-comment.md): the agent's voice, at the bottom, no run link. Superseded by [decision-intro-comment](decision-intro-comment.md).
+- [decision-intro-comment](decision-intro-comment.md): intro comment, 👀 while working, a reply per run.
 
 ## Traps
 - [traps-github](traps-github.md): GitHub behaviours that cost us time.
