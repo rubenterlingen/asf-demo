@@ -50,7 +50,7 @@ A point where work stops until a human approves it: the plan before implementati
 _Avoid_: approval step, checkpoint
 
 **Reply**:
-The factory's comment, or a review's summary, that ends a run on a ticket or PR: the agent's answer, or a short line saying the run finished or couldn't. Its hidden tag is how the factory remembers what it has handled there.
+The factory's comment, or a review's summary, that ends a run on a ticket or PR: the agent's answer, or a short line saying the run finished or couldn't. Its hidden tag is how the factory remembers what it has handled there; a review's reply handles no input.
 _Avoid_: status update, response, status comment, intro comment
 
 **Working comment**:
@@ -66,8 +66,12 @@ The part of ASF that receives every event from a target repo and either starts t
 _Avoid_: dispatcher
 
 **Chain guard**:
-The limit on how often the factory runs on a subject without human input in between. When it trips, the subject waits for a human.
+The limit on how often the factory runs on a subject without human input, or on a PR a human's push, in between. Retries count. When it trips, the subject waits for a human.
 _Avoid_: loop guard, run limit
+
+**Retry**:
+A new run of the same task that the factory starts itself when a run fails or runs out of time, until the chain guard stops it. Only the last one replies.
+_Avoid_: re-run (a re-run is started by hand on Actions)
 
 **Comment response**:
 The task that answers human input on a ticket or PR.
@@ -82,7 +86,7 @@ The endpoint where GitHub sends the App's events, which acknowledges human input
 _Avoid_: webhook server, listener
 
 **Interruptible task**:
-A task that new human input restarts; a review is restarted by a new push instead. Input for a task that isn't interruptible waits until its run ends.
+A task whose newer run replaces the one in progress: new human input restarts it, or for a review a new push. Input for a task that isn't interruptible waits until its run ends.
 
 **Retro**:
 Looking back at agent sessions or PRs to turn recurring mistakes and review comments into coding rules, glossary terms or automated checks, so each comment is made only once. Done by hand or by the retro task.
