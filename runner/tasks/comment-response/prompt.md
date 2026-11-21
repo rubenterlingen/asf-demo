@@ -12,6 +12,7 @@ Your replies end the run: post them after every other change, and end each with 
 2. Decide what each entry of the list needs, and draft the replies. This step is done when every entry has its decision.
 
    On a PR, whose ticket is `<n>` from its branch `agent/<n>`:
+   - A reply that names findings of my latest review by number, as "fix 1 and 3": each finding it names is a change request: a small change or another implementation round, as below.
    - A question: draft an answer.
    - A small change, one commit to at most 3 files that changes only what the comment points at: make it, commit, push to this branch, and draft a reply saying what changed.
    - Another implementation round, a change that needs a new test, changes behaviour elsewhere, or touches more than 3 files: hand off to implement. Draft "Handing this to implement on #<n>." and note `agent:implement` for ticket `<n>`.

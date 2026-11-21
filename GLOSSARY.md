@@ -38,15 +38,19 @@ _Avoid_: spec, refinement
 The task that grills in the ticket tracker and writes the plan.
 
 **Triage**:
-The task that decides what a ticket needs next, a plan or an implementation, tells the people on it why, and starts it.
+The task that decides what a ticket or PR needs next, tells the people on it why, and starts it: a plan or an implementation for a ticket; a comment response, a review, both or nothing for a PR.
 _Avoid_: diagnose
+
+**Review**:
+The task that checks a PR against its repo's standards and its ticket's plan, and leaves its findings for a human to act on. A human's review of a PR is human input.
+_Avoid_: code check, audit
 
 **Human gate**:
 A point where work stops until a human approves it: the plan before implementation, and the PR before merge.
 _Avoid_: approval step, checkpoint
 
 **Reply**:
-The factory's comment that ends a run on a ticket or PR: the agent's answer, or a short line saying the run finished or couldn't. Its hidden tag is how the factory remembers what it has handled there.
+The factory's comment, or a review's summary, that ends a run on a ticket or PR: the agent's answer, or a short line saying the run finished or couldn't. Its hidden tag is how the factory remembers what it has handled there.
 _Avoid_: status update, response, status comment, intro comment
 
 **Working comment**:
@@ -78,7 +82,7 @@ The endpoint where GitHub sends the App's events, which acknowledges human input
 _Avoid_: webhook server, listener
 
 **Interruptible task**:
-A task that new human input restarts. Input for a task that isn't interruptible waits until its run ends.
+A task that new human input restarts; a review is restarted by a new push instead. Input for a task that isn't interruptible waits until its run ends.
 
 **Retro**:
 Looking back at agent sessions or PRs to turn recurring mistakes and review comments into coding rules, glossary terms or automated checks, so each comment is made only once. Done by hand or by the retro task.
