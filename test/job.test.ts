@@ -22,7 +22,7 @@ const marker = (body: string | undefined) =>
     current: unknown;
   };
 
-test("a ticket run works on agent/<n>, reports done and marks the input it handled", async () => {
+test("a ticket run works on agent/<n>, reports done and leaves 👀 on the input it handled", async () => {
   world.gh.addSubject(7, "ticket");
   const input = world.gh.comment(7, "ruben", "Please add a page.", { eyes: true });
   const job = world.job({ number: 7, claude: { commit: { file: "page.md", content: "A page" } } });
@@ -49,7 +49,7 @@ test("a ticket run works on agent/<n>, reports done and marks the input it handl
   );
   assert.deepEqual(marker(status?.body).runs, { implement: 1 });
   assert.equal(marker(status?.body).current, null);
-  assert.deepEqual(input.reactions, [{ content: "ROCKET", by: BOT_LOGIN }]);
+  assert.deepEqual(input.reactions, [{ content: "EYES", by: BOT_LOGIN }], "👀 stays: no 🚀");
   assert.deepEqual(world.gh.subject(7).labels, []);
   assert.match(job.uploadedLog() ?? "", /Agent signaled completion/);
   assert.equal(existsSync(join(job.home, ".claude/skills/grilling/SKILL.md")), true);
@@ -154,7 +154,7 @@ test("runs add up per task until human input resets them", async () => {
   assert.deepEqual(await runs(), { implement: 1 });
   world.gh.editBody(7, "ruben", { eyes: true });
   assert.deepEqual(await runs(), { implement: 1 });
-  assert.deepEqual(world.gh.subject(7).reactions, [{ content: "ROCKET", by: BOT_LOGIN }]);
+  assert.deepEqual(world.gh.subject(7).reactions, [{ content: "EYES", by: BOT_LOGIN }]);
 });
 
 test("a review on a PR is human input too", async () => {
@@ -166,7 +166,7 @@ test("a review on a PR is human input too", async () => {
   await world.job({ number: 8 }).all();
 
   assert.deepEqual(marker(world.gh.statusComment(8)?.body).runs, { implement: 1 });
-  assert.deepEqual(review.reactions, [{ content: "ROCKET", by: BOT_LOGIN }]);
+  assert.deepEqual(review.reactions, [{ content: "EYES", by: BOT_LOGIN }]);
 });
 
 test("an interruptible run sets no agent:working and leaves pending input to the router", async () => {
@@ -273,16 +273,36 @@ test("begin refuses an interruptible that isn't true or false", async () => {
   assert.equal(world.gh.statusComment(7), undefined);
 });
 
-test("input a failed run picked up gets 🚀 from the next run that succeeds", async () => {
+test("input a failed run picked up is in CHANGES again for the next run, which handles it", async () => {
   world.gh.addSubject(7, "ticket");
   const input = world.gh.comment(7, "ruben", "Please add a page.", { eyes: true });
+  const log = `${world.dir}/prompts.txt`;
 
   await world.job({ number: 7, claude: { complete: false } }).all();
-  assert.deepEqual(input.reactions, [{ content: "EYES", by: BOT_LOGIN }]);
-  await world.job({ number: 7 }).all();
+  await world.job({ number: 7, claude: { promptLog: log } }).all();
+  await world.job({ number: 7, claude: { promptLog: log } }).all();
 
-  assert.deepEqual(input.reactions, [{ content: "ROCKET", by: BOT_LOGIN }]);
-  assert.deepEqual(marker(world.gh.statusComment(7)?.body).runs, { implement: 2 });
+  const prompts = readFileSync(log, "utf8");
+  assert.match(prompts, new RegExp(`- new comment: ${input.url}\n`));
+  assert.match(prompts, /None\./, "the run after the success has nothing new");
+  assert.deepEqual(input.reactions, [{ content: "EYES", by: BOT_LOGIN }]);
+  assert.deepEqual(marker(world.gh.statusComment(7)?.body).runs, { implement: 3 });
+});
+
+test("begin and the cleanup need no node_modules, so they run before the install and after a failed one", async () => {
+  world.gh.addSubject(7, "ticket");
+  const job = world.job({ number: 7, uninstalled: true });
+
+  const begin = await job.begin();
+  assert.equal(begin.code, 0, begin.output);
+  assert.match(world.gh.statusComment(7)?.body ?? "", /^🤖 ASF is implementing this ticket…/);
+  assert.equal(existsSync(join(job.home, ".claude/skills/grilling/SKILL.md")), true);
+  assert.match((await job.run()).output, /Cannot find package '@ai-hero\/sandcastle'/, "nothing installed");
+  const end = await job.end();
+
+  assert.equal(end.code, 0, end.output);
+  assert.match(world.gh.statusComment(7)?.body ?? "", /^🤖 ASF stopped implementing this ticket\./);
+  assert.deepEqual(world.gh.subject(7).labels, []);
 });
 
 test("the cleanup creates its own token, so it still works once the run's token expired", async () => {
@@ -322,8 +342,8 @@ test("past 100 comments, reviews and review comments, all input and the one stat
   const statusComments = world.gh.subject(8).comments.filter((c) => c.author === BOT_LOGIN);
   assert.equal(statusComments.length, 1);
   assert.deepEqual(marker(statusComments[0]?.body).runs, { implement: 1 });
-  assert.deepEqual(comments.at(-1)?.reactions, [{ content: "ROCKET", by: BOT_LOGIN }]);
-  assert.deepEqual(lastReviewComment.reactions, [{ content: "ROCKET", by: BOT_LOGIN }]);
+  assert.deepEqual(comments.at(-1)?.reactions, [{ content: "EYES", by: BOT_LOGIN }]);
+  assert.deepEqual(lastReviewComment.reactions, [{ content: "EYES", by: BOT_LOGIN }]);
 });
 
 test("implement runs its own prompt on a ticket, with 5 iterations, as a task that isn't interruptible", async () => {
@@ -390,13 +410,13 @@ test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptib
   assert.doesNotMatch(prompt, /\{\{/);
 });
 
-test("👀 on the subject itself gets 🚀 once a run succeeds", async () => {
+test("👀 on the subject itself stays once a run succeeds", async () => {
   const subject = world.gh.addSubject(7, "ticket");
   subject.reactions.push({ content: "EYES", by: BOT_LOGIN });
 
   await world.job({ number: 7 }).all();
 
-  assert.deepEqual(subject.reactions, [{ content: "ROCKET", by: BOT_LOGIN }]);
+  assert.deepEqual(subject.reactions, [{ content: "EYES", by: BOT_LOGIN }]);
 });
 
 test("an App comment with 👍 Agree ticked by a human is input: in CHANGES, and the run count resets", async () => {

@@ -78,22 +78,53 @@ function appJwt(clientId: string, privateKey: string): string {
   return `${unsigned}.${signature}`;
 }
 
-/** Creates an installation token for one target repo, and connects with it. */
+/** The App's slug per API and App: it never changes, so a warm receiver asks for it once. */
+const slugs = new Map<string, Promise<string>>();
+
+function appSlug(app: ReturnType<typeof api>, apiUrl: string, clientId: string): Promise<string> {
+  const key = `${apiUrl} ${clientId}`;
+  let slug = slugs.get(key);
+  if (!slug) {
+    slug = app.call<{ slug: string }>("GET", "/app").then((r) => r.slug);
+    slug.catch(() => slugs.delete(key));
+    slugs.set(key, slug);
+  }
+  return slug;
+}
+
+/**
+ * Creates an installation token for one target repo, and connects with it. A webhook delivery
+ * names its installation; without it, the repo's installation is looked up.
+ */
 export async function connectAsApp(options: {
   apiUrl: string;
   clientId: string;
   privateKey: string;
   repo: TargetRepo;
+  installationId?: number;
 }): Promise<{ gh: GitHub; token: string; login: string }> {
   const app = api(options.apiUrl, appJwt(options.clientId, options.privateKey));
-  const { slug } = await app.call<{ slug: string }>("GET", "/app");
-  const installation = await app.call<{ id: number }>("GET", `/repos/${repoPath(options.repo)}/installation`);
-  const { token } = await app.call<{ token: string }>(
-    "POST",
-    `/app/installations/${String(installation.id)}/access_tokens`,
-    { repositories: [options.repo.name] },
-  );
-  return { gh: connect({ apiUrl: options.apiUrl, token }), token, login: appLogin(slug) };
+  const mint = async () => {
+    const id =
+      options.installationId ??
+      (await app.call<{ id: number }>("GET", `/repos/${repoPath(options.repo)}/installation`)).id;
+    return app.call<{ token: string }>("POST", `/app/installations/${String(id)}/access_tokens`, {
+      repositories: [options.repo.name],
+    });
+  };
+  const [slug, minted] = await Promise.allSettled([appSlug(app, options.apiUrl, options.clientId), mint()]);
+  if (slug.status === "rejected") {
+    // Revoked here, as the caller never gets the token.
+    if (minted.status === "fulfilled") {
+      await connect({ apiUrl: options.apiUrl, token: minted.value.token })
+        .revokeToken()
+        .catch(() => undefined);
+    }
+    throw slug.reason;
+  }
+  if (minted.status === "rejected") throw minted.reason;
+  const { token } = minted.value;
+  return { gh: connect({ apiUrl: options.apiUrl, token }), token, login: appLogin(slug.value) };
 }
 
 export type GitHub = ReturnType<typeof connect>;
@@ -270,11 +301,6 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       await graphql(EYES_MUTATION, { id: nodeId });
     },
 
-    /** Replaces the App's 👀 on a comment, review or subject with 🚀. */
-    async swapEyesForRocket(nodeId: string): Promise<void> {
-      await graphql(SWAP_MUTATION, { id: nodeId });
-    },
-
     async dispatch(repo: string, eventType: string, payload: Record<string, unknown>): Promise<void> {
       await call("POST", `/repos/${repo}/dispatches`, { event_type: eventType, client_payload: payload });
     },
@@ -376,9 +402,4 @@ const MORE_REVIEW_COMMENTS = `query AsfMoreReviewComments($id: ID!, $after: Stri
 
 const EYES_MUTATION = `mutation AsfAddEyes($id: ID!) {
   addReaction(input: { subjectId: $id, content: EYES }) { clientMutationId }
-}`;
-
-const SWAP_MUTATION = `mutation AsfSwapReaction($id: ID!) {
-  removeReaction(input: { subjectId: $id, content: EYES }) { clientMutationId }
-  addReaction(input: { subjectId: $id, content: ROCKET }) { clientMutationId }
 }`;

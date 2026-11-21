@@ -41,6 +41,7 @@ type Webhook = {
   label?: { name: string };
   comment?: { id: number };
   review?: { id: number };
+  installation?: { id: number };
 };
 
 const SUBJECT_EVENTS = new Set([
@@ -58,28 +59,69 @@ export async function receive(request: Request, config: ReceiverConfig): Promise
     return reply(401, "Refused: the signature doesn't match.");
   }
   const name = request.headers.get("x-github-event") ?? "";
-  const payload = toPayload(name, JSON.parse(body) as Webhook);
+  const webhook = JSON.parse(body) as Webhook;
+  const payload = toPayload(name, webhook);
   if (!payload) return reply(200, `Ignored: ${name} isn't about a ticket or PR.`);
 
   const event = parseEvent(JSON.stringify(payload));
+  const timer = stopwatch();
   const credentials = { apiUrl: config.apiUrl, clientId: config.clientId, privateKey: config.privateKey };
-  const inTarget = await connectAsApp({ ...credentials, repo: event.subject.repo });
-  try {
-    const view = await inTarget.gh.readSubject(event.subject);
-    const rejected = await rejection(event, view, inTarget.gh, inTarget.login);
-    if (rejected) return reply(200, rejected);
-    await acknowledge(event, view, inTarget.gh, inTarget.login);
-  } finally {
-    await inTarget.gh.revokeToken();
-  }
+  // asf-demo's token is made alongside the checks, so the dispatch needn't wait for it after 👀.
+  // An ignored event pays for minting and revoking it: one call each, off the 👀 path.
+  const inAsf = timer.time("connect-asf", () =>
+    connectAsApp({ ...credentials, repo: parseRepo(config.asfRepo) }),
+  );
+  // Its failure surfaces in the dispatch; an ignored event never awaits it, except to revoke.
+  inAsf.catch(() => undefined);
+  const inTarget = timer.time("connect", () =>
+    connectAsApp({ ...credentials, repo: event.subject.repo, installationId: webhook.installation?.id }),
+  );
 
-  const inAsf = await connectAsApp({ ...credentials, repo: parseRepo(config.asfRepo) });
+  let text = `Failed: ${name} ${event.action ?? ""} on ${describeSubject(event.subject)}.`;
   try {
-    await inAsf.gh.dispatch(config.asfRepo, "asf", payload);
+    const { gh, login } = await inTarget;
+    const view = await timer.time("read", () => gh.readSubject(event.subject));
+    const rejected = await timer.time("check", () => rejection(event, view, gh, login));
+    if (rejected) {
+      text = rejected;
+    } else {
+      const [eyes, dispatch] = await Promise.allSettled([
+        timer.time("eyes", () => acknowledge(event, view, gh, login)),
+        timer.time("dispatch", async () => (await inAsf).gh.dispatch(config.asfRepo, "asf", payload)),
+      ]);
+      if (dispatch.status === "rejected") throw dispatch.reason;
+      // Once the dispatch is out, the delivery succeeded: failing it would let a redelivery start a
+      // second run. A missing 👀 only shows in the log.
+      text = `Forwarded: ${name} ${event.action ?? ""} on ${describeSubject(event.subject)}.`;
+      if (eyes.status === "rejected") text += ` 👀 failed: ${String(eyes.reason)}`;
+    }
   } finally {
-    await inAsf.gh.revokeToken();
+    await timer.time("revoke", () =>
+      Promise.allSettled([inTarget, inAsf].map(async (connection) => (await connection).gh.revokeToken())),
+    );
+    // In finally, so a failed delivery's timings reach the log too.
+    console.log(`${text} ${timer.total()}`);
   }
-  return reply(200, `Forwarded: ${name} ${event.action ?? ""} on ${describeSubject(event.subject)}.`);
+  return reply(200, text, { "server-timing": timer.total() });
+}
+
+/** How long each step of a delivery took, as a Server-Timing header: also in the log, for Vercel. */
+function stopwatch() {
+  const started = performance.now();
+  const steps: string[] = [];
+  const entry = (name: string, since: number) =>
+    `${name};dur=${String(Math.round(performance.now() - since))}`;
+  return {
+    async time<T>(name: string, work: () => Promise<T>): Promise<T> {
+      const start = performance.now();
+      try {
+        return await work();
+      } finally {
+        steps.push(entry(name, start));
+      }
+    },
+    total: () => [...steps, entry("total", started)].join(", "),
+  };
 }
 
 /** Whether `header` is GitHub's HMAC-SHA256 of the raw body, compared in constant time. */
@@ -106,4 +148,5 @@ function toPayload(name: string, webhook: Webhook): Record<string, unknown> | nu
   };
 }
 
-const reply = (status: number, text: string) => new Response(text, { status });
+const reply = (status: number, text: string, headers: Record<string, string> = {}) =>
+  new Response(text, { status, headers });

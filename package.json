@@ -2,6 +2,10 @@
   "name": "asf-demo",
   "private": true,
   "type": "module",
+  "workspaces": [
+    "runner/agents/claude",
+    "runner/agents/copilot"
+  ],
   "engines": {
     "node": ">=22.18"
   },
@@ -14,9 +18,7 @@
   },
   "dependencies": {
     "@actions/artifact": "6.3.1",
-    "@ai-hero/sandcastle": "0.14.0",
-    "@anthropic-ai/claude-code": "2.1.329",
-    "@github/copilot": "1.0.114"
+    "@ai-hero/sandcastle": "0.14.0"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

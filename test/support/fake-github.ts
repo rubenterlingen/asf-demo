@@ -23,6 +23,7 @@ export const APP_SLUG = "asf-demo";
 export const BOT_LOGIN = `${APP_SLUG}[bot]`;
 export const BOT_ID = 4242;
 
+/** ROCKET only on input that older runs handled: the App no longer adds it. */
 type Reaction = { content: "EYES" | "ROCKET"; by: string };
 
 export type Comment = {
@@ -79,12 +80,16 @@ export class FakeGitHub {
   readonly dispatches: Dispatch[] = [];
   /** The writes made, in order, as `<what> <target>`: for checking what happened before what. */
   readonly writes: string[] = [];
+  /** The calls made as the App itself, with a JWT, as `<method> <path>`. */
+  readonly appCalls: string[] = [];
   /** The repos each installation token was made for, by name. */
   private readonly tokenRepos = new Map<string, string[]>();
   readonly workflowRuns: WorkflowRun[] = [];
   /** Installation tokens the fake handed out; `false` once expired or revoked. */
   readonly tokens = new Map<string, boolean>();
   url = "";
+  /** Makes every 👀 fail, as when GitHub's API errors. */
+  failEyes = false;
 
   private nextId = 1000;
   private clock = Date.parse("2026-11-20T10:00:00Z");
@@ -237,6 +242,7 @@ export class FakeGitHub {
 
   /** Calls made as the App itself, with a JWT. */
   private routeApp(method: string, path: string, body: unknown): { status: number; body?: unknown } {
+    this.appCalls.push(`${method} ${path}`);
     if (method === "GET" && path === "/app") return { status: 200, body: { slug: APP_SLUG } };
     if (
       method === "GET" &&
@@ -431,23 +437,8 @@ export class FakeGitHub {
           data: { node: review ? { comments: view.page(review.comments, after, view.input) } : null },
         };
       }
-      case "AsfSwapReaction": {
-        const target = this.findReactable(variables.id as string);
-        if (!target)
-          return {
-            errors: [
-              { message: `Could not resolve to a node with the global id of '${String(variables.id)}'` },
-            ],
-          };
-        target.reactions = target.reactions.filter((r) => !(r.content === "EYES" && r.by === viewer));
-        if (!target.reactions.some((r) => r.content === "ROCKET" && r.by === viewer)) {
-          target.reactions.push({ content: "ROCKET", by: viewer });
-        }
-        return {
-          data: { removeReaction: { clientMutationId: null }, addReaction: { clientMutationId: null } },
-        };
-      }
       case "AsfAddEyes": {
+        if (this.failEyes) return { errors: [{ message: "Something went wrong" }] };
         const target = this.findReactable(variables.id as string);
         if (!target) return { errors: [{ message: `Could not resolve '${String(variables.id)}'` }] };
         if (!target.reactions.some((r) => r.content === "EYES" && r.by === viewer)) {
