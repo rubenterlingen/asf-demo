@@ -1,3 +1,109 @@
+## asf-demo[bot] pushes
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+## while review works
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot]:
+  Reviewing…
+
+## when the runs are over
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+## asf-demo[bot] pushes
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+## while review works
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+asf-demo[bot]:
+  Reviewing…
+
+## when the runs are over
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+## asf-demo[bot] pushes
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+## while review works
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+asf-demo[bot]:
+  Reviewing…
+
+## when the runs are over
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+## asf-demo[bot] pushes
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+## when the runs are over
+
 PR #8 from agent/7
 Labels: agent, agent:review, needs-human
 
@@ -12,3 +118,60 @@ asf-demo[bot] reviewed (COMMENT):
 
 asf-demo[bot]:
   I've paused after 3 runs without your input. Reply to continue.
+
+## ruben pushes
+
+PR #8 from agent/7
+Labels: agent, agent:review, needs-human
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+asf-demo[bot]:
+  I've paused after 3 runs without your input. Reply to continue.
+
+## while review works
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+asf-demo[bot]:
+  I've paused after 3 runs without your input. Reply to continue.
+
+asf-demo[bot]:
+  Reviewing…
+
+## when the runs are over
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+asf-demo[bot]:
+  I've paused after 3 runs without your input. Reply to continue.
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.

@@ -1,0 +1,36 @@
+## ruben adds agent:plan
+
+Ticket #7 👀
+Labels: agent:plan
+
+## while plan works
+
+Ticket #7 👀
+Labels: agent:plan
+
+asf-demo[bot]:
+  Thinking…
+
+## when the runs are over
+
+Ticket #7
+Labels: agent:plan, needs-human
+
+asf-demo[bot]:
+  ❓ Which colour should the page be? I recommend blue.
+
+## ruben adds agent
+
+Ticket #7
+Labels: agent:plan, needs-human, agent
+
+asf-demo[bot]:
+  ❓ Which colour should the page be? I recommend blue.
+
+## when the runs are over
+
+Ticket #7
+Labels: agent:plan, needs-human, agent
+
+asf-demo[bot]:
+  ❓ Which colour should the page be? I recommend blue.

@@ -911,7 +911,12 @@ test("a review the App posts is the run's reply, but answers no input: a comment
     number: 8,
     task: "review",
     interruptible: true,
-    claude: { review: { body: "1 Standards finding.", comments: ["**1 · Standards**: a long name."] } },
+    claude: {
+      review: {
+        body: "1 Standards finding.",
+        comments: [{ path: "src/a.ts", line: 3, body: "**1 · Standards**: a long name." }],
+      },
+    },
   });
 
   await review.all();
@@ -922,7 +927,7 @@ test("a review the App posts is the run's reply, but answers no input: a comment
     .all();
 
   assert.deepEqual(world.gh.appReviews(8), [
-    { review: "COMMENT 1 Standards finding.", comments: ["**1 · Standards**: a long name."] },
+    { review: "COMMENT 1 Standards finding.", comments: ["src/a.ts:3 **1 · Standards**: a long name."] },
   ]);
   assert.deepEqual(world.gh.replies(8), ["I've finished answering you."], "no fallback for the review");
   assert.match(

@@ -860,3 +860,18 @@ test("agent:review added while a review is at work starts nothing: only a push r
   assert.match(labeled.output, /Ignored: a review is already at work on .*#8/);
   assert.deepEqual(started(), [`review · ${REPO}#8 · in_progress`]);
 });
+
+test("pending input is answered past the chain guard: it is a human's, waiting for its answer", async () => {
+  ticket();
+  world.gh.comment(7, "ruben", "Please start with the header.");
+  world.gh.comment(
+    7,
+    BOT_LOGIN,
+    `Gave up.\n\n<!-- asf-reply 1-1 ${world.gh.now()} failed task=implement tries=3 -->`,
+  );
+
+  const exit = await world.route({ number: 7, event: "input-pending", action: null, actor: BOT_LOGIN });
+
+  assert.match(exit.output, /Started comment-response/);
+  assert.deepEqual(world.gh.replies(7), ["Gave up."]);
+});

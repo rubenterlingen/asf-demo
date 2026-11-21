@@ -1,0 +1,97 @@
+## ruben adds agent:review
+
+PR #8 from agent/7 👀
+Labels: agent, agent:review
+
+## while review works
+
+PR #8 from agent/7 👀
+Labels: agent, agent:review
+
+asf-demo[bot]:
+  Reviewing…
+
+## while review works (try 2)
+
+PR #8 from agent/7 👀
+Labels: agent, agent:review
+
+asf-demo[bot]:
+  Reviewing…
+
+## while review works (try 3)
+
+PR #8 from agent/7 👀
+Labels: agent, agent:review
+
+asf-demo[bot]:
+  Reviewing…
+
+## when the runs are over
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot]:
+  I couldn't finish reviewing this after 3 tries. Reply to try again.
+
+## ruben comments
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot]:
+  I couldn't finish reviewing this after 3 tries. Reply to try again.
+
+ruben:
+  Try again.
+  👀
+
+## while comment-response works
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot]:
+  I couldn't finish reviewing this after 3 tries. Reply to try again.
+
+ruben:
+  Try again.
+  👀
+
+asf-demo[bot]:
+  Thinking…
+
+## while review works
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot]:
+  I couldn't finish reviewing this after 3 tries. Reply to try again.
+
+ruben:
+  Try again.
+
+asf-demo[bot]:
+  Starting the review again.
+
+asf-demo[bot]:
+  Reviewing…
+
+## when the runs are over
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot]:
+  I couldn't finish reviewing this after 3 tries. Reply to try again.
+
+ruben:
+  Try again.
+
+asf-demo[bot]:
+  Starting the review again.
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.

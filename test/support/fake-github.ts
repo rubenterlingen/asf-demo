@@ -38,6 +38,9 @@ export type Comment = {
   createdAt: string;
   updatedAt: string;
   reactions: Reaction[];
+  /** A review comment's file and line. */
+  path?: string;
+  line?: number;
 };
 
 /** `event` is how the App posted it: COMMENT, APPROVE or REQUEST_CHANGES. */
@@ -90,8 +93,9 @@ export class FakeGitHub {
   /** The repos each installation token was made for, by name. */
   private readonly tokenRepos = new Map<string, string[]>();
   readonly workflowRuns: WorkflowRun[] = [];
-  /** The labels added through the API, in order: each a `labeled` webhook on GitHub. */
-  readonly labelEvents: { number: number; label: string; actor: string }[] = [];
+  /** The labels added or removed through the API, in order: each a webhook on GitHub. */
+  readonly labelEvents: { number: number; action: "labeled" | "unlabeled"; label: string; actor: string }[] =
+    [];
   /** The pushes to branches, as the repository activity API lists them. */
   readonly activity: { ref: string; activity_type: "push"; timestamp: string; actor: { login: string } }[] =
     [];
@@ -272,7 +276,7 @@ export class FakeGitHub {
       .reviews.filter((r) => r.author === BOT_LOGIN)
       .map((r) => ({
         review: `${r.event ?? ""} ${readTag(r.body).text}`,
-        comments: r.comments.map((c) => c.body),
+        comments: r.comments.map((c) => `${c.path ?? ""}:${String(c.line ?? "")} ${c.body}`),
       }));
   }
 
@@ -430,12 +434,15 @@ export class FakeGitHub {
     }
     if (method === "POST" && (match = new RegExp(`^${repo}/pulls/(\\d+)/reviews$`).exec(path))) {
       const number = Number(match[1]);
-      const posted = body as { body: string; event: string; comments?: { body: string }[] };
+      type Finding = { path: string; line: number; body: string };
+      const posted = body as { body: string; event: string; comments?: Finding[] };
       const review = this.review(number, viewer, posted.body);
       review.event = posted.event;
-      review.comments = (posted.comments ?? []).map((c) =>
-        this.newComment(viewer, c.body, (id) => `${this.subject(number).url}#discussion_r${String(id)}`),
-      );
+      review.comments = (posted.comments ?? []).map((c) => ({
+        ...this.newComment(viewer, c.body, (id) => `${this.subject(number).url}#discussion_r${String(id)}`),
+        path: c.path,
+        line: c.line,
+      }));
       return { status: 200, body: { id: review.id } };
     }
     if ((match = new RegExp(`^${repo}/issues/(\\d+)/labels(?:/(.+))?$`).exec(path))) {
@@ -446,11 +453,12 @@ export class FakeGitHub {
         for (const label of (body as { labels: string[] }).labels) {
           if (subject.labels.includes(label)) continue;
           subject.labels.push(label);
-          this.labelEvents.push({ number: subject.number, label, actor: viewer });
+          this.labelEvents.push({ number: subject.number, action: "labeled", label, actor: viewer });
         }
       } else if (method === "DELETE" && name) {
         if (!subject.labels.includes(name)) return { status: 404, body: { message: "Label does not exist" } };
         subject.labels = subject.labels.filter((label) => label !== name);
+        this.labelEvents.push({ number: subject.number, action: "unlabeled", label: name, actor: viewer });
       }
       return { status: 200, body: subject.labels.map((label) => ({ name: label })) };
     }

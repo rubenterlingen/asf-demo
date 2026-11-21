@@ -62,8 +62,10 @@ export async function route(event: Event, router: RouterContext): Promise<string
     return `Ignored: a review is already at work on ${where}.`;
   }
 
+  // Pending input is a human's, waiting for its answer since before the runs it waited for: the
+  // chain guard holds back only what the factory starts by itself.
   const runs = await chainRuns(target, event.subject, view, router.appLogin, active);
-  if (runs >= CHAIN_LIMIT) {
+  if (runs >= CHAIN_LIMIT && event.event !== "input-pending") {
     // Paused once: needs-human holds back the App's events until a human writes.
     if (!waitsForHuman) {
       await target.addLabel(event.subject, NEEDS_HUMAN);

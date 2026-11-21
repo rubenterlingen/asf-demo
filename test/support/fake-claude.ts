@@ -17,9 +17,11 @@ export type Scenario = {
   reply?: string;
   /** End the reply with the prompt's hand-off tag instead of its reply tag. */
   handoff?: boolean;
-  /** Post one review with event COMMENT on the run's PR: this body, with the reply tag, and these inline comments. */
-  review?: { body: string; comments: string[] };
-  /** Add these labels to the run's ticket or PR, after the reply. */
+  /** Post one review with event COMMENT on the run's PR: this body, with the reply tag, and these inline findings. */
+  review?: { body: string; comments: { path: string; line: number; body: string }[] };
+  /** Take these labels off the run's ticket or PR, after the reply. */
+  unlabels?: string[];
+  /** Add these labels to the run's ticket or PR, after the reply and `unlabels`. */
   labels?: string[];
 };
 
@@ -80,9 +82,19 @@ if (scenario.review) {
   await post("pulls", "reviews", {
     event: "COMMENT",
     body: [scenario.review.body, tag()].filter(Boolean).join("\n\n"),
-    comments: scenario.review.comments.map((body) => ({ path: "README.md", line: 1, side: "RIGHT", body })),
+    comments: scenario.review.comments.map((comment) => ({ ...comment, side: "RIGHT" })),
   });
   say("Reviewed.");
+}
+
+for (const label of scenario.unlabels ?? []) {
+  const { GITHUB_API_URL, GH_TOKEN, ASF_REPO, ASF_NUMBER } = process.env;
+  const url = `${GITHUB_API_URL ?? ""}/repos/${ASF_REPO ?? ""}/issues/${ASF_NUMBER ?? ""}/labels/${encodeURIComponent(label)}`;
+  const response = await fetch(url, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${GH_TOKEN ?? ""}` },
+  });
+  if (!response.ok) throw new Error(`DELETE ${label} failed: ${String(response.status)}`);
 }
 
 if (scenario.labels) {

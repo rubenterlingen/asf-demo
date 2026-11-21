@@ -1,7 +1,8 @@
-// A conversation on a ticket or PR, end to end: people comment and label through the webhook
-// receiver, the router starts runs, and each run's job runs its real workflow with a fake agent.
-// render() writes what a person sees on the GitHub page; matchSnapshot() compares it with
-// test/snapshots/<name>.txt. `npm run test:snapshots` rewrites them.
+// A conversation on one ticket or PR, end to end: people comment, label and push through the
+// webhook receiver, the router starts runs, and each run's job runs its real workflow with a fake
+// agent. The conversation keeps what a person sees on the GitHub page after each thing that
+// happens: matchSnapshot() compares that with test/snapshots/<name>.txt, and `npm run
+// test:snapshots` rewrites them.
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -20,12 +21,16 @@ export type Agents = Partial<Record<string, Scenario[]>>;
 
 export class Conversation {
   private readonly world: World;
+  private readonly number: number;
   private readonly config: ReceiverConfig;
+  private readonly frames: string[] = [];
   private dispatched = 0;
   private labeled = 0;
 
-  constructor(world: World) {
+  /** A conversation on subject `number`, which the test has added to the fake. */
+  constructor(world: World, number: number) {
     this.world = world;
+    this.number = number;
     this.config = {
       secret: SECRET,
       clientId: CLIENT_ID,
@@ -35,36 +40,39 @@ export class Conversation {
     };
   }
 
-  /** `login` comments on the subject, and GitHub sends the webhook. */
-  async comment(number: number, login: string, body: string): Promise<void> {
-    const comment = this.world.gh.comment(number, login, body);
-    const pr = this.world.gh.subject(number).kind === "pr";
+  /** `login` comments, and GitHub sends the webhook. */
+  async comment(login: string, body: string): Promise<void> {
+    const comment = this.world.gh.comment(this.number, login, body);
     await this.deliver("issue_comment", login, {
       action: "created",
-      issue: { number, ...(pr ? { pull_request: {} } : {}) },
+      issue: { number: this.number, ...(this.isPr ? { pull_request: {} } : {}) },
       comment: { id: comment.id },
     });
+    this.frame(`${login} comments`);
   }
 
   /** `login` adds a label, and GitHub sends the webhook. */
-  async label(number: number, login: string, label: string): Promise<void> {
-    this.world.gh.subject(number).labels.push(label);
-    await this.deliver(this.issuesOrPr(number), login, {
+  async label(login: string, label: string): Promise<void> {
+    this.world.gh.subject(this.number).labels.push(label);
+    await this.deliver(this.isPr ? "pull_request" : "issues", login, {
       action: "labeled",
-      ...this.ref(number),
+      ...this.ref,
       label: { name: label },
     });
+    this.frame(`${login} adds ${label}`);
   }
 
   /** `login` pushes to the PR's branch, and GitHub sends the webhook. */
-  async push(number: number, login: string): Promise<void> {
-    this.world.gh.push(this.world.gh.subject(number).headRef ?? "", login);
-    await this.deliver("pull_request", login, { action: "synchronize", ...this.ref(number) });
+  async push(login: string): Promise<void> {
+    this.world.gh.push(this.world.gh.subject(this.number).headRef ?? "", login);
+    await this.deliver("pull_request", login, { action: "synchronize", ...this.ref });
+    this.frame(`${login} pushes`);
   }
 
   /**
    * Routes what is waiting for the router and runs what it started, until nothing is left: the
    * App's own label events, the receiver's and the cleanups' dispatches, and the runs Actions queued.
+   * The page is kept while each run works, and once all is done.
    */
   async settle(agents: Agents = {}): Promise<void> {
     const { gh } = this.world;
@@ -72,11 +80,10 @@ export class Conversation {
       const event = gh.labelEvents[this.labeled];
       if (event) {
         this.labeled++;
-        const pr = gh.subject(event.number).kind === "pr";
         await this.world.route({
           number: event.number,
-          event: pr ? "pull_request" : "issues",
-          action: "labeled",
+          event: gh.subject(event.number).kind === "pr" ? "pull_request" : "issues",
+          action: event.action,
           label: event.label,
           actor: event.actor,
         });
@@ -89,27 +96,42 @@ export class Conversation {
         continue;
       }
       const run = gh.workflowRuns.find((r) => r.status === "queued");
-      if (!run) return;
+      if (!run) break;
       run.status = "in_progress";
       const task = run.workflow.replace(/\.yml$/, "");
-      await this.world
-        .job({
-          number: Number(run.inputs.number),
-          workflow: task,
-          runId: String(run.id),
-          try: Number(run.inputs.try ?? 1),
-          claude: agents[task]?.shift() ?? {},
-        })
-        .all();
+      const tryNumber = Number(run.inputs.try ?? 1);
+      const job = this.world.job({
+        number: Number(run.inputs.number),
+        workflow: task,
+        runId: String(run.id),
+        try: tryNumber,
+        claude: agents[task]?.shift() ?? {},
+      });
+      await job.begin();
+      this.frame(`while ${task} works${tryNumber > 1 ? ` (try ${String(tryNumber)})` : ""}`);
+      await job.run();
+      await job.end();
+      run.status = "completed";
       // The run's group lets its waiting run go.
       for (const next of gh.workflowRuns.filter((r) => r.group === run.group && r.status === "pending"))
         next.status = "queued";
     }
+    this.frame("when the runs are over");
+  }
+
+  /** Keeps the page as it is now, under `caption`. */
+  frame(caption: string): void {
+    this.frames.push(`## ${caption}\n\n${this.render()}`);
+  }
+
+  /** Every page kept so far, in order. */
+  get timeline(): string {
+    return this.frames.join("\n");
   }
 
   /** The subject as its GitHub page shows it: labels, 👀, then each comment and review in order. */
-  render(number: number): string {
-    const subject = this.world.gh.subject(number);
+  private render(): string {
+    const subject = this.world.gh.subject(this.number);
     const eyes = (reactions: Comment["reactions"]) =>
       reactions.some((r) => r.content === "EYES") ? ["  👀"] : [];
     const text = (body: string) =>
@@ -127,30 +149,30 @@ export class Conversation {
         lines: [
           `${r.author} reviewed${r.event ? ` (${r.event})` : ""}:`,
           ...text(r.body),
-          ...r.comments.flatMap((c) => [`  > on a line: ${readTag(c.body).text.trim()}`]),
+          ...r.comments.map(
+            (c) => `  > ${c.path ?? ""}:${String(c.line ?? "")}: ${readTag(c.body).text.trim()}`,
+          ),
           ...eyes(r.reactions),
         ],
       })),
     ].sort((a, b) => a.at.localeCompare(b.at));
-    const title =
-      subject.kind === "pr"
-        ? `PR #${String(number)} from ${subject.headRef ?? ""}`
-        : `Ticket #${String(number)}`;
+    const title = this.isPr
+      ? `PR #${String(this.number)} from ${subject.headRef ?? ""}`
+      : `Ticket #${String(this.number)}`;
     return [
-      title,
+      `${title}${eyes(subject.reactions).length ? " 👀" : ""}`,
       `Labels: ${subject.labels.length ? subject.labels.join(", ") : "none"}`,
-      ...(eyes(subject.reactions).length ? ["👀"] : []),
       "",
       ...items.flatMap((item) => [...item.lines, ""]),
     ].join("\n");
   }
 
-  private issuesOrPr(number: number): string {
-    return this.world.gh.subject(number).kind === "pr" ? "pull_request" : "issues";
+  private get isPr(): boolean {
+    return this.world.gh.subject(this.number).kind === "pr";
   }
 
-  private ref(number: number): Record<string, unknown> {
-    return this.world.gh.subject(number).kind === "pr" ? { pull_request: { number } } : { issue: { number } };
+  private get ref(): Record<string, unknown> {
+    return this.isPr ? { pull_request: { number: this.number } } : { issue: { number: this.number } };
   }
 
   private async deliver(event: string, login: string, payload: object): Promise<void> {
