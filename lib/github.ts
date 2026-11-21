@@ -2,6 +2,7 @@
 import { createSign } from "node:crypto";
 import type { Input, Snapshot } from "./input.ts";
 import type { Reply } from "./reply.ts";
+import type { Entry, RetroSources } from "./retro.ts";
 import type { Kind, SubjectRef, TargetRepo } from "./subject.ts";
 import { repoPath } from "./subject.ts";
 
@@ -72,6 +73,18 @@ function api(apiUrl: string, credential: string) {
     return (await request(method, path, body)).body as T;
   }
 
+  /** A file GitHub serves, such as an artifact's zip: fetch follows its redirect to storage. */
+  async function download(path: string): Promise<Buffer> {
+    const response = await fetch(`${apiUrl}${path}`, { headers: { authorization: `Bearer ${credential}` } });
+    if (!response.ok) {
+      throw new GitHubError(
+        `GET ${path}: ${String(response.status)} ${await response.text()}`,
+        response.status,
+      );
+    }
+    return Buffer.from(await response.arrayBuffer());
+  }
+
   /** A query's data, and GitHub's clock when it answered. */
   async function graphqlAt(
     query: string,
@@ -87,7 +100,7 @@ function api(apiUrl: string, credential: string) {
     return (await graphqlAt(query, variables)).data as T;
   }
 
-  return { call, graphql, graphqlAt };
+  return { call, download, graphql, graphqlAt };
 }
 
 /** A JWT that proves the caller is the App, valid for 9 minutes. */
@@ -115,7 +128,8 @@ function appSlug(app: ReturnType<typeof api>, apiUrl: string, clientId: string):
 
 /**
  * Creates an installation token for one target repo, and connects with it. A webhook delivery
- * names its installation; without it, the repo's installation is looked up.
+ * names its installation; without it, the repo's installation is looked up. `permissions` limits
+ * the token to fewer than the App's own.
  */
 export async function connectAsApp(options: {
   apiUrl: string;
@@ -123,6 +137,7 @@ export async function connectAsApp(options: {
   privateKey: string;
   repo: TargetRepo;
   installationId?: number;
+  permissions?: Record<string, "read" | "write">;
 }): Promise<{ gh: GitHub; token: string; login: string }> {
   const app = api(options.apiUrl, appJwt(options.clientId, options.privateKey));
   const mint = async () => {
@@ -131,6 +146,7 @@ export async function connectAsApp(options: {
       (await app.call<{ id: number }>("GET", `/repos/${repoPath(options.repo)}/installation`)).id;
     return app.call<{ token: string }>("POST", `/app/installations/${String(id)}/access_tokens`, {
       repositories: [options.repo.name],
+      ...(options.permissions ? { permissions: options.permissions } : {}),
     });
   };
   const [slug, minted] = await Promise.allSettled([appSlug(app, options.apiUrl, options.clientId), mint()]);
@@ -154,7 +170,7 @@ export type GitHub = ReturnType<typeof connect>;
 export type Asf = { gh: GitHub; repo: string };
 
 export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
-  const { call, graphql, graphqlAt } = api(apiUrl, token);
+  const { call, download, graphql, graphqlAt } = api(apiUrl, token);
   const issuePath = (subject: SubjectRef) =>
     `/repos/${repoPath(subject.repo)}/issues/${String(subject.number)}`;
 
@@ -287,6 +303,68 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       };
     },
 
+    /** A PR and the tickets it closes, as a retro looks back on them: 100 of each list at most. */
+    async readRetroSources(ref: SubjectRef): Promise<RetroSources> {
+      const data = await graphql<{ repository: { pullRequest: RetroNode | null } }>(RETRO_QUERY, {
+        owner: ref.repo.owner,
+        name: ref.repo.name,
+        number: ref.number,
+      });
+      const pr = data.repository.pullRequest;
+      if (!pr) throw new GitHubError(`${repoPath(ref.repo)}#${String(ref.number)} isn't a PR`, 404);
+      return {
+        number: pr.number,
+        title: pr.title,
+        body: pr.body,
+        url: pr.url,
+        state: pr.state,
+        createdAt: pr.createdAt,
+        author: pr.author?.login ?? "ghost",
+        headRef: pr.headRefName,
+        headOid: pr.headRefOid,
+        labels: pr.labels.nodes.map((label) => label.name),
+        comments: pr.comments.nodes.map(toEntry),
+        reviews: pr.reviews.nodes.map((review) => ({
+          ...toEntry(review),
+          state: review.state,
+          commit: review.commit?.oid ?? null,
+          comments: review.comments.totalCount,
+        })),
+        threads: pr.reviewThreads.nodes.map((thread) => ({
+          path: thread.path,
+          line: thread.line,
+          resolved: thread.isResolved,
+          comments: thread.comments.nodes.map(toEntry),
+        })),
+        commits: pr.commits.nodes.map(({ commit }) => ({
+          oid: commit.oid,
+          message: commit.messageHeadline,
+          committedAt: commit.committedDate,
+          ci: commit.statusCheckRollup?.state ?? null,
+          checks: (commit.statusCheckRollup?.contexts.nodes ?? []).map((check) =>
+            check.__typename === "CheckRun"
+              ? { name: check.name, result: check.conclusion ?? "PENDING", url: check.detailsUrl }
+              : { name: check.context, result: check.state, url: check.targetUrl },
+          ),
+        })),
+        tickets: pr.closingIssuesReferences.nodes.map((ticket) => ({
+          number: ticket.number,
+          title: ticket.title,
+          body: ticket.body,
+          url: ticket.url,
+          lastEditedAt: ticket.lastEditedAt,
+          labels: ticket.labels.nodes.map((label) => label.name),
+          comments: ticket.comments.nodes.map(toEntry),
+          labelHistory: ticket.timelineItems.nodes.map((item) => ({
+            action: item.__typename === "LabeledEvent" ? "added" : "removed",
+            label: item.label.name,
+            actor: item.actor?.login ?? "ghost",
+            createdAt: item.createdAt,
+          })),
+        })),
+      };
+    },
+
     async userId(login: string): Promise<number> {
       return (await call<{ id: number }>("GET", `/users/${encodeURIComponent(login)}`)).id;
     },
@@ -396,6 +474,22 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       await call("POST", `/repos/${repo}/actions/workflows/${file}/dispatches`, { ref, inputs });
     },
 
+    /** The zip of `repo`'s artifact `name`; undefined when there is none, or it expired. */
+    async downloadArtifact(repo: string, name: string): Promise<Buffer | undefined> {
+      type Artifacts = { artifacts: { id: number; expired: boolean }[] };
+      const query = `name=${encodeURIComponent(name)}&per_page=1`;
+      const { artifacts } = await call<Artifacts>("GET", `/repos/${repo}/actions/artifacts?${query}`);
+      const [artifact] = artifacts;
+      if (!artifact || artifact.expired) return undefined;
+      try {
+        return await download(`/repos/${repo}/actions/artifacts/${String(artifact.id)}/zip`);
+      } catch (error) {
+        // Expired or deleted since the listing.
+        if (error instanceof GitHubError && [404, 410].includes(error.status)) return undefined;
+        throw error;
+      }
+    },
+
     async cancelRun(repo: string, id: number): Promise<void> {
       await call("POST", `/repos/${repo}/actions/runs/${String(id)}/cancel`);
     },
@@ -429,6 +523,72 @@ type SubjectNode = Reactions & {
   comments: Page<InputNode>;
   reviews?: Page<ReviewNode>;
 };
+
+type EntryNode = {
+  author: { login: string } | null;
+  viewerDidAuthor: boolean;
+  body: string;
+  createdAt: string;
+  url: string;
+};
+type Nodes<T> = { nodes: T[] };
+type CheckNode =
+  | { __typename: "CheckRun"; name: string; conclusion: string | null; detailsUrl: string | null }
+  | { __typename: "StatusContext"; context: string; state: string; targetUrl: string | null };
+type TicketNode = {
+  number: number;
+  title: string;
+  body: string;
+  url: string;
+  lastEditedAt: string | null;
+  labels: Nodes<{ name: string }>;
+  comments: Nodes<EntryNode>;
+  timelineItems: Nodes<{
+    __typename: "LabeledEvent" | "UnlabeledEvent";
+    createdAt: string;
+    actor: { login: string } | null;
+    label: { name: string };
+  }>;
+};
+type RetroNode = {
+  number: number;
+  title: string;
+  body: string;
+  url: string;
+  state: "OPEN" | "CLOSED" | "MERGED";
+  createdAt: string;
+  author: { login: string } | null;
+  headRefName: string;
+  headRefOid: string;
+  labels: Nodes<{ name: string }>;
+  comments: Nodes<EntryNode>;
+  reviews: Nodes<
+    EntryNode & { state: string; commit: { oid: string } | null; comments: { totalCount: number } }
+  >;
+  reviewThreads: Nodes<{
+    path: string;
+    line: number | null;
+    isResolved: boolean;
+    comments: Nodes<EntryNode>;
+  }>;
+  commits: Nodes<{
+    commit: {
+      oid: string;
+      messageHeadline: string;
+      committedDate: string;
+      statusCheckRollup: { state: string; contexts: Nodes<CheckNode> } | null;
+    };
+  }>;
+  closingIssuesReferences: Nodes<TicketNode>;
+};
+
+const toEntry = (node: EntryNode): Entry => ({
+  author: node.author?.login ?? "ghost",
+  byApp: node.viewerDidAuthor,
+  body: node.body,
+  createdAt: node.createdAt,
+  url: node.url,
+});
 
 const hasEyes = (node: Reactions) =>
   node.reactionGroups.some((g) => g.content === "EYES" && g.viewerHasReacted);
@@ -465,6 +625,31 @@ const MORE_REVIEWS = `query AsfMoreReviews($id: ID!, $after: String!) {
 
 const MORE_REVIEW_COMMENTS = `query AsfMoreReviewComments($id: ID!, $after: String!) {
   node(id: $id) { ... on PullRequestReview { comments(first: 100, after: $after) { ${PAGE} nodes { ${INPUT} } } } }
+}`;
+
+const ENTRY = "author { login } viewerDidAuthor body createdAt url";
+const LABEL_CHANGE = "createdAt actor { login } label { name }";
+
+const RETRO_QUERY = `query AsfRetroSources($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      number title body url state createdAt headRefName headRefOid author { login }
+      labels(first: 100) { nodes { name } }
+      comments(first: 100) { nodes { ${ENTRY} } }
+      reviews(first: 100) { nodes { ${ENTRY} state commit { oid } comments { totalCount } } }
+      reviewThreads(first: 100) { nodes { path line isResolved comments(first: 100) { nodes { ${ENTRY} } } } }
+      commits(first: 100) { nodes { commit { oid messageHeadline committedDate
+        statusCheckRollup { state contexts(first: 100) { nodes { __typename
+          ... on CheckRun { name conclusion detailsUrl }
+          ... on StatusContext { context state targetUrl } } } } } } }
+      closingIssuesReferences(first: 10) { nodes { number title body url lastEditedAt
+        labels(first: 100) { nodes { name } }
+        comments(first: 100) { nodes { ${ENTRY} } }
+        timelineItems(first: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) { nodes { __typename
+          ... on LabeledEvent { ${LABEL_CHANGE} }
+          ... on UnlabeledEvent { ${LABEL_CHANGE} } } } } }
+    }
+  }
 }`;
 
 const EYES_MUTATION = `mutation AsfAddEyes($id: ID!) {

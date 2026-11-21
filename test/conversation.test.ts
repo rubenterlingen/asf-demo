@@ -210,3 +210,27 @@ test("the chain guard pauses after 3 runs without a human, and a human's push li
 
   matchSnapshot("pause", talk.timeline);
 });
+
+test("a retro after a merge: what went wrong on the PR becomes a retro PR", async () => {
+  const talk = pr("agent");
+
+  await talk.label("ruben", "agent:review");
+  await talk.settle({
+    review: [reviewed("1 finding.", "**1 · Standards**: `data` says nothing; name it `pages`.")],
+  });
+  await talk.close("ruben");
+  await talk.settle({ retro: [{ reply: "I opened #12 with 2 proposals." }] });
+
+  matchSnapshot("retro", talk.timeline);
+});
+
+test("a PR that closes with nothing gone wrong gets no retro", async () => {
+  const talk = pr("agent");
+
+  await talk.label("ruben", "agent:review");
+  await talk.settle({ review: [reviewed("No findings.")] });
+  await talk.close("ruben");
+  await talk.settle();
+
+  matchSnapshot("no-retro", talk.timeline);
+});

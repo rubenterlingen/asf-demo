@@ -448,13 +448,16 @@ test("each task starts in the concurrency group its task table says, cancelling 
     plan: "agent:plan",
     review: "agent:review",
     smoke: "agent:smoke",
+    retro: "agent:retro",
   };
   world.branch("agent/6");
   for (const task of Object.keys(TASKS) as TaskName[]) {
     world.gh.workflowRuns.length = 0;
-    // Review works on a PR; every other task here on a ticket.
-    const kind = task === "review" ? "pr" : "ticket";
-    world.gh.addSubject(7, kind, "agent/6").labels.push(labels[task]);
+    // Review works on a PR, retro on a closed one; every other task here on a ticket.
+    const kind = task === "review" || task === "retro" ? "pr" : "ticket";
+    const subject = world.gh.addSubject(7, kind, "agent/6");
+    subject.labels.push(labels[task]);
+    if (task === "retro") subject.state = "MERGED";
 
     // Comment response starts on input; every other task on its label.
     const exit = await world.route(

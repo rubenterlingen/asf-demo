@@ -1,0 +1,52 @@
+name: Retro
+
+# Started by the router (#7) when a PR closes after something went wrong on it, or on
+# `agent:retro` on a closed PR, or by hand: turns what went wrong into proposals, a retro PR in
+# the target repo and retro issues here.
+run-name: retro · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: The target repo, as owner/name.
+        required: true
+      number:
+        description: The closed PR's number in that repo.
+        required: true
+      try:
+        description: Which try of the task this is; a failed run's cleanup starts the next.
+        required: false
+        default: "1"
+
+# The retro group; not interruptible, as lib/tasks.ts says.
+concurrency:
+  group: asf-${{ inputs.repo }}-${{ inputs.number }}-retro
+  cancel-in-progress: false
+
+permissions:
+  actions: read # the Sandcastle logs of the runs on the PR, and the cleanup's look for a newer run
+  contents: write # the input-pending and retry repository_dispatches
+
+jobs:
+  retro:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./runner/action
+        with:
+          task: retro
+          prompt-file: runner/tasks/retro/prompt.md
+          max-iterations: 5
+          repo: ${{ inputs.repo }}
+          number: ${{ inputs.number }}
+          try: ${{ inputs.try }}
+          agent-minutes: 27
+          interruptible: false
+          app-client-id: ${{ vars.ASF_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.ASF_APP_PRIVATE_KEY }}
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          agent: ${{ vars.ASF_AGENT || 'claude' }}
+          copilot-model: ${{ vars.ASF_COPILOT_MODEL }}
+          copilot-github-token: ${{ secrets.COPILOT_GITHUB_TOKEN }}

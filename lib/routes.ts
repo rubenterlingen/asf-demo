@@ -1,6 +1,7 @@
 // The routing table: which task an event starts. The first route that matches wins.
 import type { Kind } from "./subject.ts";
 import type { TaskName } from "./tasks.ts";
+import { RETRO } from "./labels.ts";
 
 export type Route = {
   when: {
@@ -8,6 +9,8 @@ export type Route = {
     action?: string;
     label?: string;
     kind?: Kind;
+    /** Matches a subject that is open (true), or closed or merged (false). */
+    open?: boolean;
     /** Matches a subject that has this label. */
     hasLabel?: string;
     /** Matches a subject that has none of these labels. */
@@ -19,6 +22,13 @@ export type Route = {
 };
 
 export const ROUTES: Route[] = [
+  // A PR that closes, by anyone, and agent:retro on one that is closed: the router starts the
+  // retro only when something went wrong on the PR (lib/retro.ts).
+  { when: { event: "pull_request", action: "closed", kind: "pr", open: false }, task: "retro" },
+  {
+    when: { event: "pull_request", action: "labeled", label: RETRO, kind: "pr", open: false },
+    task: "retro",
+  },
   {
     when: { event: "issues", action: "labeled", label: "agent:implement", kind: "ticket" },
     task: "implement",

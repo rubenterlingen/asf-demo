@@ -784,13 +784,13 @@ test("a run that succeeds without a reply gets a short one from the cleanup, in 
   await world.job({ number: 7 }).all();
   await world.job({ number: 7, task: "smoke", interruptible: false }).all();
   await world.job({ number: 7, task: "review", interruptible: true }).all();
-  await world.job({ number: 7, task: "retro" }).all();
+  await world.job({ number: 7, task: "lint" }).all();
 
   assert.deepEqual(world.gh.replies(7), [
     "I've finished implementing this.",
     "I've finished the smoke test.",
     "I've finished reviewing this.",
-    "I've finished retro.",
+    "I've finished lint.",
   ]);
 });
 

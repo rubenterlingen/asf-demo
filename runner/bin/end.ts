@@ -1,17 +1,16 @@
 // After the run, from the action's post step: also after a failure or cancellation.
 // It creates its own token, because the run's may have expired by now.
 import { existsSync, readFileSync } from "node:fs";
-import { uploadLog } from "../../lib/artifacts.ts";
+import { logArtifact, uploadLog } from "../../lib/artifacts.ts";
 import { connectAsf, connectFromEnv, readRun, stepFiles } from "../../lib/env.ts";
-import { end, type Result } from "../../lib/base.ts";
+import { end, runName, type Result } from "../../lib/base.ts";
 
 const run = readRun();
 const { stateFile, resultFile, logFile } = stepFiles();
 const errors: unknown[] = [];
 
 try {
-  const name = `sandcastle-log-${String(run.runId)}-${String(run.attempt)}`;
-  if (!(await uploadLog(logFile, name))) console.log("No log to upload.");
+  if (!(await uploadLog(logFile, logArtifact(runName(run))))) console.log("No log to upload.");
 } catch (error) {
   errors.push(error);
 }

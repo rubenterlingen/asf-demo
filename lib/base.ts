@@ -9,7 +9,7 @@ import { changesSince, eyesOnSeen, hasNewInput, type Change, type Snapshot } fro
 import { handledBefore, hasReplied, replyTag, workingComments, workingTag, type Mark } from "./reply.ts";
 import { activeRuns, attemptName, groupOf, isLater, type TaskRun } from "./runs.ts";
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
-import { handsOff, isTask, replyMark, takesInput, TASKS, workingText, workOf } from "./tasks.ts";
+import { handsOff, isTask, replyMark, takesInput, TASKS, tryAgainOf, workingText, workOf } from "./tasks.ts";
 
 export type Run = {
   task: string;
@@ -91,7 +91,7 @@ export async function begin(
 function fallbackReply(run: Run, result: Result | undefined): string {
   if (result === "success") return `I've finished ${workOf(run.task)}.`;
   const tries = run.try > 1 ? ` after ${String(run.try)} tries` : "";
-  return `I couldn't finish ${workOf(run.task)}${tries}. Reply to try again.`;
+  return `I couldn't finish ${workOf(run.task)}${tries}. ${tryAgainOf(run.task)}`;
 }
 
 export type EndOptions = {

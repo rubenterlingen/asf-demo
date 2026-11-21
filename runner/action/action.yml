@@ -3,7 +3,8 @@ description: >
   Runs one ASF task on a ticket or PR in a target repo. The calling workflow checks out asf-demo
   at the workspace root first, and grants `contents: write` for the input-pending dispatch.
   All logic lives in runner/bin/begin.ts, runner/run.ts and runner/bin/end.ts; this file only wires them up.
-  runner/bin/begin.ts exports GH_TOKEN, the App's installation token, for the agent.
+  runner/bin/begin.ts exports GH_TOKEN, the App's installation token, for the agent, and for a
+  retro ASF_ISSUES_TOKEN, which can only write asf-demo's issues.
 
 inputs:
   task:
@@ -18,7 +19,8 @@ inputs:
       human input no reply has handled yet, as a Markdown list) and REPLY_TAG (the hidden
       line with the run's id, attempt and start time that ends each of its replies) are always
       set. Triage also gets HANDOFF_TAG (the same line for a reply that hands its input on
-      unhandled) and RUNNING (the tasks at work beside it, from Actions).
+      unhandled) and RUNNING (the tasks at work beside it, from Actions). Retro also gets
+      INPUTS (the folder of what it looks back on, which begin collects) and ASF_REPO.
     default: "{}"
   model:
     description: The Claude model.

@@ -59,6 +59,8 @@ export function stepFiles() {
     checkout: join(temp, "target"),
     stateFile: join(temp, "asf-state.json"),
     resultFile: join(temp, "asf-result"),
+    /** A retro's inputs, which begin collects for the agent. */
+    retroInputs: join(temp, "retro"),
     logFile: join(required("GITHUB_WORKSPACE"), ".sandcastle/logs/run.log"),
   };
 }

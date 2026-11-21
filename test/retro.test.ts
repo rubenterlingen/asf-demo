@@ -1,0 +1,506 @@
+// The retro task: which closed PRs the router gives a retro, what its run collects for the agent,
+// and what the run is. Routed through runner/bin/route.ts, run through the real base.
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { replyTag, type Mark } from "../lib/reply.ts";
+import { ASF_REPO, BOT_LOGIN, type Subject } from "./support/fake-github.ts";
+import { REPO, World } from "./support/world.ts";
+
+let world: World;
+beforeEach(async () => {
+  world = await World.create();
+  world.gh.roles.set("ruben", "admin");
+});
+afterEach(async () => {
+  await world.dispose();
+});
+
+/** The runs the router started, as `<run-name> · <status>`. */
+const started = () =>
+  world.gh.workflowRuns.map((run) => `${run.title.replace(/ · try 1$/, "")} · ${run.status}`);
+
+/** A human's PR #20 from `feature/x`, merged, with one commit whose CI passed. */
+const humanPr = (number = 20): Subject => {
+  const pr = world.gh.addSubject(number, "pr", "feature/x");
+  world.gh.addCommit(number, "c1", "SUCCESS");
+  pr.state = "MERGED";
+  return pr;
+};
+
+const closed = (number = 20, actor = "ruben") =>
+  world.route({ number, event: "pull_request", action: "closed", actor });
+
+let runIds = 5000;
+/** A factory run's reply on subject `number`, tagged as `task`'s. */
+const reply = (
+  number: number,
+  task: string,
+  { mark = null, tries = 1 }: { mark?: Mark | null; tries?: number } = {},
+) => {
+  const tag = replyTag({ run: `${String(++runIds)}-1`, startedAt: world.gh.now(), mark, task, tries });
+  return world.gh.comment(number, BOT_LOGIN, `Done.\n\n${tag}`);
+};
+
+/**
+ * Factory PR #8 from `agent/7`, merged, which closes ticket #7: two plan runs and one implement run
+ * on the ticket, and a review without findings on its one commit, whose CI passed. Nothing went wrong.
+ */
+const factoryPr = (): Subject => {
+  const ticket = world.gh.addSubject(7, "ticket");
+  ticket.labels.push("planned");
+  reply(7, "plan");
+  reply(7, "plan");
+  const pr = world.gh.addSubject(8, "pr", "agent/7");
+  pr.labels.push("agent", "agent:review");
+  pr.closes.push(7);
+  reply(7, "implement");
+  world.gh.addCommit(8, "c1", "SUCCESS");
+  const review = world.gh.review(
+    8,
+    BOT_LOGIN,
+    `No findings.\n\n${replyTag({ run: "5900-1", startedAt: world.gh.now(), mark: "answers-no-input", task: "review", tries: 1 })}`,
+  );
+  review.commit = "c1";
+  pr.state = "MERGED";
+  return pr;
+};
+
+test("a closed PR with nothing gone wrong and no agent:retro starts no run", async () => {
+  humanPr();
+  world.gh.review(20, "ruben", "").state = "APPROVED";
+
+  const exit = await closed();
+
+  assert.equal(exit.code, 0, exit.output);
+  assert.match(exit.output, /Ignored: nothing went wrong on .*#20, so it gets no retro/);
+  assert.deepEqual(started(), []);
+});
+
+test("a human's PR without factory runs gets a retro from its CI alone", async () => {
+  humanPr();
+  world.gh.addCommit(20, "c2", "FAILURE");
+  world.gh.addCommit(20, "c3", "SUCCESS");
+
+  const exit = await closed();
+
+  assert.equal(exit.code, 0, exit.output);
+  assert.match(exit.output, /Started retro on .*#20 \(a failed CI run\)/);
+  assert.deepEqual(started(), [`retro · ${REPO}#20 · queued`]);
+});
+
+test("a factory PR whose runs all went well starts no run", async () => {
+  factoryPr();
+
+  const exit = await closed(8);
+
+  assert.match(exit.output, /Ignored: nothing went wrong on .*#8, so it gets no retro/);
+  assert.deepEqual(started(), []);
+});
+
+/** Each signal: what happened, the one signal the router names for it, and how it happens. */
+const SIGNALS: [string, string, () => void][] = [
+  ["agent:retro on the PR", "agent:retro", () => world.gh.subject(8).labels.push("agent:retro")],
+  [
+    "a person's review that requests changes",
+    "a review with findings",
+    () => (world.gh.review(8, "ruben", "").state = "CHANGES_REQUESTED"),
+  ],
+  [
+    "a person's review with a comment",
+    "a review with findings",
+    () => world.gh.review(8, "ruben", "Why a new module?"),
+  ],
+  [
+    "a review of ASF's with an inline finding",
+    "a review with findings",
+    () => {
+      const review = world.gh.review(8, BOT_LOGIN, "1 finding.");
+      review.commit = "c1";
+      review.comments.push({
+        ...world.gh.comment(8, BOT_LOGIN, "**1 · Standards**: a long name."),
+        path: "a.ts",
+        line: 1,
+      });
+      world.gh.subject(8).comments.pop();
+    },
+  ],
+  [
+    "a review of ASF's with a finding in its summary",
+    "a review with findings",
+    () => (world.gh.review(8, BOT_LOGIN, "Worst: **1 · Spec**, no retry.").commit = "c1"),
+  ],
+  [
+    "a failed CI run on an earlier commit",
+    "a failed CI run",
+    () => {
+      world.gh.subject(8).commits.unshift({
+        oid: "c0",
+        message: "Start",
+        committedAt: world.gh.now(),
+        ci: "FAILURE",
+        checks: [],
+      });
+    },
+  ],
+  ["a push after the review", "a push after a review", () => world.gh.addCommit(8, "c2", "SUCCESS")],
+  ["a close without merging", "closed without merging", () => (world.gh.subject(8).state = "CLOSED")],
+  ["a failed run on the PR", "a failed run", () => reply(8, "comment-response", { mark: "failed" })],
+  ["a retry on the PR", "a retry", () => reply(8, "comment-response", { tries: 2 })],
+  ["a second implement run", "more than one implement run", () => reply(7, "implement")],
+  [
+    "needs-human added to the ticket",
+    "needs-human on its ticket",
+    () => {
+      world.gh.addLabel(7, "needs-human", BOT_LOGIN);
+    },
+  ],
+  ["a third plan run", "more than two plan runs", () => reply(7, "plan")],
+  [
+    "an edit to the plan after the PR opened",
+    "the plan edited after the PR opened",
+    () => {
+      world.gh.editBody(7, "ruben");
+    },
+  ],
+];
+
+for (const [what, signal, fire] of SIGNALS) {
+  test(`${what} starts a retro, for ${signal}`, async () => {
+    factoryPr();
+    fire();
+
+    const exit = await closed(8);
+
+    assert.equal(exit.code, 0, exit.output);
+    assert.match(exit.output, new RegExp(`Started retro on .*#8 \\(${signal}\\)\\.`));
+    assert.deepEqual(started(), [`retro · ${REPO}#8 · queued`]);
+  });
+}
+
+test("agent:retro on a closed PR starts its retro right away", async () => {
+  humanPr().labels.push("agent:retro");
+
+  const exit = await world.route({
+    number: 20,
+    event: "pull_request",
+    action: "labeled",
+    label: "agent:retro",
+  });
+
+  assert.match(exit.output, /Started retro on .*#20 \(agent:retro\)/);
+  assert.deepEqual(started(), [`retro · ${REPO}#20 · queued`]);
+});
+
+test("agent:retro on an open PR starts nothing until the PR closes", async () => {
+  const pr = humanPr();
+  pr.state = "OPEN";
+  pr.labels.push("agent:retro");
+
+  const labeled = await world.route({
+    number: 20,
+    event: "pull_request",
+    action: "labeled",
+    label: "agent:retro",
+  });
+  assert.deepEqual(started(), []);
+  pr.state = "MERGED";
+  const exit = await closed();
+
+  assert.match(labeled.output, /Ignored: .*#20 isn't a factory ticket or PR/);
+  assert.match(exit.output, /Started retro on .*#20 \(agent:retro\)/);
+  assert.deepEqual(started(), [`retro · ${REPO}#20 · queued`]);
+});
+
+test("a PR closes by anyone's hand: a close by someone who doesn't direct the factory starts its retro", async () => {
+  world.gh.roles.set("visitor", "read");
+  humanPr().state = "CLOSED";
+
+  const exit = await closed(20, "visitor");
+
+  assert.match(exit.output, /Started retro on .*#20 \(closed without merging\)/);
+});
+
+test("agent:retro by someone who doesn't direct the factory starts nothing", async () => {
+  world.gh.roles.set("visitor", "read");
+  humanPr().labels.push("agent:retro");
+
+  const exit = await world.route({
+    number: 20,
+    event: "pull_request",
+    action: "labeled",
+    label: "agent:retro",
+    actor: "visitor",
+  });
+
+  assert.match(exit.output, /Ignored: visitor doesn't direct the factory/);
+  assert.deepEqual(started(), []);
+});
+
+test("a retro PR never gets a retro, whatever went wrong on it", async () => {
+  const pr = world.gh.addSubject(21, "pr", "agent/retro-20");
+  pr.labels.push("agent", "agent:review", "agent:retro");
+  pr.state = "CLOSED";
+
+  const exits = [
+    await closed(21),
+    await world.route({ number: 21, event: "pull_request", action: "labeled", label: "agent:retro" }),
+  ];
+
+  for (const exit of exits) assert.match(exit.output, /Ignored: .*#21 is a retro PR, which gets no retro/);
+  assert.deepEqual(started(), []);
+});
+
+test("a PR gets one retro: after its retro's reply, a reopen and close or agent:retro starts none", async () => {
+  humanPr().labels.push("agent:retro");
+  const tag = replyTag({
+    run: "6100-1",
+    startedAt: world.gh.now(),
+    mark: "answers-no-input",
+    task: "retro",
+    tries: 1,
+  });
+  world.gh.comment(20, BOT_LOGIN, `Nothing to improve from this PR.\n\n${tag}`);
+
+  const exits = [
+    await closed(),
+    await world.route({ number: 20, event: "pull_request", action: "labeled", label: "agent:retro" }),
+  ];
+
+  for (const exit of exits) assert.match(exit.output, /Ignored: .*#20 has had its retro/);
+  assert.deepEqual(started(), []);
+});
+
+test("after a failed retro, agent:retro tries again", async () => {
+  humanPr().labels.push("agent:retro");
+  const tag = replyTag({ run: "6100-1", startedAt: world.gh.now(), mark: "failed", task: "retro", tries: 1 });
+  world.gh.comment(20, BOT_LOGIN, `I couldn't finish looking back at this PR.\n\n${tag}`);
+
+  const exit = await world.route({
+    number: 20,
+    event: "pull_request",
+    action: "labeled",
+    label: "agent:retro",
+  });
+
+  assert.match(exit.output, /Started retro/);
+});
+
+test("a second close while a retro is at work starts no second one", async () => {
+  humanPr().labels.push("agent:retro");
+  await closed();
+  const [run] = world.gh.workflowRuns;
+  assert.ok(run);
+  run.status = "in_progress";
+
+  const exit = await world.route({
+    number: 20,
+    event: "pull_request",
+    action: "labeled",
+    label: "agent:retro",
+  });
+
+  assert.match(exit.output, /Ignored: a retro is at work on .*#20/);
+  assert.deepEqual(started(), [`retro · ${REPO}#20 · in_progress`]);
+});
+
+test("a closed PR from a fork gets no retro", async () => {
+  const pr = humanPr();
+  pr.fromFork = true;
+  pr.labels.push("agent:retro");
+
+  const exit = await closed();
+
+  assert.match(exit.output, /Ignored: .*#20 is a PR from a fork/);
+});
+
+test("a retro PR is a factory PR: agent:review on it starts its review", async () => {
+  world.branch("agent/retro-20");
+  world.gh.addSubject(21, "pr", "agent/retro-20").labels.push("agent", "agent:review");
+
+  const exit = await world.route({
+    number: 21,
+    event: "pull_request",
+    action: "labeled",
+    label: "agent:review",
+  });
+
+  assert.match(exit.output, /Started review on .*#21/);
+});
+
+test("a retro's run collects the PR, the tickets it closes and their runs' logs in one folder for its agent", async () => {
+  const ticket = world.gh.addSubject(7, "ticket");
+  ticket.title = "Add a contact page";
+  ticket.body = "A contact page.\n\n## Plan\n\nA form that mails Ruben.";
+  world.gh.addLabel(7, "agent:implement");
+  world.gh.addLabel(7, "needs-human", BOT_LOGIN);
+  world.gh.comment(7, "ruben", "The form needs a captcha.");
+  const plan = world.job({ number: 7, task: "plan", interruptible: true, claude: { reply: "A plan." } });
+  await plan.all();
+  world.gh.goneArtifacts.add(`sandcastle-log-${plan.runId}-1`);
+  const implement = world.job({ number: 7, claude: { reply: "I opened #8." } });
+  await implement.all();
+
+  world.branch("agent/7");
+  const pr = world.gh.addSubject(8, "pr", "agent/7");
+  pr.title = "Add a contact page";
+  pr.body = "Closes #7\n\nA form.";
+  pr.closes.push(7);
+  pr.labels.push("agent", "agent:review");
+  world.gh.addCommit(8, "c1", "FAILURE", [{ name: "check", conclusion: "FAILURE", url: "https://ci/1" }]);
+  const review = world.gh.review(8, "ruben", "Not yet.");
+  review.state = "CHANGES_REQUESTED";
+  review.commit = "c1";
+  review.comments.push({
+    ...world.gh.comment(8, "ruben", "This mails no one."),
+    path: "contact.ts",
+    line: 4,
+  });
+  world.gh.subject(8).comments.pop();
+  world.gh.comment(8, "ruben", "Fix the mail first.");
+  world.gh.addCommit(8, "c2", "SUCCESS", [{ name: "check", conclusion: "SUCCESS", url: "https://ci/2" }]);
+  reply(8, "comment-response");
+  reply(8, "comment-response");
+  world.gh.expiredArtifacts.add(`sandcastle-log-${String(runIds)}-1`);
+  pr.state = "MERGED";
+  const log = join(world.dir, "prompts.txt");
+  const job = world.job({
+    number: 8,
+    workflow: "retro",
+    claude: { promptLog: log, commit: { file: "AGENTS.md", content: "Mail through lib/mail.ts." } },
+  });
+
+  const { begin, run } = await job.all();
+
+  assert.equal(begin.code, 0, begin.output);
+  assert.equal(run.code, 0, run.output);
+  const inputs = join(job.runner, "temp", "retro");
+  const read = (file: string) => readFileSync(join(inputs, file), "utf8");
+  assert.deepEqual(readdirSync(inputs).sort(), ["README.md", "ci.md", "logs", "pr.md", "ticket-7.md"]);
+  assert.match(
+    read("README.md"),
+    /a review with findings, a failed CI run, a push after a review, needs-human on its ticket/,
+  );
+
+  const prFile = read("pr.md");
+  for (const text of [
+    "# PR #8: Add a contact page",
+    "from `agent/7`",
+    "merged",
+    "Closes #7\n\nA form.",
+    "Fix the mail first.",
+    "CHANGES_REQUESTED",
+    "Not yet.",
+    "contact.ts:4",
+    "This mails no one.",
+  ]) {
+    assert.ok(prFile.includes(text), `pr.md has ${text}`);
+  }
+  assert.ok(!prFile.includes("Thinking…"), "the run's own working comment isn't an input");
+  assert.match(read("ci.md"), /c1.*FAILURE[\s\S]*check: FAILURE https:\/\/ci\/1[\s\S]*c2.*SUCCESS/);
+  const ticketFile = read("ticket-7.md");
+  for (const text of [
+    "# Ticket #7: Add a contact page",
+    "## Plan\n\nA form that mails Ruben.",
+    "The form needs a captcha.",
+    "I opened #8.",
+    "added `needs-human`",
+  ]) {
+    assert.ok(ticketFile.includes(text), `ticket-7.md has ${text}`);
+  }
+
+  const logs = readdirSync(join(inputs, "logs")).sort();
+  assert.deepEqual(logs, [`${implement.runId}-1`]);
+  assert.equal(
+    readFileSync(join(inputs, "logs", `${implement.runId}-1`, "run.log"), "utf8"),
+    implement.uploadedLog(),
+  );
+  const missing = read("README.md");
+  assert.match(missing, new RegExp(`${String(runIds - 1)}-1.*comment-response on #8.*no log`));
+  assert.match(missing, new RegExp(`${String(runIds)}-1.*no log`));
+  assert.match(missing, new RegExp(`${plan.runId}-1: plan on #7: no log`));
+
+  const prompt = readFileSync(log, "utf8");
+  assert.ok(prompt.includes(inputs), "the prompt points at the folder");
+  assert.deepEqual(
+    world.filesOn("agent/retro-8"),
+    ["AGENTS.md", "README.md"],
+    "a retro PR's branch, from main",
+  );
+  assert.equal(world.filesOn("agent/7")?.includes("AGENTS.md"), false);
+});
+
+test("a retro's agent gets a token for asf-demo's issues, and nothing else of asf-demo's", async () => {
+  humanPr().labels.push("agent:retro");
+  const log = join(world.dir, "prompts.txt");
+  const job = world.job({ number: 20, workflow: "retro", claude: { promptLog: log } });
+
+  await job.all();
+
+  const token = /^ASF_ISSUES_TOKEN=(.+)$/m.exec(job.exported)?.[1];
+  assert.ok(token, job.exported);
+  assert.deepEqual(world.gh.tokenPermissions.get(token), { issues: "write" });
+  assert.match(readFileSync(log, "utf8"), new RegExp(ASF_REPO));
+});
+
+test("retro runs its own prompt on the closed PR, under a working comment, and its reply marks the PR's retro done", async () => {
+  humanPr().labels.push("agent:retro");
+  const log = join(world.dir, "prompts.txt");
+  const job = world.job({
+    number: 20,
+    workflow: "retro",
+    claude: { promptLog: log, reply: "Nothing to improve from this PR." },
+  });
+
+  await job.begin();
+  const working = world.gh.working(20);
+  await job.run();
+  await job.end();
+
+  assert.deepEqual(working, [`${job.runId}-1 Thinking…`]);
+  assert.deepEqual(world.gh.replies(20), ["Nothing to improve from this PR."]);
+  const [tag] = world.gh.tags(20);
+  assert.deepEqual([tag?.task, tag?.mark], ["retro", "answers-no-input"]);
+  const prompt = readFileSync(log, "utf8");
+  assert.match(prompt, /^You're looking back at PR #20 in rubenterlingen\/portfolio/);
+  assert.match(prompt, /`agent\/retro-20`/);
+  assert.match(prompt, /skills\/retro\/SKILL\.md/);
+  assert.match(prompt, /--label agent --label agent:review/);
+  assert.match(prompt, /--label retro --state open/);
+  assert.match(prompt, /"I opened #<number> with <count> proposals\."/);
+  assert.match(prompt, /"Nothing to improve from this PR\."/);
+  assert.doesNotMatch(prompt, /\{\{/);
+  assert.doesNotMatch(prompt, /\bASF\b/, "the agent never names itself");
+  assert.match(
+    (await world.route({ number: 20, event: "pull_request", action: "labeled", label: "agent:retro" }))
+      .output,
+    /has had its retro/,
+  );
+});
+
+test("a retro that fails on its last try says agent:retro tries again, as a reply on a closed PR starts nothing", async () => {
+  humanPr().labels.push("agent:retro");
+  const job = world.job({ number: 20, workflow: "retro", try: 3, claude: { complete: false } });
+
+  await job.all();
+
+  assert.deepEqual(world.gh.replies(20), [
+    "I couldn't finish looking back at this PR after 3 tries. Add `agent:retro` to try again.",
+  ]);
+  assert.match(
+    (await world.route({ number: 20, event: "pull_request", action: "labeled", label: "agent:retro" }))
+      .output,
+    /Started retro/,
+  );
+});
+
+test("the review of a retro PR, which closes no ticket, takes the PR's body as its spec", async () => {
+  world.branch("agent/retro-20");
+  world.gh.addSubject(21, "pr", "agent/retro-20");
+  const log = join(world.dir, "prompts.txt");
+
+  await world.job({ number: 21, workflow: "review", claude: { promptLog: log } }).all();
+
+  assert.match(readFileSync(log, "utf8"), /With none, as on a retro PR .*, the PR's body is the spec\./);
+});

@@ -2,7 +2,7 @@
 // group and cancel-in-progress repeat what this table says.
 import type { Mark } from "./reply.ts";
 
-export type Group = "work" | "respond" | "review";
+export type Group = "work" | "respond" | "review" | "retro";
 
 export type TaskInfo = {
   /**
@@ -19,13 +19,15 @@ export type TaskInfo = {
   handsOff?: true;
   /**
    * The tasks that talk and hand off share the respond group; the tasks they hand off to, the work
-   * group. Review has a group of its own, so it runs beside a comment response on its PR.
+   * group. Review and retro have a group of their own each, so they run beside the others.
    */
   group: Group;
   /** What the cleanup's reply calls the task's work: "I've finished <work>.", "I couldn't finish <work>." */
   work: string;
   /** The working comment's text, while a run of the task works. */
   working: string;
+  /** How the fallback for a failed run says to try again; by default, a reply. */
+  tryAgain?: string;
 };
 
 export const TASKS = {
@@ -47,6 +49,15 @@ export const TASKS = {
     working: "Reviewing…",
   },
   smoke: { interruptible: false, group: "work", work: "the smoke test", working: "Thinking…" },
+  // On a closed PR, where a reply starts nothing: agent:retro tries again.
+  retro: {
+    interruptible: false,
+    takesInput: false,
+    group: "retro",
+    work: "looking back at this PR",
+    working: "Thinking…",
+    tryAgain: "Add `agent:retro` to try again.",
+  },
 } as const satisfies Record<string, TaskInfo>;
 
 export type TaskName = keyof typeof TASKS;
@@ -67,6 +78,9 @@ export const handsOff = (task: string): boolean => info(task).handsOff ?? false;
 
 /** The mark a successful run's replies carry: a task that takes no input answers none. */
 export const replyMark = (task: string): Mark | null => (takesInput(task) ? null : "answers-no-input");
+
+/** How the fallback for a task's failed run says to try again. */
+export const tryAgainOf = (task: string): string => info(task).tryAgain ?? "Reply to try again.";
 
 /** The working comment's text; a task without its own says it's thinking. */
 export const workingText = (task: string): string => info(task).working ?? "Thinking…";

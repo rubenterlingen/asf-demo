@@ -4,6 +4,7 @@ import type { Asf, GitHub, SubjectView } from "./github.ts";
 import { unacknowledged } from "./input.ts";
 import { INPUT_PENDING, NEEDS_HUMAN } from "./labels.ts";
 import { handledBefore, hasReplied, PAUSE_TAG } from "./reply.ts";
+import { checkRetro, isRetroBranch } from "./retro.ts";
 import { ROUTES } from "./routes.ts";
 import { CHAIN_LIMIT, chainRuns } from "./chain.ts";
 import { activeRuns, attemptName, type TaskRun } from "./runs.ts";
@@ -56,6 +57,12 @@ export async function route(event: Event, router: RouterContext): Promise<string
   }
   task ??= ROUTES.find((r) => matches(r.when, event, view, input))?.task;
   if (!task) return `Ignored: no route for ${event.event} ${event.action ?? ""} on ${where}.`;
+  // A retro runs once per PR, after its close, where no chain guard or needs-human holds it back.
+  if (task === "retro") {
+    const check = await checkRetro(event.subject, view, target, active);
+    if ("held" in check) return check.held;
+    return start(task, event, router, running, ` (${check.signals.join(", ")})`);
+  }
   // A review at work goes on: only a push replaces it. So taking agent:review off and on again
   // restarts only a review that isn't at work, however late the label lands.
   if (task === "review" && !isPush(event) && running.some((r) => r.task === "review")) {
@@ -86,12 +93,16 @@ export async function route(event: Event, router: RouterContext): Promise<string
   return start(task, event, router, running);
 }
 
-/** Starts `task` on the event's subject, as the event's try; `running` says whether it replaces one. */
+/**
+ * Starts `task` on the event's subject, as the event's try; `running` says whether it replaces one,
+ * and `why` goes in the line for the log.
+ */
 async function start(
   task: TaskName,
   event: Event,
   router: RouterContext,
   running: TaskRun[],
+  why = "",
 ): Promise<string> {
   await router.asf.gh.startWorkflow(router.asf.repo, `${task}.yml`, router.ref, {
     repo: repoPath(event.subject.repo),
@@ -99,7 +110,7 @@ async function start(
     try: String(event.try),
   });
   const replaces = running.some((r) => r.task === task) ? ", in place of its run in progress" : "";
-  return `Started ${task} on ${describeSubject(event.subject)}${replaces}.`;
+  return `Started ${task} on ${describeSubject(event.subject)}${replaces}${why}.`;
 }
 
 const isPush = (event: Event): boolean => event.event === "pull_request" && event.action === "synchronize";
@@ -115,11 +126,24 @@ export async function rejection(
   appLogin: string,
 ): Promise<string | undefined> {
   const where = describeSubject(event.subject);
-  if (!view.open) return `Ignored: ${where} is closed.`;
+  const retro = startsRetro(event, view);
+  if (!view.open && !retro) return `Ignored: ${where} is closed.`;
   if (view.fromFork) return `Ignored: ${where} is a PR from a fork.`;
+  const fromApp = event.actor === appLogin;
+  // Any PR gets a retro, factory PR or not, whoever closed it; agent:retro is a director's label.
+  if (retro) {
+    if (isRetroBranch(view.headRef)) return `Ignored: ${where} is a retro PR, which gets no retro.`;
+    if (
+      event.action === "labeled" &&
+      !fromApp &&
+      !(await target.mayDirect(event.subject.repo, event.actor))
+    ) {
+      return `Ignored: ${event.actor} doesn't direct the factory on ${repoPath(event.subject.repo)}.`;
+    }
+    return undefined;
+  }
   if (!isFactorySubject(view)) return `Ignored: ${where} isn't a factory ticket or PR.`;
 
-  const fromApp = event.actor === appLogin;
   const input = isInputEvent(event);
   if (input && fromApp) return `Ignored: the App's own ${event.event} on ${where}.`;
   if (!fromApp && !(await target.mayDirect(event.subject.repo, event.actor))) {
@@ -161,11 +185,17 @@ export async function acknowledge(
   }
 }
 
-/** A ticket with an `agent` or `agent:` label, or a PR from an `agent/<n>` branch. */
+/** A ticket with an `agent` or `agent:` label, or a PR from an `agent/<n>` or `agent/retro-<n>` branch. */
 const isFactorySubject = (view: SubjectView): boolean =>
   view.kind === "ticket"
     ? view.labels.some((label) => label === "agent" || label.startsWith("agent:"))
-    : /^agent\/\d+$/.test(view.headRef ?? "");
+    : /^agent\/\d+$/.test(view.headRef ?? "") || isRetroBranch(view.headRef);
+
+/** Whether the event starts a retro on a closed PR, or is a retry of one. */
+const startsRetro = (event: Event, view: SubjectView): boolean =>
+  event.event === "retry"
+    ? event.task === "retro"
+    : ROUTES.find((r) => matches(r.when, event, view, false))?.task === "retro";
 
 function matches(
   when: (typeof ROUTES)[number]["when"],
@@ -178,6 +208,7 @@ function matches(
     (when.action === undefined || when.action === event.action) &&
     (when.label === undefined || when.label === event.label) &&
     (when.kind === undefined || when.kind === view.kind) &&
+    (when.open === undefined || when.open === view.open) &&
     (when.hasLabel === undefined || view.labels.includes(when.hasLabel)) &&
     !when.lacksLabels?.some((label) => view.labels.includes(label)) &&
     (when.input === undefined || input)

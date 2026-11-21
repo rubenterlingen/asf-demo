@@ -510,3 +510,19 @@ test("agent:review gets 👀 on the PR; agent added beside it gets none, as it s
   assert.deepEqual(eyes, [{ content: "EYES", by: BOT_LOGIN }]);
   assert.deepEqual(pr.reactions, []);
 });
+
+test("any PR's close goes to the router, whoever closes it, without 👀; a retro PR's ends here", async () => {
+  world.gh.roles.set("visitor", "read");
+  world.gh.addSubject(20, "pr", "feature/x").state = "CLOSED";
+  world.gh.addSubject(21, "pr", "agent/retro-20").state = "MERGED";
+  const close = (number: number) =>
+    webhook("pull_request", { action: "closed", pull_request: { number }, ...sender("visitor") });
+
+  const replies = [await receive(close(20), config), await receive(close(21), config)];
+
+  assert.deepEqual(await Promise.all(replies.map(async (r) => `${String(r.status)} ${await r.text()}`)), [
+    `200 Forwarded: pull_request closed on ${REPO}#20.`,
+    `200 Ignored: ${REPO}#21 is a retro PR, which gets no retro.`,
+  ]);
+  assert.deepEqual(world.gh.writes, [`dispatch ${ASF_REPO}`]);
+});
