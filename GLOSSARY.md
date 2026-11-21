@@ -89,8 +89,14 @@ _Avoid_: webhook server, listener
 A task whose newer run replaces the one in progress: new human input restarts it, or for a review a new push. Input for a task that isn't interruptible waits until its run ends.
 
 **Retro**:
-Looking back at agent sessions or PRs to turn recurring mistakes and review comments into coding rules, glossary terms or automated checks, so each comment is made only once. Done by hand or by the retro task.
+Looking back at agent sessions or PRs to turn recurring mistakes and review comments into coding rules, glossary terms or automated checks, so each comment is made only once. Done by hand, per closed PR by the retro task, or weekly.
 _Avoid_: retrospective, post-mortem
+
+**Retro PR**:
+The PR a retro opens in the target repo with its proposals for that repo, most important first. It never gets a retro of its own.
+
+**Retro issue**:
+A ticket in ASF's own repo with a retro's proposal for the factory. Later retros that find the same thing add a link to it, so how often it comes up shows how much it matters.
 
 ### People
 
