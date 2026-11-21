@@ -87,6 +87,7 @@ export class World {
   static async create(): Promise<World> {
     const world = new World();
     await world.gh.start();
+    world.gh.artifactDir = world.artifacts;
     world.seedOrigin();
     world.installFakeClaude();
     return world;
@@ -172,6 +173,11 @@ export class World {
     }
   }
 
+  /** ASF's Actions artifacts, one folder per artifact: every job uploads its log here. */
+  get artifacts(): string {
+    return join(this.dir, "artifacts");
+  }
+
   get bin(): string {
     return join(this.dir, "bin");
   }
@@ -204,12 +210,11 @@ export class Job {
     this.runId = options.runId ?? String(9000 + run);
     // A fresh runner per attempt, as on Actions.
     this.runner = join(world.dir, `runner-${this.runId}-${String(options.attempt ?? 1)}`);
-    for (const dir of ["temp", "workspace", "home", "artifacts"])
-      mkdirSync(join(this.runner, dir), { recursive: true });
+    for (const dir of ["temp", "workspace", "home"]) mkdirSync(join(this.runner, dir), { recursive: true });
   }
 
   get artifacts(): string {
-    return join(this.runner, "artifacts");
+    return this.world.artifacts;
   }
 
   get home(): string {

@@ -1,11 +1,12 @@
 // A local HTTP server that answers the REST and GraphQL calls ASF makes, from in-memory state.
 // Tests set up tickets and PRs on it, run a job against it, and read the result off it.
 import { createVerify, generateKeyPairSync } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
 import { readTag, type Tag } from "../../lib/reply.ts";
+import { zip } from "./zip.ts";
 
 export const CLIENT_ID = "Iv23liFakeClientId";
 export const INSTALLATION_ID = 77;
@@ -43,15 +44,42 @@ export type Comment = {
   line?: number;
 };
 
-/** `event` is how the App posted it: COMMENT, APPROVE or REQUEST_CHANGES. */
-export type Review = Comment & { comments: Comment[]; event?: string };
+/**
+ * `event` is how the App posted it: COMMENT, APPROVE or REQUEST_CHANGES. `state` is how GitHub
+ * shows it (COMMENTED by default), and `commit` the head commit it reviewed.
+ */
+export type Review = Comment & { comments: Comment[]; event?: string; state?: string; commit?: string };
+
+/** A commit on a PR, with the CI results GitHub rolls up for it. */
+export type Commit = {
+  oid: string;
+  message: string;
+  committedAt: string;
+  /** The rolled-up state, as SUCCESS, FAILURE or PENDING; none without CI. */
+  ci?: string;
+  checks: { name: string; conclusion: string; url: string }[];
+};
+
+/** A label added to or taken off a subject, as its timeline shows it. */
+export type LabelChange = {
+  action: "labeled" | "unlabeled";
+  label: string;
+  actor: string;
+  createdAt: string;
+};
 
 export type Subject = {
   number: number;
   url: string;
   kind: "ticket" | "pr";
   nodeId: string;
+  title: string;
+  body: string;
+  author: string;
+  createdAt: string;
   headRef?: string;
+  /** A PR's head commit. */
+  headOid?: string;
   /** A PR whose head branch is in a fork. */
   fromFork?: boolean;
   lastEditedAt: string | null;
@@ -61,7 +89,15 @@ export type Subject = {
   reactions: Reaction[];
   comments: Comment[];
   reviews: Review[];
+  /** A PR's commits, oldest first. */
+  commits: Commit[];
+  /** The tickets a PR closes, as GitHub's closing references. */
+  closes: number[];
+  labelHistory: LabelChange[];
 };
+
+/** The fake's answer to one call: JSON, or `raw` bytes such as an artifact's zip. */
+type Answer = { status: number; body?: unknown; raw?: Buffer };
 
 export type Dispatch = { repo: string; event_type: string; client_payload: Record<string, unknown> };
 
@@ -92,6 +128,14 @@ export class FakeGitHub {
   readonly appCalls: string[] = [];
   /** The repos each installation token was made for, by name. */
   private readonly tokenRepos = new Map<string, string[]>();
+  /** The permissions each installation token was limited to, when it was. */
+  readonly tokenPermissions = new Map<string, Record<string, string>>();
+  /** Where ASF's Actions artifacts are, one folder per artifact, as the runs upload them. */
+  artifactDir = "";
+  /** Artifacts past their retention: listed as expired, and not downloadable. */
+  readonly expiredArtifacts = new Set<string>();
+  /** Artifacts listed as there, but gone by their download, as when one expires in between. */
+  readonly goneArtifacts = new Set<string>();
   readonly workflowRuns: WorkflowRun[] = [];
   /** The labels added or removed through the API, in order: each a webhook on GitHub. */
   readonly labelEvents: { number: number; action: "labeled" | "unlabeled"; label: string; actor: string }[] =
@@ -151,7 +195,12 @@ export class FakeGitHub {
       url: `https://github.com/${this.repo}/${path}/${String(number)}`,
       kind,
       nodeId: `S_${String(number)}`,
+      title: `${kind === "pr" ? "PR" : "Ticket"} ${String(number)}`,
+      body: "",
+      author: "ruben",
+      createdAt: this.now(),
       headRef,
+      ...(kind === "pr" ? { headOid: `head${String(number)}` } : {}),
       lastEditedAt: null,
       editor: null,
       labels: [],
@@ -159,6 +208,9 @@ export class FakeGitHub {
       reactions: [],
       comments: [],
       reviews: [],
+      commits: [],
+      closes: [],
+      labelHistory: [],
     };
     this.subjects.set(number, subject);
     return subject;
@@ -196,6 +248,22 @@ export class FakeGitHub {
     subject.lastEditedAt = this.now();
     subject.editor = editor;
     if (eyes) subject.reactions.push({ content: "EYES", by: BOT_LOGIN });
+  }
+
+  /** `actor` adds `label` to a subject, as its timeline shows it. */
+  addLabel(number: number, label: string, actor = "ruben"): void {
+    const subject = this.subject(number);
+    if (!subject.labels.includes(label)) subject.labels.push(label);
+    subject.labelHistory.push({ action: "labeled", label, actor, createdAt: this.now() });
+  }
+
+  /** Adds a commit to a PR, which becomes its head; `ci` is the commit's rolled-up CI state. */
+  addCommit(number: number, oid: string, ci?: string, checks: Commit["checks"] = []): Commit {
+    const subject = this.subject(number);
+    const commit = { oid, message: `Commit ${oid}`, committedAt: this.now(), ci, checks };
+    subject.commits.push(commit);
+    subject.headOid = oid;
+    return commit;
   }
 
   /**
@@ -326,7 +394,7 @@ export class FakeGitHub {
     const { pathname: path, searchParams: query } = new URL(req.url ?? "/", this.url);
     const body = await readBody(req);
     const method = req.method ?? "GET";
-    let reply: { status: number; body?: unknown };
+    let reply: Answer;
     if (credential.split(".").length === 3) {
       reply = verifyJwt(credential)
         ? this.routeApp(method, path, body)
@@ -341,11 +409,16 @@ export class FakeGitHub {
     const hook = this.firedRead;
     this.firedRead = undefined;
     if (hook) await hook();
-    send(res, reply.status, reply.body, date);
+    if (reply.raw) {
+      res.writeHead(reply.status, { "content-type": "application/zip", date });
+      res.end(reply.raw);
+    } else {
+      send(res, reply.status, reply.body, date);
+    }
   }
 
   /** Calls made as the App itself, with a JWT. */
-  private routeApp(method: string, path: string, body: unknown): { status: number; body?: unknown } {
+  private routeApp(method: string, path: string, body: unknown): Answer {
     this.appCalls.push(`${method} ${path}`);
     if (method === "GET" && path === "/app") return { status: 200, body: { slug: APP_SLUG } };
     if (
@@ -357,7 +430,9 @@ export class FakeGitHub {
     if (method === "POST" && path === `/app/installations/${String(INSTALLATION_ID)}/access_tokens`) {
       const token = `ghs_${String(this.tokens.size + 1)}`;
       this.tokens.set(token, true);
-      this.tokenRepos.set(token, (body as { repositories?: string[] } | undefined)?.repositories ?? []);
+      const request = body as { repositories?: string[]; permissions?: Record<string, string> } | undefined;
+      this.tokenRepos.set(token, request?.repositories ?? []);
+      if (request?.permissions) this.tokenPermissions.set(token, request.permissions);
       return { status: 201, body: { token, expires_at: this.now() } };
     }
     return { status: 404, body: { message: `No fake for ${method} ${path} as the App` } };
@@ -369,7 +444,7 @@ export class FakeGitHub {
     token: string,
     body: unknown,
     query: URLSearchParams,
-  ): { status: number; body?: unknown } {
+  ): Answer {
     const viewer = token === DISPATCH_TOKEN ? "github-actions[bot]" : BOT_LOGIN;
     const path = decodeURIComponent(rawPath);
     const repo = `/repos/${this.repo}`;
@@ -438,6 +513,8 @@ export class FakeGitHub {
       const posted = body as { body: string; event: string; comments?: Finding[] };
       const review = this.review(number, viewer, posted.body);
       review.event = posted.event;
+      review.state = posted.event === "COMMENT" ? "COMMENTED" : posted.event;
+      review.commit = this.subject(number).headOid;
       review.comments = (posted.comments ?? []).map((c) => ({
         ...this.newComment(viewer, c.body, (id) => `${this.subject(number).url}#discussion_r${String(id)}`),
         path: c.path,
@@ -454,11 +531,13 @@ export class FakeGitHub {
           if (subject.labels.includes(label)) continue;
           subject.labels.push(label);
           this.labelEvents.push({ number: subject.number, action: "labeled", label, actor: viewer });
+          subject.labelHistory.push({ action: "labeled", label, actor: viewer, createdAt: this.now() });
         }
       } else if (method === "DELETE" && name) {
         if (!subject.labels.includes(name)) return { status: 404, body: { message: "Label does not exist" } };
         subject.labels = subject.labels.filter((label) => label !== name);
         this.labelEvents.push({ number: subject.number, action: "unlabeled", label: name, actor: viewer });
+        subject.labelHistory.push({ action: "unlabeled", label: name, actor: viewer, createdAt: this.now() });
       }
       return { status: 200, body: subject.labels.map((label) => ({ name: label })) };
     }
@@ -466,12 +545,7 @@ export class FakeGitHub {
   }
 
   /** The Actions API of ASF's own repo, as GITHUB_TOKEN sees it. */
-  private actions(
-    method: string,
-    path: string,
-    body: unknown,
-    query: URLSearchParams,
-  ): { status: number; body?: unknown } {
+  private actions(method: string, path: string, body: unknown, query: URLSearchParams): Answer {
     let match: RegExpExecArray | null;
     if (method === "POST" && (match = /^\/workflows\/([\w-]+\.yml)\/dispatches$/.exec(path))) {
       const { ref, inputs } = body as { ref: string; inputs: Record<string, string> };
@@ -495,6 +569,14 @@ export class FakeGitHub {
         }));
       const workflow_runs = runs.slice((page - 1) * perPage, page * perPage);
       return { status: 200, body: { total_count: runs.length, workflow_runs } };
+    }
+    if (method === "GET" && path === "/artifacts") return this.listArtifacts(query.get("name") ?? "");
+    if (method === "GET" && (match = /^\/artifacts\/(\d+)\/zip$/.exec(path))) {
+      const name = this.artifactNames()[Number(match[1]) - 1];
+      if (!name || this.expiredArtifacts.has(name) || this.goneArtifacts.has(name)) {
+        return { status: 410, body: { message: "Gone" } };
+      }
+      return { status: 200, raw: zip(join(this.artifactDir, name)) };
     }
     if (method === "POST" && (match = /^\/runs\/(\d+)\/cancel$/.exec(path))) {
       const run = this.workflowRuns.find((r) => r.id === Number(match?.[1]));
@@ -548,6 +630,18 @@ export class FakeGitHub {
     return { status: 204 };
   }
 
+  /** The artifacts uploaded so far, by name; an artifact's ID is its place in this list, from 1. */
+  private artifactNames(): string[] {
+    return this.artifactDir && existsSync(this.artifactDir) ? readdirSync(this.artifactDir).sort() : [];
+  }
+
+  private listArtifacts(name: string) {
+    const artifacts = this.artifactNames()
+      .map((n, i) => ({ id: i + 1, name: n, expired: this.expiredArtifacts.has(n) }))
+      .filter((artifact) => !name || artifact.name === name);
+    return { status: 200, body: { total_count: artifacts.length, artifacts } };
+  }
+
   private finish(run: WorkflowRun): void {
     run.status = "completed";
     run.conclusion = "cancelled";
@@ -565,6 +659,12 @@ export class FakeGitHub {
         this.afterRead = undefined;
         const subject = this.subjects.get(variables.number as number);
         return { data: { repository: { issueOrPullRequest: subject ? view.subject(subject) : null } } };
+      }
+      case "AsfRetroSources": {
+        const subject = this.subjects.get(variables.number as number);
+        if (subject?.kind !== "pr") return { data: { repository: { pullRequest: null } } };
+        const tickets = subject.closes.flatMap((n) => this.subjects.get(n) ?? []);
+        return { data: { repository: { pullRequest: view.retro(subject, tickets) } } };
       }
       case "AsfMoreComments": {
         const subject = [...this.subjects.values()].find((s) => s.nodeId === variables.id);
@@ -654,6 +754,86 @@ class GraphView {
 
   review = (r: Review) => ({ ...this.input(r), comments: this.page(r.comments, undefined, this.input) });
 
+  /** One of the entries a retro reads: a comment, review or review comment. */
+  entry = (c: Comment) => ({
+    author: { login: c.author.replace(/\[bot\]$/, "") },
+    viewerDidAuthor: c.author === this.viewer,
+    body: c.body,
+    createdAt: c.createdAt,
+    url: c.url,
+  });
+
+  /** A PR as the retro's query reads it, with the tickets it closes. */
+  retro(pr: Subject, tickets: Subject[]) {
+    const nodes = <T>(items: T[]) => ({ nodes: items });
+    return {
+      number: pr.number,
+      title: pr.title,
+      body: pr.body,
+      url: pr.url,
+      state: pr.state,
+      createdAt: pr.createdAt,
+      headRefName: pr.headRef,
+      headRefOid: pr.headOid,
+      author: { login: pr.author },
+      labels: nodes(pr.labels.map((name) => ({ name }))),
+      comments: nodes(pr.comments.map(this.entry)),
+      reviews: nodes(
+        pr.reviews.map((r) => ({
+          ...this.entry(r),
+          state: r.state ?? "COMMENTED",
+          commit: r.commit ? { oid: r.commit } : null,
+          comments: { totalCount: r.comments.length },
+        })),
+      ),
+      // One thread per review comment.
+      reviewThreads: nodes(
+        pr.reviews.flatMap((r) =>
+          r.comments.map((c) => ({
+            path: c.path ?? "",
+            line: c.line ?? null,
+            isResolved: false,
+            comments: nodes([this.entry(c)]),
+          })),
+        ),
+      ),
+      commits: nodes(
+        pr.commits.map((c) => ({
+          commit: {
+            oid: c.oid,
+            messageHeadline: c.message,
+            committedDate: c.committedAt,
+            statusCheckRollup: c.ci
+              ? {
+                  state: c.ci,
+                  contexts: nodes(
+                    c.checks.map((check) => ({
+                      __typename: "CheckRun",
+                      name: check.name,
+                      conclusion: check.conclusion,
+                      detailsUrl: check.url,
+                    })),
+                  ),
+                }
+              : null,
+          },
+        })),
+      ),
+      closingIssuesReferences: nodes(
+        tickets.map((t) => ({
+          number: t.number,
+          title: t.title,
+          body: t.body,
+          url: t.url,
+          lastEditedAt: t.lastEditedAt,
+          labels: nodes(t.labels.map((name) => ({ name }))),
+          comments: nodes(t.comments.map(this.entry)),
+          timelineItems: nodes(t.labelHistory.map(labelItem)),
+        })),
+      ),
+    };
+  }
+
   subject(subject: Subject) {
     return {
       __typename: subject.kind === "pr" ? "PullRequest" : "Issue",
@@ -672,6 +852,14 @@ class GraphView {
     };
   }
 }
+
+/** A label change as a timeline item. */
+const labelItem = (change: LabelChange) => ({
+  __typename: change.action === "labeled" ? "LabeledEvent" : "UnlabeledEvent",
+  createdAt: change.createdAt,
+  actor: { login: change.actor.replace(/\[bot\]$/, "") },
+  label: { name: change.label },
+});
 
 function verifyJwt(jwt: string): boolean {
   const [header = "", payload = "", signature = ""] = jwt.split(".");

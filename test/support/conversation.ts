@@ -69,6 +69,13 @@ export class Conversation {
     this.frame(`${login} pushes`);
   }
 
+  /** `login` merges the PR, or closes it without merging, and GitHub sends the webhook. */
+  async close(login: string, { merge = true } = {}): Promise<void> {
+    this.world.gh.subject(this.number).state = merge ? "MERGED" : "CLOSED";
+    await this.deliver("pull_request", login, { action: "closed", ...this.ref });
+    this.frame(`${login} ${merge ? "merges" : "closes"} the PR`);
+  }
+
   /**
    * Routes what is waiting for the router and runs what it started, until nothing is left: the
    * App's own label events, the receiver's and the cleanups' dispatches, and the runs Actions queued.
@@ -156,8 +163,9 @@ export class Conversation {
         ],
       })),
     ].sort((a, b) => a.at.localeCompare(b.at));
+    const state = { OPEN: "", CLOSED: " (closed)", MERGED: " (merged)" }[subject.state];
     const title = this.isPr
-      ? `PR #${String(this.number)} from ${subject.headRef ?? ""}`
+      ? `PR #${String(this.number)} from ${subject.headRef ?? ""}${state}`
       : `Ticket #${String(this.number)}`;
     return [
       `${title}${eyes(subject.reactions).length ? " 👀" : ""}`,
