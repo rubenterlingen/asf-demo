@@ -3,7 +3,7 @@
 Agreed with Ruben on 2026-11-20:
 
 - Grilling (`/grill-with-docs`) happens in this session, with Ruben. In chat, use the grilling skill's format exactly: `❓ **Qn** - **title**: body`, then `➡️ recommendation`, `---` between questions, each worded so "yes" accepts. No 👍 Agree box, no "Reply 👍" line and no A/B/C headings: that style is ASF's, on GitHub (Ruben, 2026-11-20).
-- Building goes to background subagents with a fresh context, each running `/implement` → PR, pointed at the ticket and wiki pages. Agent-facing files are written with `writing-for-agents`. See [preferences](preferences.md).
+- Building goes to background subagents with a fresh context, each running `/implement` → PR, pointed at the ticket and wiki pages. Agent-facing files are written with `writing-for-agents`. See [preferences](preferences.md). Exception (Ruben, 2026-11-21): a change of a few lines I do myself, following `/implement`, in a small PR.
 - Retro (`retro` skill) on about one in five subagent sessions, those where something went wrong first. ASF's own task runs wait for the retro task (asf-demo#7).
 - Schedules, Europe/Amsterdam, firing into this session: a weekly wiki lint (Monday morning) and a daily ASF check (failed task runs, PRs waiting on Ruben, tickets on `needs-human`) that only reports.
 - This wiki lives on the orphan branch `chief-of-staff` of `asf-demo`, pushed directly, no PRs.
