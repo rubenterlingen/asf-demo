@@ -68,39 +68,36 @@ test("a PR run works on the PR's own branch", async () => {
   assert.equal(world.filesOn("agent/8"), undefined);
 });
 
-test("without the completion signal the run fails, replies that it couldn't finish, and takes its 👀 off", async () => {
+test("a run that fails after its agent replied leaves that reply standing: no fallback, no retry", async () => {
   world.gh.addSubject(7, "ticket");
   const input = world.gh.comment(7, "ruben", "Please add a page.", { eyes: true });
   const job = world.job({ number: 7, maxIterations: 1, claude: { complete: false, reply: "Half a page." } });
 
   const { run, end } = await job.all();
+  const log = `${world.dir}/prompts.txt`;
+  await world.job({ number: 7, claude: { promptLog: log } }).all();
 
   assert.equal(run.code, 1);
   assert.match(run.output, /never emitted the completion signal/);
   assert.equal(end.code, 0, end.output);
-  assert.deepEqual(world.gh.replies(7), [
-    "Half a page.",
-    "I couldn't finish implementing this. Reply to try again.",
-  ]);
+  assert.deepEqual(world.gh.replies(7).slice(0, 1), ["Half a page."]);
+  assert.equal(world.gh.replies(7).length, 2, "the next run's, not a fallback");
+  assert.deepEqual(world.gh.dispatches, []);
   assert.deepEqual(input.reactions, []);
-  assert.deepEqual(world.gh.subject(7).labels, []);
+  assert.equal(lastChanges(log), "None.\n", "the reply handled the input");
 });
 
-test("every reply of a run carries one tag: the run's id and attempt, and its start by GitHub's clock", async () => {
+test("every reply of a run carries one tag: the run's id and attempt, its start by GitHub's clock, its task", async () => {
   world.gh.addSubject(7, "ticket");
   const input = world.gh.comment(7, "ruben", "Please add a page.");
-  const job = world.job({ number: 7, maxIterations: 1, claude: { complete: false, reply: "Half a page." } });
+  const job = world.job({ number: 7, claude: { reply: "Half a page." } });
 
   await job.all();
 
-  const [agent, cleanup] = world.gh.tags(7);
-  assert.ok(agent && cleanup);
-  assert.deepEqual(
-    { ...agent, mark: "failed" },
-    cleanup,
-    "the cleanup's reply carries the run's tag, marked as failed",
-  );
-  assert.equal(agent.mark, null);
+  const [agent, other] = world.gh.tags(7);
+  assert.ok(agent);
+  assert.equal(other, undefined);
+  assert.deepEqual([agent.mark, agent.task, agent.tries], [null, "implement", 1]);
   assert.equal(agent.run, `${job.runId}-1`);
   const [reply] = world.gh.subject(7).comments.filter((c) => c.author === BOT_LOGIN);
   assert.ok(Date.parse(input.updatedAt) < Date.parse(agent.startedAt), "after the input it saw");
@@ -474,7 +471,7 @@ test("the prompt gets REPO, NUMBER, KIND, the reply tag and the task's own argum
   assert.ok(tag);
   assert.equal(
     readFileSync(log, "utf8"),
-    `Work on ticket 7 in rubenterlingen/portfolio. Extra: x.\nReply tag: <!-- asf-reply 9001-1 ${tag.startedAt} -->\nChanges:\nNone.\n`,
+    `Work on ticket 7 in rubenterlingen/portfolio. Extra: x.\nReply tag: <!-- asf-reply 9001-1 ${tag.startedAt} task=implement -->\nChanges:\nNone.\n`,
   );
 });
 
@@ -524,9 +521,7 @@ test("a run that fails, times out or is cancelled by hand leaves its input unhan
   const input = world.gh.comment(7, "ruben", "Please add a page.", { eyes: true });
   const log = `${world.dir}/prompts.txt`;
 
-  await world
-    .job({ number: 7, maxIterations: 1, claude: { complete: false, reply: "Half a page.", promptLog: log } })
-    .all();
+  await world.job({ number: 7, maxIterations: 1, try: 3, claude: { complete: false, promptLog: log } }).all();
   assert.deepEqual(input.reactions, [], "👀 goes, as the run is over");
   const cancelled = world.job({ number: 7 });
   await cancelled.begin();
@@ -538,8 +533,7 @@ test("a run that fails, times out or is cancelled by hand leaves its input unhan
   assert.equal(lastChanges(log), `- new comment: ${input.url}\n- new comment: ${retry.url}\n`);
   assert.deepEqual(
     world.gh.tags(7).map((tag) => tag.mark),
-    [null, "failed", "failed", null],
-    "the agent's own reply in a failed run doesn't count as handling it",
+    ["failed", "failed", null],
   );
   const next = `${world.dir}/next.txt`;
   await world.job({ number: 7, claude: { promptLog: next } }).all();
@@ -928,7 +922,10 @@ test("a review the App posts is the run's reply, but answers no input: a comment
     { review: "COMMENT 1 Standards finding.", comments: ["**1 · Standards**: a long name."] },
   ]);
   assert.deepEqual(world.gh.replies(8), ["I've finished answering you."], "no fallback for the review");
-  assert.match(world.gh.subject(8).reviews[0]?.body ?? "", /<!-- asf-reply \S+ \S+ review -->$/);
+  assert.match(
+    world.gh.subject(8).reviews[0]?.body ?? "",
+    /<!-- asf-reply \S+ \S+ answers-no-input task=review -->$/,
+  );
   assert.equal(lastChanges(log), `- new comment: ${before.url}\n- new comment: ${after.url}\n`);
 });
 
@@ -1001,7 +998,7 @@ test("triage runs its own prompt on a PR: a comment response through input-pendi
   assert.match(prompt, /Follow the steps for a pr: \*\*On a ticket\*\* or \*\*On a PR\*\*/);
   assert.match(prompt, /`gh issue edit 8 --add-label agent:input-pending`/);
   assert.match(prompt, /`gh issue edit 8 --add-label agent:review`/);
-  assert.match(prompt, /end the reply with `<!-- asf-reply \S+ \S+ handoff -->`/);
+  assert.match(prompt, /end the reply with `<!-- asf-reply \S+ \S+ handoff task=triage -->`/);
   assert.doesNotMatch(prompt, /\{\{/);
 });
 
@@ -1128,4 +1125,68 @@ test("a run that runs out of its own time tries again too; one cancelled by hand
   assert.deepEqual(dispatched, ["retry"]);
   assert.equal(world.gh.dispatches.length, 1, "no retry for the cancelled run");
   assert.deepEqual(world.gh.replies(7), ["I couldn't finish planning this. Reply to try again."]);
+});
+
+test("a retry that can't be sent ends the run as the last try would: the fallback, and no 👀", async () => {
+  world.gh.addSubject(7, "ticket");
+  const input = world.gh.comment(7, "ruben", "Please add a page.", { eyes: true });
+  world.gh.failDispatchOf = ["retry"];
+
+  const { end } = await world.job({ number: 7, maxIterations: 1, claude: { complete: false } }).all();
+
+  assert.equal(end.code, 1, "the failed dispatch fails the step");
+  assert.deepEqual(world.gh.replies(7), ["I couldn't finish implementing this. Reply to try again."]);
+  assert.deepEqual(input.reactions, []);
+});
+
+test("a failed run with input pending retries, and leaves the input to the retry's end", async () => {
+  world.gh.addSubject(7, "ticket");
+  const job = world.job({ number: 7, maxIterations: 1, claude: { complete: false } });
+
+  await job.begin();
+  world.gh.subject(7).labels.push("agent:input-pending");
+  await job.run();
+  await job.end();
+
+  assert.deepEqual(
+    world.gh.dispatches.map((d) => d.client_payload.event),
+    ["retry"],
+  );
+  assert.deepEqual(world.gh.subject(7).labels, ["agent:input-pending"]);
+});
+
+test("pending input whose dispatch fails goes back on the subject, and fails the step", async () => {
+  world.gh.addSubject(7, "ticket");
+  const job = world.job({ number: 7 });
+
+  await job.begin();
+  world.gh.subject(7).labels.push("agent:input-pending");
+  await job.run();
+  world.gh.failDispatchOf = ["input-pending"];
+  const end = await job.end();
+
+  assert.equal(end.code, 1);
+  assert.deepEqual(world.gh.subject(7).labels, ["agent:input-pending"]);
+});
+
+test("the agent's time limit counts from the job's start, so a slow setup still ends in a retry", async () => {
+  world.gh.addSubject(7, "ticket");
+  const job = world.job({
+    number: 7,
+    task: "plan",
+    interruptible: true,
+    agentMinutes: 1,
+    jobStartedAt: Date.now() - 10 * 60_000,
+  });
+
+  await job.begin();
+  const started = Date.now();
+  await job.timeoutRun();
+  await job.end();
+
+  assert.ok(Date.now() - started < 20_000, "the limit was already past");
+  assert.deepEqual(
+    world.gh.dispatches.map((d) => d.client_payload.event),
+    ["retry"],
+  );
 });

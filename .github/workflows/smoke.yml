@@ -1,7 +1,7 @@
 name: Smoke
 
 # Run by hand, or by the router on `agent:smoke`: proves a run works on one ticket or PR, end to end.
-run-name: smoke · ${{ inputs.repo }}#${{ inputs.number }}
+run-name: smoke · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }}
 
 on:
   workflow_dispatch:

@@ -33,6 +33,9 @@ export type Payload = {
   label: string | null;
   comment_id: number | null;
   review_id: number | null;
+  /** A retry's task and try. */
+  task?: string;
+  try?: number;
 };
 
 export type JobOptions = {
@@ -56,6 +59,8 @@ export type JobOptions = {
   try?: number;
   /** The agent's own time limit, in minutes: a fraction for a test. */
   agentMinutes?: number;
+  /** When the job started, in ms, as its first step records it; by default when run.ts starts. */
+  jobStartedAt?: number;
 };
 
 /** What a task workflow passes to the run action. */
@@ -335,6 +340,7 @@ export class Job {
       ASF_MAX_ITERATIONS: String(this.options.maxIterations ?? 3),
       ASF_TRY: this.options.try === undefined ? "" : String(this.options.try),
       ASF_AGENT_MINUTES: this.options.agentMinutes === undefined ? "" : String(this.options.agentMinutes),
+      ASF_JOB_STARTED: this.options.jobStartedAt === undefined ? "" : String(this.options.jobStartedAt),
       ASF_DISPATCH_TOKEN: DISPATCH_TOKEN,
       ASF_PROMPT_FILE: this.promptFile,
       ASF_PROMPT_ARGS: JSON.stringify(this.options.promptArgs ?? { EXTRA: "-" }),

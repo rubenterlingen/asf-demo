@@ -66,7 +66,7 @@ export const takesInput = (task: string): boolean => info(task).takesInput ?? tr
 export const handsOff = (task: string): boolean => info(task).handsOff ?? false;
 
 /** The mark a successful run's replies carry: a task that takes no input answers none. */
-export const replyMark = (task: string): Mark | null => (takesInput(task) ? null : "review");
+export const replyMark = (task: string): Mark | null => (takesInput(task) ? null : "answers-no-input");
 
 /** The working comment's text; a task without its own says it's thinking. */
 export const workingText = (task: string): string => info(task).working ?? "Thinking…";

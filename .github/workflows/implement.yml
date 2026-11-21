@@ -1,7 +1,7 @@
 name: Implement
 
 # Started by the router (#3) on `agent:implement`, or by hand: turns a ticket into a PR.
-run-name: implement · ${{ inputs.repo }}#${{ inputs.number }}
+run-name: implement · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }}
 
 on:
   workflow_dispatch:

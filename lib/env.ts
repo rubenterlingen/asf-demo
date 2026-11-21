@@ -2,7 +2,7 @@
 import { appendFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { AgentName } from "./agent.ts";
-import { connect, connectAsApp } from "./github.ts";
+import { connect, connectAsApp, type Asf } from "./github.ts";
 import type { Run } from "./base.ts";
 import { parseRepo } from "./subject.ts";
 
@@ -34,7 +34,7 @@ export function readRun(): Run {
 }
 
 /** ASF's own repo and a client for it, with the job's GITHUB_TOKEN: it reads the runs and dispatches. */
-export function connectAsf(): { gh: ReturnType<typeof connect>; repo: string } {
+export function connectAsf(): Asf {
   return {
     gh: connect({ apiUrl: apiUrl(), token: required("ASF_DISPATCH_TOKEN") }),
     repo: required("GITHUB_REPOSITORY"),

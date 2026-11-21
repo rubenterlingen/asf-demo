@@ -66,8 +66,8 @@ async function post(kind: "issues" | "pulls", path: string, body: unknown): Prom
 
 /** The prompt's first reply tag; with `handoff`, marked as triage's HANDOFF_TAG marks it. */
 const tag = (handoff = false) => {
-  const reply = /<!-- asf-reply \S+ \S+(?: \w+)? -->/.exec(prompt)?.[0];
-  return handoff ? reply?.replace(/(<!-- asf-reply \S+ \S+).*-->/, "$1 handoff -->") : reply;
+  const reply = /<!-- asf-reply [^>]+ -->/.exec(prompt)?.[0];
+  return handoff ? reply?.replace(/^(<!-- asf-reply \S+ \S+)(?: [a-z-]+(?= |$))?/, "$1 handoff") : reply;
 };
 
 if (scenario.reply) {

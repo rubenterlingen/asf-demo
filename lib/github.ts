@@ -150,6 +150,9 @@ export async function connectAsApp(options: {
 
 export type GitHub = ReturnType<typeof connect>;
 
+/** ASF's own repo, as owner/name, where the task workflows run, and a client for it. */
+export type Asf = { gh: GitHub; repo: string };
+
 export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
   const { call, graphql, graphqlAt } = api(apiUrl, token);
   const issuePath = (subject: SubjectRef) =>

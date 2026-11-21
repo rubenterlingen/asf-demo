@@ -4,8 +4,7 @@ import { resolve } from "node:path";
 import { runTask } from "../lib/agent.ts";
 import { ASF_ROOT, readAgent, readRun, required, stepFiles } from "../lib/env.ts";
 import { renderChanges } from "../lib/input.ts";
-import { readState, runName } from "../lib/base.ts";
-import { replyTag } from "../lib/reply.ts";
+import { readState, runTag } from "../lib/base.ts";
 import { repoPath } from "../lib/subject.ts";
 import { handsOff, replyMark } from "../lib/tasks.ts";
 
@@ -25,15 +24,20 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     setTimeout(() => process.exit(1), GRACE_MS).unref();
   });
 }
-// The agent's own time limit, inside the job's: a run that runs out of it is retried, unlike a job
-// cancelled by hand or at the job's timeout.
+// The agent's own time limit, counted from the job's start, inside the job's timeout: a run that
+// runs out of it is retried, unlike a job cancelled by hand or at the job's timeout. A slow setup
+// leaves the agent less of it, not the job's timeout first.
 const minutes = Number(process.env.ASF_AGENT_MINUTES) || 0;
 if (minutes > 0) {
-  setTimeout(() => {
-    writeFileSync(resultFile, "timeout");
-    controller.abort(new Error(`Ran out of its ${String(minutes)} minutes`));
-    setTimeout(() => process.exit(1), GRACE_MS).unref();
-  }, minutes * 60_000).unref();
+  const jobStarted = Number(process.env.ASF_JOB_STARTED) || Date.now();
+  setTimeout(
+    () => {
+      writeFileSync(resultFile, "timeout");
+      controller.abort(new Error(`Ran out of its ${String(minutes)} minutes`));
+      setTimeout(() => process.exit(1), GRACE_MS).unref();
+    },
+    Math.max(0, jobStarted + minutes * 60_000 - Date.now()),
+  ).unref();
 }
 
 const { agent, model } = readAgent();
@@ -47,11 +51,11 @@ const { result, message } = await runTask({
     NUMBER: String(run.subject.number),
     KIND: state.kind,
     CHANGES: renderChanges(state.changes),
-    REPLY_TAG: replyTag(runName(run), state.startedAt, replyMark(run.task)),
+    REPLY_TAG: runTag(run, state, replyMark(run.task)),
     // Triage's own: the tag for a reply that hands the input on, and the tasks at work beside it.
     ...(handsOff(run.task)
       ? {
-          HANDOFF_TAG: replyTag(runName(run), state.startedAt, "handoff"),
+          HANDOFF_TAG: runTag(run, state, "handoff"),
           RUNNING:
             state.running === undefined
               ? "Unknown."

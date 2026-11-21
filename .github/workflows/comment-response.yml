@@ -1,7 +1,7 @@
 name: Comment response
 
 # Started by the router (#3) on human input, or by hand: answers it on the ticket or PR.
-run-name: comment-response · ${{ inputs.repo }}#${{ inputs.number }}
+run-name: comment-response · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }}
 
 on:
   workflow_dispatch:

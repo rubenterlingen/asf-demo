@@ -3,7 +3,7 @@ name: Triage
 # Started by the router (#3) on `agent`, on a ticket or PR without a task label, or by hand:
 # decides what it needs next (a plan or an implementation for a ticket; a comment response, a
 # review or nothing for a PR), and starts it.
-run-name: triage · ${{ inputs.repo }}#${{ inputs.number }}
+run-name: triage · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }}
 
 on:
   workflow_dispatch:

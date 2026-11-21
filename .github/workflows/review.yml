@@ -2,7 +2,7 @@ name: Review
 
 # Started by the router (#3) on `agent:review`, and on every push to a PR that has it, or by hand:
 # reviews the PR against its base and posts the findings as one review.
-run-name: review · ${{ inputs.repo }}#${{ inputs.number }}
+run-name: review · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }}
 
 on:
   workflow_dispatch:

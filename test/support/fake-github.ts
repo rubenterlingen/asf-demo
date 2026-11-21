@@ -104,6 +104,8 @@ export class FakeGitHub {
   failActions = false;
   /** Makes every new comment fail, as when GitHub's API errors. */
   failNewComments = false;
+  /** Makes every dispatch of these router events fail, such as `retry` or `input-pending`. */
+  failDispatchOf: string[] = [];
   /** Runs once, after the next subject read was answered from the state before it. */
   private afterRead: (() => Promise<void> | void) | undefined;
   private firedRead: (() => Promise<void> | void) | undefined;
@@ -200,15 +202,19 @@ export class FakeGitHub {
     id: number,
     task: string,
     number: number,
-    { status = "in_progress", attempt = 1 }: { status?: WorkflowRun["status"]; attempt?: number } = {},
+    {
+      status = "in_progress",
+      attempt = 1,
+      try: tryNumber = 1,
+    }: { status?: WorkflowRun["status"]; attempt?: number; try?: number } = {},
   ): WorkflowRun {
     const run: WorkflowRun = {
       id,
       attempt,
       workflow: `${task}.yml`,
       ref: "refs/heads/main",
-      inputs: { repo: this.repo, number: String(number) },
-      title: `${task} · ${this.repo}#${String(number)}`,
+      inputs: { repo: this.repo, number: String(number), try: String(tryNumber) },
+      title: `${task} · ${this.repo}#${String(number)} · try ${String(tryNumber)}`,
       group: "",
       cancelInProgress: false,
       status,
@@ -384,7 +390,11 @@ export class FakeGitHub {
       const repo = match[1] ?? "";
       const appToken = this.tokenRepos.get(token)?.includes(repo.split("/")[1] ?? "") ?? false;
       if (token !== DISPATCH_TOKEN && !appToken) return { status: 403, body: { message: "Wrong token" } };
-      this.dispatches.push({ repo, ...(body as Omit<Dispatch, "repo">) });
+      const dispatch = { repo, ...(body as Omit<Dispatch, "repo">) };
+      if (this.failDispatchOf.includes(String(dispatch.client_payload.event))) {
+        return { status: 500, body: { message: "Boom" } };
+      }
+      this.dispatches.push(dispatch);
       this.writes.push(`dispatch ${repo}`);
       return { status: 204 };
     }

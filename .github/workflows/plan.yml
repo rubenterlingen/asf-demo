@@ -2,7 +2,7 @@ name: Plan
 
 # Started by the router (#3) on `agent:plan`, and on input while a ticket has it, or by hand:
 # grills the ticket in its comments until it has a plan.
-run-name: plan · ${{ inputs.repo }}#${{ inputs.number }}
+run-name: plan · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }}
 
 on:
   workflow_dispatch:
