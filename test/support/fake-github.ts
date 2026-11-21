@@ -80,6 +80,8 @@ export class FakeGitHub {
   readonly dispatches: Dispatch[] = [];
   /** The writes made, in order, as `<what> <target>`: for checking what happened before what. */
   readonly writes: string[] = [];
+  /** The calls made as the App itself, with a JWT, as `<method> <path>`. */
+  readonly appCalls: string[] = [];
   /** The repos each installation token was made for, by name. */
   private readonly tokenRepos = new Map<string, string[]>();
   readonly workflowRuns: WorkflowRun[] = [];
@@ -238,6 +240,7 @@ export class FakeGitHub {
 
   /** Calls made as the App itself, with a JWT. */
   private routeApp(method: string, path: string, body: unknown): { status: number; body?: unknown } {
+    this.appCalls.push(`${method} ${path}`);
     if (method === "GET" && path === "/app") return { status: 200, body: { slug: APP_SLUG } };
     if (
       method === "GET" &&

@@ -78,21 +78,43 @@ function appJwt(clientId: string, privateKey: string): string {
   return `${unsigned}.${signature}`;
 }
 
-/** Creates an installation token for one target repo, and connects with it. */
+/** The App's slug per API and App: it never changes, so a warm receiver asks for it once. */
+const slugs = new Map<string, Promise<string>>();
+
+function appSlug(app: ReturnType<typeof api>, key: string): Promise<string> {
+  let slug = slugs.get(key);
+  if (!slug) {
+    slug = app.call<{ slug: string }>("GET", "/app").then((r) => r.slug);
+    slug.catch(() => slugs.delete(key));
+    slugs.set(key, slug);
+  }
+  return slug;
+}
+
+/**
+ * Creates an installation token for one target repo, and connects with it. A webhook delivery
+ * names its installation; without it, the repo's installation is looked up.
+ */
 export async function connectAsApp(options: {
   apiUrl: string;
   clientId: string;
   privateKey: string;
   repo: TargetRepo;
+  installationId?: number;
 }): Promise<{ gh: GitHub; token: string; login: string }> {
   const app = api(options.apiUrl, appJwt(options.clientId, options.privateKey));
-  const { slug } = await app.call<{ slug: string }>("GET", "/app");
-  const installation = await app.call<{ id: number }>("GET", `/repos/${repoPath(options.repo)}/installation`);
-  const { token } = await app.call<{ token: string }>(
-    "POST",
-    `/app/installations/${String(installation.id)}/access_tokens`,
-    { repositories: [options.repo.name] },
-  );
+  const mint = async () => {
+    const id =
+      options.installationId ??
+      (await app.call<{ id: number }>("GET", `/repos/${repoPath(options.repo)}/installation`)).id;
+    return app.call<{ token: string }>("POST", `/app/installations/${String(id)}/access_tokens`, {
+      repositories: [options.repo.name],
+    });
+  };
+  const [slug, { token }] = await Promise.all([
+    appSlug(app, `${options.apiUrl} ${options.clientId}`),
+    mint(),
+  ]);
   return { gh: connect({ apiUrl: options.apiUrl, token }), token, login: appLogin(slug) };
 }
 

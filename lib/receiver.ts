@@ -41,6 +41,7 @@ type Webhook = {
   label?: { name: string };
   comment?: { id: number };
   review?: { id: number };
+  installation?: { id: number };
 };
 
 const SUBJECT_EVENTS = new Set([
@@ -58,28 +59,70 @@ export async function receive(request: Request, config: ReceiverConfig): Promise
     return reply(401, "Refused: the signature doesn't match.");
   }
   const name = request.headers.get("x-github-event") ?? "";
-  const payload = toPayload(name, JSON.parse(body) as Webhook);
+  const webhook = JSON.parse(body) as Webhook;
+  const payload = toPayload(name, webhook);
   if (!payload) return reply(200, `Ignored: ${name} isn't about a ticket or PR.`);
 
   const event = parseEvent(JSON.stringify(payload));
+  const timer = stopwatch();
   const credentials = { apiUrl: config.apiUrl, clientId: config.clientId, privateKey: config.privateKey };
-  const inTarget = await connectAsApp({ ...credentials, repo: event.subject.repo });
-  try {
-    const view = await inTarget.gh.readSubject(event.subject);
-    const rejected = await rejection(event, view, inTarget.gh, inTarget.login);
-    if (rejected) return reply(200, rejected);
-    await acknowledge(event, view, inTarget.gh, inTarget.login);
-  } finally {
-    await inTarget.gh.revokeToken();
-  }
+  // asf-demo's token is made alongside the checks, so the dispatch needn't wait for it after 👀.
+  const inAsf = timer.time("connect-asf", () =>
+    connectAsApp({ ...credentials, repo: parseRepo(config.asfRepo) }),
+  );
+  inAsf.catch(() => undefined);
+  const inTarget = timer.time("connect", () =>
+    connectAsApp({ ...credentials, repo: event.subject.repo, installationId: webhook.installation?.id }),
+  );
+  inTarget.catch(() => undefined);
 
-  const inAsf = await connectAsApp({ ...credentials, repo: parseRepo(config.asfRepo) });
+  let text: string;
   try {
-    await inAsf.gh.dispatch(config.asfRepo, "asf", payload);
+    const { gh, login } = await inTarget;
+    const view = await timer.time("read", () => gh.readSubject(event.subject));
+    const rejected = await timer.time("check", () => rejection(event, view, gh, login));
+    if (rejected) {
+      text = rejected;
+    } else {
+      await settleAll([
+        timer.time("eyes", () => acknowledge(event, view, gh, login)),
+        timer.time("dispatch", async () => (await inAsf).gh.dispatch(config.asfRepo, "asf", payload)),
+      ]);
+      text = `Forwarded: ${name} ${event.action ?? ""} on ${describeSubject(event.subject)}.`;
+    }
   } finally {
-    await inAsf.gh.revokeToken();
+    await timer.time("revoke", () =>
+      Promise.allSettled([inTarget, inAsf].map(async (connection) => (await connection).gh.revokeToken())),
+    );
   }
-  return reply(200, `Forwarded: ${name} ${event.action ?? ""} on ${describeSubject(event.subject)}.`);
+  const timing = timer.total();
+  console.log(`${text} ${timing}`);
+  return new Response(text, { status: 200, headers: { "server-timing": timing } });
+}
+
+/** Waits for every one of `work`, then throws the first error, if any. */
+async function settleAll(work: Promise<unknown>[]): Promise<void> {
+  const failed = (await Promise.allSettled(work)).find((r) => r.status === "rejected");
+  if (failed) throw failed.reason;
+}
+
+/** How long each step of a delivery took, as a Server-Timing header: also in the log, for Vercel. */
+function stopwatch() {
+  const started = performance.now();
+  const steps: string[] = [];
+  const entry = (name: string, since: number) =>
+    `${name};dur=${String(Math.round(performance.now() - since))}`;
+  return {
+    async time<T>(name: string, work: () => Promise<T>): Promise<T> {
+      const start = performance.now();
+      try {
+        return await work();
+      } finally {
+        steps.push(entry(name, start));
+      }
+    },
+    total: () => [...steps, entry("total", started)].join(", "),
+  };
 }
 
 /** Whether `header` is GitHub's HMAC-SHA256 of the raw body, compared in constant time. */

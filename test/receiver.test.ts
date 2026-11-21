@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, test } from "node:test";
 import { configFromEnv, receive, type ReceiverConfig } from "../lib/receiver.ts";
-import { APP_KEYS, ASF_REPO, BOT_LOGIN, CLIENT_ID } from "./support/fake-github.ts";
+import { APP_KEYS, ASF_REPO, BOT_LOGIN, CLIENT_ID, INSTALLATION_ID } from "./support/fake-github.ts";
 import { REPO, World } from "./support/world.ts";
 
 const SECRET = "webhook-secret";
@@ -27,7 +27,11 @@ afterEach(async () => {
 
 /** A delivery as GitHub sends it, signed with `secret`; `null` sends no signature. */
 function webhook(event: string, payload: object, secret: string | null = SECRET): Request {
-  const body = JSON.stringify({ repository: { full_name: REPO }, ...payload });
+  const body = JSON.stringify({
+    repository: { full_name: REPO },
+    installation: { id: INSTALLATION_ID },
+    ...payload,
+  });
   const headers: Record<string, string> = { "x-github-event": event, "content-type": "application/json" };
   if (secret !== null) {
     headers["x-hub-signature-256"] = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
@@ -37,7 +41,7 @@ function webhook(event: string, payload: object, secret: string | null = SECRET)
 
 const sender = (login: string) => ({ sender: { login } });
 
-test("a human's comment on a factory ticket gets 👀 first, then goes to the router as its event", async () => {
+test("a human's comment on a factory ticket gets 👀 and goes to the router as its event", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const comment = world.gh.comment(7, "ruben", "Help me plan this.");
 
@@ -52,7 +56,7 @@ test("a human's comment on a factory ticket gets 👀 first, then goes to the ro
   );
 
   assert.equal(response.status, 200, await response.text());
-  assert.deepEqual(world.gh.writes, [`eyes ${comment.nodeId}`, `dispatch ${ASF_REPO}`]);
+  assert.deepEqual(world.gh.writes.toSorted(), [`dispatch ${ASF_REPO}`, `eyes ${comment.nodeId}`]);
   assert.deepEqual(world.gh.dispatches[0], {
     repo: ASF_REPO,
     event_type: "asf",
@@ -85,7 +89,7 @@ test("a human's label that starts a task gets 👀 on the ticket and goes to the
   );
 
   assert.equal(response.status, 200);
-  assert.deepEqual(world.gh.writes, [`eyes ${ticket.nodeId}`, `dispatch ${ASF_REPO}`]);
+  assert.deepEqual(world.gh.writes.toSorted(), [`dispatch ${ASF_REPO}`, `eyes ${ticket.nodeId}`]);
   assert.equal(world.gh.dispatches[0]?.client_payload.label, "agent:plan");
 });
 
@@ -182,6 +186,67 @@ test("on a PR, a comment and a review go to the router as the PR's events", asyn
   );
 });
 
+test("the receiver asks for the App's slug once, and takes the target's installation from the delivery", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const comments = [world.gh.comment(7, "ruben", "One."), world.gh.comment(7, "ruben", "Two.")];
+
+  for (const comment of comments) {
+    const delivery = webhook("issue_comment", {
+      action: "created",
+      issue: { number: 7 },
+      comment: { id: comment.id },
+      ...sender("ruben"),
+    });
+    assert.equal((await receive(delivery, config)).status, 200);
+  }
+
+  const calls = (call: string) => world.gh.appCalls.filter((c) => c === call).length;
+  assert.equal(calls("GET /app"), 1);
+  assert.equal(calls(`GET /repos/${REPO}/installation`), 0);
+  assert.equal(world.gh.dispatches.length, 2);
+});
+
+test("the receiver revokes every token it made once it has answered, also for what it ignores", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  world.gh.addSubject(8, "ticket");
+  const comment = world.gh.comment(7, "ruben", "Plan this.");
+
+  await receive(
+    webhook("issue_comment", {
+      action: "created",
+      issue: { number: 7 },
+      comment: { id: comment.id },
+      ...sender("ruben"),
+    }),
+    config,
+  );
+  await receive(webhook("issues", { action: "edited", issue: { number: 8 }, ...sender("ruben") }), config);
+
+  assert.equal(world.gh.dispatches.length, 1, "the dispatch had a live token");
+  assert.notEqual(world.gh.tokens.size, 0);
+  assert.equal([...world.gh.tokens.values()].includes(true), false);
+});
+
+test("the receiver's answer says how long each step took, for measuring 👀", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const comment = world.gh.comment(7, "ruben", "Plan this.");
+
+  const response = await receive(
+    webhook("issue_comment", {
+      action: "created",
+      issue: { number: 7 },
+      comment: { id: comment.id },
+      ...sender("ruben"),
+    }),
+    config,
+  );
+
+  const timing = response.headers.get("server-timing") ?? "";
+  for (const step of ["connect", "read", "check", "eyes", "dispatch", "revoke", "total"]) {
+    assert.match(timing, new RegExp(`(^|, )${step};dur=\\d+`), step);
+  }
+});
+
 test("a delivery without the right signature is refused and does nothing", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const payload = { action: "created", issue: { number: 7 }, comment: { id: 1 }, ...sender("ruben") };
@@ -227,6 +292,7 @@ test("what the router would ignore ends at the receiver, without a dispatch", as
     `200 Ignored: ${REPO}#9 is a PR from a fork.`,
   ]);
   assert.deepEqual(world.gh.dispatches, []);
+  assert.deepEqual(world.gh.writes, [], "nothing ignored gets 👀");
 });
 
 test("the receiver's config comes from Vercel's environment, and names what's missing", () => {
