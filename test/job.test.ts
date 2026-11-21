@@ -289,6 +289,22 @@ test("input a failed run picked up is in CHANGES again for the next run, which h
   assert.deepEqual(marker(world.gh.statusComment(7)?.body).runs, { implement: 3 });
 });
 
+test("begin and the cleanup need no node_modules, so they run before the install and after a failed one", async () => {
+  world.gh.addSubject(7, "ticket");
+  const job = world.job({ number: 7, uninstalled: true });
+
+  const begin = await job.begin();
+  assert.equal(begin.code, 0, begin.output);
+  assert.match(world.gh.statusComment(7)?.body ?? "", /^🤖 ASF is implementing this ticket…/);
+  assert.equal(existsSync(join(job.home, ".claude/skills/grilling/SKILL.md")), true);
+  assert.match((await job.run()).output, /Cannot find package '@ai-hero\/sandcastle'/, "nothing installed");
+  const end = await job.end();
+
+  assert.equal(end.code, 0, end.output);
+  assert.match(world.gh.statusComment(7)?.body ?? "", /^🤖 ASF stopped implementing this ticket\./);
+  assert.deepEqual(world.gh.subject(7).labels, []);
+});
+
 test("the cleanup creates its own token, so it still works once the run's token expired", async () => {
   world.gh.addSubject(7, "ticket");
   const job = world.job({ number: 7 });

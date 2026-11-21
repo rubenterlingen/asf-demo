@@ -44,6 +44,7 @@ export async function prepare(workspace: Workspace): Promise<{ branch: string }>
   await setGlobal(`http.${workspace.serverUrl}/.extraheader`, `AUTHORIZATION: basic ${basic}`);
 
   const url = `${workspace.serverUrl}/${repoPath(workspace.subject.repo)}.git`;
+  // Blobless rather than shallow: the agent needs history, as implement's review against origin/main does.
   await git(workspace.home, "clone", "-q", "--filter=blob:none", url, workspace.checkout);
   await appendFile(join(workspace.checkout, ".git/info/exclude"), ".sandcastle/\n");
 

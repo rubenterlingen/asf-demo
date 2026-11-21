@@ -1,7 +1,16 @@
 // A world to run ASF jobs in: a fake GitHub, a target repo as a bare git repo on disk, a fake
 // Claude on PATH, and a fresh runner per job. A job runs the same three commands the action runs.
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { APP_KEYS, ASF_REPO, CLIENT_ID, DISPATCH_TOKEN, FakeGitHub } from "./fake-github.ts";
@@ -39,6 +48,8 @@ export type JobOptions = {
   agent?: AgentName;
   /** Run as `.github/workflows/<workflow>.yml` does: its task, prompt, iterations and interruptible. */
   workflow?: string;
+  /** Run from a checkout of asf-demo without node_modules, as the action's Begin and cleanup can. */
+  uninstalled?: boolean;
 };
 
 /** What a task workflow passes to the run action. */
@@ -152,6 +163,16 @@ export class World {
 
   get bin(): string {
     return join(this.dir, "bin");
+  }
+
+  /** A copy of the asf-demo files a run uses, without node_modules: a checkout before the install. */
+  get uninstalled(): string {
+    const root = join(this.dir, "asf-demo");
+    if (!existsSync(root)) {
+      for (const path of ["package.json", "lib", "runner", ".agents", "docs"])
+        cpSync(join(ROOT, path), join(root, path), { recursive: true });
+    }
+    return root;
   }
 }
 
@@ -285,18 +306,20 @@ export class Job {
     extraEnv: NodeJS.ProcessEnv = {},
     onSpawn?: (child: ReturnType<typeof spawn>) => void,
   ): Promise<Exit> {
-    return spawnNode(script, { ...this.env(), ...extraEnv }, onSpawn);
+    const root = this.options.uninstalled ? this.world.uninstalled : ROOT;
+    return spawnNode(script, { ...this.env(), ...extraEnv }, onSpawn, root);
   }
 }
 
-/** Runs one of ASF's entry points as a process, from the asf-demo root. */
+/** Runs one of ASF's entry points as a process, from an asf-demo root. */
 function spawnNode(
   script: string,
   env: NodeJS.ProcessEnv,
   onSpawn?: (child: ReturnType<typeof spawn>) => void,
+  root = ROOT,
 ): Promise<Exit> {
   return new Promise((done) => {
-    const child = spawn(process.execPath, [join(ROOT, script)], { cwd: ROOT, env });
+    const child = spawn(process.execPath, [join(root, script)], { cwd: root, env });
     let output = "";
     child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
     child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
