@@ -291,7 +291,7 @@ test("a task's max-iterations caps how often the agent is asked", async () => {
   assert.match(run.output, /never emitted the completion signal \(1 iterations\)/);
 });
 
-test("a job that fails before the status comment ends without touching the subject", async () => {
+test("a job that fails before the intro comment ends without touching the subject", async () => {
   const job = world.job({ number: 99 });
 
   const { begin, end } = await job.all();

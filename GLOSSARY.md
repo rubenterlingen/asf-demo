@@ -41,9 +41,9 @@ The task that grills in the ticket tracker and writes the plan.
 A point where work stops until a human approves it: the plan before implementation, and the PR before merge.
 _Avoid_: approval step, checkpoint
 
-**Status comment**:
-The factory's one comment on a ticket or PR, showing its current state in its own voice. It's edited in place, or posted again below newer comments so people see it.
-_Avoid_: bot comment, progress comment
+**Intro comment**:
+The factory's first comment on a ticket or PR: it says the factory is following it, and holds the factory's memory of what it has seen.
+_Avoid_: status comment, bot comment
 
 **Human input**:
 A comment, review or edit to a ticket or PR by someone allowed to direct the factory there, including their tick in the factory's Agree box; never the factory's own words. Without it, the factory runs only a few times on a ticket before it stops and waits.

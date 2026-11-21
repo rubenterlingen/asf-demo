@@ -6,7 +6,7 @@ The input since the last successful run, each a link to it, or the ID of a delet
 
 When that list is "None.", the request is the {{KIND}}'s body: someone just brought ASF in.
 
-1. Read the {{KIND}} and its threads: `gh issue view {{NUMBER}} --comments` for a ticket; `gh pr view {{NUMBER}} --comments` and `gh api repos/{{REPO}}/pulls/{{NUMBER}}/comments` for a PR. The comment with `asf-status` in it is ASF's own status comment: leave it as it is.
+1. Read the {{KIND}} and its threads: `gh issue view {{NUMBER}} --comments` for a ticket; `gh pr view {{NUMBER}} --comments` and `gh api repos/{{REPO}}/pulls/{{NUMBER}}/comments` for a PR. The comment with `asf-status` in it is ASF's intro comment: leave it as it is.
 2. Decide what each entry of the list needs, and draft the replies. This step is done when every entry has its decision.
 
    On a PR, whose ticket is `<n>` from its branch `agent/<n>`:
@@ -26,6 +26,6 @@ When that list is "None.", the request is the {{KIND}}'s body: someone just brou
    - A greeting or a thank-you: draft a one-line reply. On a first reply, say what you can do here: answer, plan, or implement.
    - A deleted comment: no reply.
 3. Hand off. For each label you noted, on its ticket: remove `needs-human` and that label, then add the label, as two commands, because adding is what starts the task. For example: `gh issue edit 7 --remove-label needs-human,agent:implement`, then `gh issue edit 7 --add-label agent:implement`.
-4. Post every draft now, after all other changes. Every draft that asks a question ends with the line `- [ ] 👍 Agree with all recommendations`. A reply to a review comment goes in its thread: `gh api repos/{{REPO}}/pulls/{{NUMBER}}/comments/<id>/replies -f body=<reply>`. Every other reply is a comment on the {{KIND}}: `gh issue comment {{NUMBER}} --body-file <file>`.
-5. When one of the replies is a question, add `needs-human` to this {{KIND}}: `gh issue edit {{NUMBER}} --add-label needs-human`.
+4. When one of the drafts is a question, add `needs-human` to this {{KIND}}: `gh issue edit {{NUMBER}} --add-label needs-human`.
+5. Post every draft now, after all other changes. The replies are required: they tell the humans the run is over, so every run posts at least one. When no entry got a draft, post one line saying what you did. Every draft that asks a question ends with the line `- [ ] 👍 Agree with all recommendations`. A reply to a review comment goes in its thread: `gh api repos/{{REPO}}/pulls/{{NUMBER}}/comments/<id>/replies -f body=<reply>`. Every other reply is a comment on the {{KIND}}: `gh issue comment {{NUMBER}} --body-file <file>`.
 6. Print <promise>COMPLETE</promise> on a line of its own.
