@@ -90,6 +90,9 @@ export class FakeGitHub {
   /** The repos each installation token was made for, by name. */
   private readonly tokenRepos = new Map<string, string[]>();
   readonly workflowRuns: WorkflowRun[] = [];
+  /** The pushes to branches, as the repository activity API lists them. */
+  readonly activity: { ref: string; activity_type: "push"; timestamp: string; actor: { login: string } }[] =
+    [];
   /** Installation tokens the fake handed out; `false` once expired or revoked. */
   readonly tokens = new Map<string, boolean>();
   url = "";
@@ -211,6 +214,16 @@ export class FakeGitHub {
     };
     this.workflowRuns.push(run);
     return run;
+  }
+
+  /** Records a push to `branch` by `login`, as GitHub's activity API shows it. */
+  push(branch: string, login: string): void {
+    this.activity.push({
+      ref: `refs/heads/${branch}`,
+      activity_type: "push",
+      timestamp: this.now(),
+      actor: { login },
+    });
   }
 
   /** Edits a comment as `editor`. */
@@ -397,6 +410,11 @@ export class FakeGitHub {
       if (this.failNewComments) return { status: 500, body: { message: "Boom" } };
       const comment = this.comment(Number(match[1]), viewer, (body as { body: string }).body);
       return { status: 201, body: { id: comment.id, body: comment.body } };
+    }
+    if (method === "GET" && path === `${repo}/activity`) {
+      // Newest first, as GitHub lists a branch's pushes.
+      const ref = query.get("ref");
+      return { status: 200, body: [...this.activity].reverse().filter((a) => a.ref === ref) };
     }
     if (method === "POST" && (match = new RegExp(`^${repo}/pulls/(\\d+)/reviews$`).exec(path))) {
       const number = Number(match[1]);

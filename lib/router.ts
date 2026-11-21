@@ -2,15 +2,13 @@
 import { isInputEvent, type Event } from "./event.ts";
 import type { GitHub, SubjectView } from "./github.ts";
 import { unacknowledged } from "./input.ts";
-import { handledBefore, hasReplied, PAUSE_TAG, runsSinceInput } from "./reply.ts";
+import { handledBefore, hasReplied, PAUSE_TAG } from "./reply.ts";
 import { ROUTES } from "./routes.ts";
 import { INPUT_PENDING } from "./base.ts";
+import { CHAIN_LIMIT, chainRuns } from "./chain.ts";
 import { activeRuns, attemptName, type TaskRun } from "./runs.ts";
 import { describeSubject, repoPath } from "./subject.ts";
-import { TASKS, type TaskName } from "./tasks.ts";
-
-/** How often the factory may run on a subject with no human input in between. */
-export const CHAIN_LIMIT = 3;
+import { isTask, takesInput, TASKS, type TaskName } from "./tasks.ts";
 
 const NEEDS_HUMAN = "needs-human";
 
@@ -42,10 +40,12 @@ export async function route(event: Event, router: RouterContext): Promise<string
 
   // The run that sends input-pending is still finishing, so it would count as running.
   const running = event.event === "input-pending" ? [] : await runningTasks(router, event, view);
-  let task: TaskName | undefined;
+  // A retry starts the task of the run that failed, as its next try.
+  let task: TaskName | undefined =
+    event.event === "retry" && event.task && isTask(event.task) ? event.task : undefined;
   if (input) {
     // A review runs beside the input: it goes to a comment response.
-    const takers = running.filter((run) => TASKS[run.task].takesInput);
+    const takers = running.filter((run) => takesInput(run.task));
     const waiting = takers.find((run) => !TASKS[run.task].interruptible);
     if (waiting) {
       await target.addLabel(event.subject, INPUT_PENDING);
@@ -56,7 +56,7 @@ export async function route(event: Event, router: RouterContext): Promise<string
   task ??= ROUTES.find((r) => matches(r.when, event, view, input))?.task;
   if (!task) return `Ignored: no route for ${event.event} ${event.action ?? ""} on ${where}.`;
 
-  const runs = runsSinceInput(view, view.snapshot);
+  const runs = await chainRuns(target, event.subject, view, router.appLogin);
   if (runs >= CHAIN_LIMIT) {
     // Paused once: needs-human holds back the App's events until a human writes.
     if (!waitsForHuman) {
@@ -78,6 +78,7 @@ export async function route(event: Event, router: RouterContext): Promise<string
   await router.asf.startWorkflow(router.asfRepo, `${task}.yml`, router.ref, {
     repo: repoPath(event.subject.repo),
     number: String(event.subject.number),
+    ...(event.try > 1 ? { try: String(event.try) } : {}),
   });
   return `Started ${task} on ${where}${running.some((r) => r.task === task) ? ", in place of its run in progress" : ""}.`;
 }

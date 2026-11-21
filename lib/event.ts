@@ -1,11 +1,11 @@
 // The event the router receives: from the forwarder in a target repo, from the base's end of a
-// run (`input-pending`), or from a hand-run of dispatch.yml.
+// run (`input-pending`, `retry`), or from a hand-run of dispatch.yml.
 import { parseRepo, type Kind, type SubjectRef } from "./subject.ts";
 
 export type Event = {
   subject: SubjectRef;
   kind: Kind;
-  /** GitHub's webhook event name, or `input-pending`. */
+  /** GitHub's webhook event name, `input-pending`, or `retry`. */
   event: string;
   /** GitHub's action for the event, such as `created` or `labeled`. */
   action: string | null;
@@ -13,6 +13,10 @@ export type Event = {
   label: string | null;
   /** The comment or review comment the event is about. */
   commentId: number | null;
+  /** A retry's task: the one whose run failed. */
+  task: string | null;
+  /** Which try of its task the event starts: 1, or more for a retry. */
+  try: number;
 };
 
 /** Events whose sender, when it isn't the App, gives human input. Deleting a comment gives none. */
@@ -56,5 +60,7 @@ export function parseEvent(json: string): Event {
     actor: text("actor"),
     label: optional("label"),
     commentId: payload.comment_id == null ? null : id("comment_id"),
+    task: optional("task"),
+    try: payload.try == null ? 1 : id("try"),
   };
 }

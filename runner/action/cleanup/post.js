@@ -8,6 +8,7 @@ const env = {
   ASF_REPO: input("repo"),
   ASF_NUMBER: input("number"),
   ASF_INTERRUPTIBLE: input("interruptible"),
+  ASF_TRY: input("try"),
   ASF_APP_CLIENT_ID: input("app_client_id"),
   ASF_APP_PRIVATE_KEY: input("app_private_key"),
   ASF_DISPATCH_TOKEN: input("dispatch_token"),

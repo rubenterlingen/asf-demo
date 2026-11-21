@@ -64,9 +64,11 @@ async function post(kind: "issues" | "pulls", path: string, body: unknown): Prom
   if (!response.ok) throw new Error(`POST ${path} failed: ${String(response.status)}`);
 }
 
-/** The prompt's reply tag, or with `handoff` its hand-off tag. */
-const tag = (handoff = false) =>
-  (handoff ? /<!-- asf-reply \S+ \S+ handoff -->/ : /<!-- asf-reply \S+ \S+ -->/).exec(prompt)?.[0];
+/** The prompt's first reply tag; with `handoff`, marked as triage's HANDOFF_TAG marks it. */
+const tag = (handoff = false) => {
+  const reply = /<!-- asf-reply \S+ \S+(?: \w+)? -->/.exec(prompt)?.[0];
+  return handoff ? reply?.replace(/(<!-- asf-reply \S+ \S+).*-->/, "$1 handoff -->") : reply;
+};
 
 if (scenario.reply) {
   const body = [scenario.reply, tag(scenario.handoff)].filter(Boolean).join("\n\n");

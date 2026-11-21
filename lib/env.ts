@@ -2,7 +2,7 @@
 import { appendFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { AgentName } from "./agent.ts";
-import { connectAsApp } from "./github.ts";
+import { connect, connectAsApp } from "./github.ts";
 import type { Run } from "./base.ts";
 import { parseRepo } from "./subject.ts";
 
@@ -28,6 +28,16 @@ export function readRun(): Run {
     interruptible: interruptible === "true",
     runId: Number(required("GITHUB_RUN_ID")),
     attempt: Number(required("GITHUB_RUN_ATTEMPT")),
+    // A workflow passes an unset input as an empty string: a first try.
+    try: Number(process.env.ASF_TRY) || 1,
+  };
+}
+
+/** ASF's own repo and a client for it, with the job's GITHUB_TOKEN: it reads the runs and dispatches. */
+export function connectAsf(): { gh: ReturnType<typeof connect>; repo: string } {
+  return {
+    gh: connect({ apiUrl: apiUrl(), token: required("ASF_DISPATCH_TOKEN") }),
+    repo: required("GITHUB_REPOSITORY"),
   };
 }
 

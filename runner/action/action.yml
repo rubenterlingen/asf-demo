@@ -15,9 +15,10 @@ inputs:
   prompt-args:
     description: >
       A JSON object of extra {{KEY}} values for the prompt. REPO, NUMBER, KIND, CHANGES (the
-      human input no reply has handled yet, as a Markdown list), REPLY_TAG (the hidden
-      line with the run's id, attempt and start time that ends each of its replies) and
-      HANDOFF_TAG (the same line for a reply that hands its input on unhandled) are always set.
+      human input no reply has handled yet, as a Markdown list) and REPLY_TAG (the hidden
+      line with the run's id, attempt and start time that ends each of its replies) are always
+      set. Triage also gets HANDOFF_TAG (the same line for a reply that hands its input on
+      unhandled) and RUNNING (the tasks at work beside it, from Actions).
     default: "{}"
   model:
     description: The Claude model.
@@ -34,6 +35,14 @@ inputs:
   max-iterations:
     description: How often the agent may be asked to finish before the run fails.
     default: "3"
+  agent-minutes:
+    description: >
+      The agent's own time limit, a few minutes inside the job's timeout-minutes: a run that runs
+      out of it is retried, unlike a job cancelled by hand or at its timeout. Empty means none.
+    default: ""
+  try:
+    description: Which try of the task this run is; the cleanup of a failed run starts the next.
+    default: "1"
   repo:
     description: The target repo, as owner/name.
     required: true
@@ -63,6 +72,7 @@ runs:
         repo: ${{ inputs.repo }}
         number: ${{ inputs.number }}
         interruptible: ${{ inputs.interruptible }}
+        try: ${{ inputs.try }}
         app_client_id: ${{ inputs.app-client-id }}
         app_private_key: ${{ inputs.app-private-key }}
         dispatch_token: ${{ github.token }}
@@ -80,8 +90,11 @@ runs:
         ASF_REPO: ${{ inputs.repo }}
         ASF_NUMBER: ${{ inputs.number }}
         ASF_INTERRUPTIBLE: ${{ inputs.interruptible }}
+        ASF_TRY: ${{ inputs.try }}
         ASF_APP_CLIENT_ID: ${{ inputs.app-client-id }}
         ASF_APP_PRIVATE_KEY: ${{ inputs.app-private-key }}
+        # Triage reads which runs are at work beside it.
+        ASF_DISPATCH_TOKEN: ${{ github.token }}
       run: node "$GITHUB_WORKSPACE/runner/bin/begin.ts"
 
     # node_modules per lockfile, agent and this file's install recipe: most runs restore it and skip npm ci.
@@ -130,6 +143,8 @@ runs:
         # Only a Copilot run gets the Copilot token.
         COPILOT_GITHUB_TOKEN: ${{ inputs.agent == 'copilot' && inputs.copilot-github-token || '' }}
         ASF_MAX_ITERATIONS: ${{ inputs.max-iterations }}
+        ASF_AGENT_MINUTES: ${{ inputs.agent-minutes }}
+        ASF_TRY: ${{ inputs.try }}
         CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-code-oauth-token }}
       # exec: node replaces bash, so a cancelled job signals run.ts itself.
       run: exec node "$GITHUB_WORKSPACE/runner/run.ts"

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, test } from "node:test";
 import { TASKS, type TaskName } from "../lib/tasks.ts";
+import type { Scenario } from "./support/fake-claude.ts";
 import { BOT_LOGIN } from "./support/fake-github.ts";
 import { REPO, World, type Job } from "./support/world.ts";
 
@@ -27,11 +28,18 @@ const ticket = (number = 7) => {
 };
 
 /** Takes the router's latest run off the queue and runs its job's begin, as the runner would. */
-async function begin(task: TaskName, number = 7): Promise<Job> {
+async function begin(task: TaskName, number = 7, claude?: Scenario): Promise<Job> {
   const run = world.gh.workflowRuns.at(-1);
   assert.ok(run, "the router started no run");
   run.status = "in_progress";
-  const job = world.job({ number, task, interruptible: TASKS[task].interruptible, runId: String(run.id) });
+  const job = world.job({
+    number,
+    task,
+    interruptible: TASKS[task].interruptible,
+    runId: String(run.id),
+    try: Number(run.inputs.try ?? 1),
+    claude,
+  });
   assert.equal((await job.begin()).code, 0);
   return job;
 }
@@ -557,7 +565,7 @@ test("failed runs count for the chain guard, and their input stays unhandled pas
   ticket().labels.push("agent:smoke");
   const input = world.gh.comment(7, "ruben", "Please do this.");
   for (let i = 0; i < 3; i++)
-    await world.job({ number: 7, task: "smoke", claude: { complete: false } }).all();
+    await world.job({ number: 7, task: "smoke", try: 3, claude: { complete: false } }).all();
 
   const app = { number: 7, event: "issues", action: "labeled", label: "agent:smoke", actor: BOT_LOGIN };
   const stopped = await world.route(app);
@@ -695,4 +703,60 @@ test("triage on a PR starts a comment response and a review side by side", async
     `review · ${REPO}#8 · queued`,
     `comment-response · ${REPO}#8 · queued`,
   ]);
+});
+
+test("a failing task tries again until the chain guard stops it, then says so once", async () => {
+  ticket();
+  const input = world.gh.comment(7, "ruben", "Why?", { eyes: true });
+  await world.route({ number: 7, comment_id: input.id });
+  const working: string[][] = [];
+  for (let i = 0; i < 3; i++) {
+    const job = await begin("comment-response", 7, { complete: false });
+    working.push(world.gh.working(7));
+    await finish(job);
+    const retry = world.gh.dispatches.at(-1);
+    if (i < 2) {
+      assert.ok(retry, `try ${String(i + 1)} sent no retry`);
+      assert.match(
+        (await world.route({ number: 7, ...retry.client_payload })).output,
+        /Started comment-response/,
+      );
+    }
+  }
+
+  assert.deepEqual(
+    world.gh.workflowRuns.map((run) => run.inputs.try ?? "1"),
+    ["1", "2", "3"],
+  );
+  assert.deepEqual(
+    working.map((comments) => comments.length),
+    [1, 1, 1],
+    "each try posts its own working comment",
+  );
+  assert.equal(world.gh.dispatches.length, 2, "the third try sends no retry");
+  assert.deepEqual(world.gh.replies(7), [
+    "I couldn't finish answering you after 3 tries. Reply to try again.",
+  ]);
+  assert.deepEqual(input.reactions, [], "👀 stayed through the tries, and goes with the last");
+});
+
+test("a push by someone other than the App resets the chain guard's count, but isn't input", async () => {
+  pr("agent", "agent:review");
+  world.gh.comment(8, "ruben", "Go on.");
+  const push = { number: 8, event: "pull_request", action: "synchronize" };
+  for (let i = 0; i < 3; i++) {
+    await world.route({ ...push, actor: BOT_LOGIN });
+    await finish(await begin("review", 8));
+  }
+  world.gh.push("agent/7", BOT_LOGIN);
+  const byApp = await world.route({ ...push, actor: BOT_LOGIN });
+  world.gh.push("agent/7", "ruben");
+  const byHuman = await world.route({ ...push, actor: "ruben" });
+
+  assert.match(byApp.output, /Stopped: review/);
+  assert.match(byHuman.output, /Started review on .*#8\.$/m);
+  assert.equal(
+    world.gh.workflowRuns.some((run) => run.workflow === "comment-response.yml"),
+    false,
+  );
 });

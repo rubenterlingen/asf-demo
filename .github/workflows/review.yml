@@ -13,6 +13,10 @@ on:
       number:
         description: The PR number in that repo.
         required: true
+      try:
+        description: Which try of the task this is; a failed run's cleanup starts the next.
+        required: false
+        default: "1"
 
 # The review group, beside a comment response on the same PR; interruptible, as lib/tasks.ts says:
 # a new push cancels the run in progress.
@@ -22,7 +26,7 @@ concurrency:
 
 permissions:
   actions: read # the cleanup looks for a newer run on the subject
-  contents: write # the input-pending repository_dispatch
+  contents: write # the input-pending and retry repository_dispatches
 
 jobs:
   review:
@@ -36,6 +40,8 @@ jobs:
           prompt-file: runner/tasks/review/prompt.md
           repo: ${{ inputs.repo }}
           number: ${{ inputs.number }}
+          try: ${{ inputs.try }}
+          agent-minutes: 17
           interruptible: true
           app-client-id: ${{ vars.ASF_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.ASF_APP_PRIVATE_KEY }}

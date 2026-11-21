@@ -173,7 +173,7 @@ test("input a run handled has no 👀 and gets none again, until a human edits i
 test("input a failed run took its 👀 off gets 👀 again with the next input: it's still unhandled", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const failed = world.gh.comment(7, "ruben", "A run failed on this.", { eyes: true });
-  await world.job({ number: 7, claude: { complete: false } }).all();
+  await world.job({ number: 7, try: 3, claude: { complete: false } }).all();
   assert.deepEqual(failed.reactions, []);
   const retry = world.gh.comment(7, "ruben", "Try again.");
 

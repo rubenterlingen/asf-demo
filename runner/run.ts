@@ -7,6 +7,7 @@ import { renderChanges } from "../lib/input.ts";
 import { readState, runName } from "../lib/base.ts";
 import { replyTag } from "../lib/reply.ts";
 import { repoPath } from "../lib/subject.ts";
+import { handsOff, replyMark } from "../lib/tasks.ts";
 
 const run = readRun();
 const { checkout, logFile, resultFile, stateFile } = stepFiles();
@@ -24,6 +25,16 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     setTimeout(() => process.exit(1), GRACE_MS).unref();
   });
 }
+// The agent's own time limit, inside the job's: a run that runs out of it is retried, unlike a job
+// cancelled by hand or at the job's timeout.
+const minutes = Number(process.env.ASF_AGENT_MINUTES) || 0;
+if (minutes > 0) {
+  setTimeout(() => {
+    writeFileSync(resultFile, "timeout");
+    controller.abort(new Error(`Ran out of its ${String(minutes)} minutes`));
+    setTimeout(() => process.exit(1), GRACE_MS).unref();
+  }, minutes * 60_000).unref();
+}
 
 const { agent, model } = readAgent();
 const { result, message } = await runTask({
@@ -36,8 +47,14 @@ const { result, message } = await runTask({
     NUMBER: String(run.subject.number),
     KIND: state.kind,
     CHANGES: renderChanges(state.changes),
-    REPLY_TAG: replyTag(runName(run), state.startedAt),
-    HANDOFF_TAG: replyTag(runName(run), state.startedAt, { handoff: true }),
+    REPLY_TAG: replyTag(runName(run), state.startedAt, replyMark(run.task)),
+    // Triage's own: the tag for a reply that hands the input on, and the tasks at work beside it.
+    ...(handsOff(run.task)
+      ? {
+          HANDOFF_TAG: replyTag(runName(run), state.startedAt, "handoff"),
+          RUNNING: state.running?.length ? state.running.join(", ") : "None.",
+        }
+      : {}),
   },
   model,
   maxIterations: Number(required("ASF_MAX_ITERATIONS")),
