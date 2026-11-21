@@ -101,7 +101,7 @@ test("human input starts a comment response", async () => {
   assert.deepEqual(started(), [`comment-response · ${REPO}#7 · queued`]);
 });
 
-test("a body edit, a PR review and a deleted comment are input too", async () => {
+test("a body edit and a PR review are input too", async () => {
   world.branch("agent/7");
   world.gh.addSubject(8, "pr", "agent/7");
   world.gh.editBody(8, "ruben");
@@ -110,11 +110,65 @@ test("a body edit, a PR review and a deleted comment are input too", async () =>
   for (const event of [
     { event: "pull_request", action: "edited" },
     { event: "pull_request_review", action: "submitted", review_id: review.id },
-    { event: "issue_comment", action: "deleted", comment_id: 1 },
   ]) {
     const exit = await world.route({ number: 8, ...event });
     assert.match(exit.output, /Started comment-response/);
   }
+});
+
+test("a deleted comment isn't input: it starts nothing and stops nothing", async () => {
+  ticket();
+  await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "One.").id });
+  await begin("comment-response");
+
+  const exits = [
+    await world.route({ number: 7, action: "deleted", comment_id: 1 }),
+    await world.route({
+      number: 7,
+      event: "pull_request_review_comment",
+      action: "deleted",
+      comment_id: 2,
+    }),
+  ];
+
+  for (const exit of exits) assert.match(exit.output, /Ignored: no route for .* deleted/);
+  assert.deepEqual(started(), [`comment-response · ${REPO}#7 · in_progress`]);
+});
+
+test("a run that replied still runs while Actions hasn't completed it, when it may reply again", async () => {
+  ticket().labels.push("agent:smoke");
+  await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Two questions.").id });
+  const job = await begin("comment-response");
+  world.gh.comment(7, BOT_LOGIN, `One answer.\n\n<!-- asf-reply ${job.runId}-1 ${world.gh.now()} -->`);
+
+  const exit = await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:smoke" });
+
+  assert.match(exit.output, /Started smoke/);
+  assert.equal(world.gh.workflowRuns[0]?.conclusion, "cancelled", "the comment response was still at work");
+});
+
+test("an active run past the latest 100 runs still counts as running", async () => {
+  ticket();
+  await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });
+  await begin("implement");
+  for (let i = 0; i < 150; i++) world.gh.addRun(8000 + i, "smoke", 99, { status: "completed" });
+  for (let i = 0; i < 101; i++) world.gh.addRun(9000 + i, "smoke", 99);
+
+  const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Wait.").id });
+
+  assert.match(exit.output, /Waiting: implement is running/);
+});
+
+test("when Actions can't say what runs, the route fails and starts nothing", async () => {
+  ticket();
+  world.gh.failActions = true;
+
+  const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Hello.").id });
+
+  assert.equal(exit.code, 1);
+  assert.match(exit.output, /500/);
+  world.gh.failActions = false;
+  assert.deepEqual(started(), []);
 });
 
 test("input while a task that isn't interruptible runs waits for it, also before its begin", async () => {

@@ -16,7 +16,7 @@ inputs:
     description: >
       A JSON object of extra {{KEY}} values for the prompt. REPO, NUMBER, KIND, CHANGES (the
       human input no reply has handled yet, as a Markdown list) and REPLY_TAG (the hidden
-      line with the run's id and start time that ends each of its replies) are always set.
+      line with the run's id, attempt and start time that ends each of its replies) are always set.
     default: "{}"
   model:
     description: The Claude model.

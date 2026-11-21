@@ -15,11 +15,11 @@ export type Event = {
   commentId: number | null;
 };
 
-/** Events whose sender, when it isn't the App, gives human input. */
+/** Events whose sender, when it isn't the App, gives human input. Deleting a comment gives none. */
 const INPUT_ACTIONS: Record<string, string[]> = {
-  issue_comment: ["created", "edited", "deleted"],
+  issue_comment: ["created", "edited"],
   pull_request_review: ["submitted", "edited"],
-  pull_request_review_comment: ["created", "edited", "deleted"],
+  pull_request_review_comment: ["created", "edited"],
   issues: ["edited"],
   pull_request: ["edited"],
 };

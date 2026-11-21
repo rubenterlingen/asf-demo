@@ -44,6 +44,8 @@ export type JobOptions = {
   maxIterations?: number;
   /** The run's GITHUB_RUN_ID; by default one of its own. */
   runId?: string;
+  /** The run's GITHUB_RUN_ATTEMPT: 1, or more for a re-run of `runId`. */
+  attempt?: number;
   /** The agent the run uses, as `vars.ASF_AGENT` picks it (default claude). */
   agent?: AgentName;
   /** Run as `.github/workflows/<workflow>.yml` does: its task, prompt, iterations and interruptible. */
@@ -191,7 +193,8 @@ export class Job {
     this.options = { ...workflow, ...options };
     this.promptFile = workflow?.promptFile ?? join(ROOT, "test/support/prompt.md");
     this.runId = options.runId ?? String(9000 + run);
-    this.runner = join(world.dir, `runner-${this.runId}`);
+    // A fresh runner per attempt, as on Actions.
+    this.runner = join(world.dir, `runner-${this.runId}-${String(options.attempt ?? 1)}`);
     for (const dir of ["temp", "workspace", "home", "artifacts"])
       mkdirSync(join(this.runner, dir), { recursive: true });
   }
@@ -224,11 +227,19 @@ export class Job {
     return { begin, run, end };
   }
 
-  /** Begins the job, in progress on Actions under its own run, unless the router started that run. */
+  /**
+   * Begins the job, in progress on Actions under its own run, unless the router started that run.
+   * A re-run puts the run's new attempt in progress.
+   */
   begin(): Promise<Exit> {
     const { gh } = this.world;
-    if (!gh.workflowRuns.some((r) => String(r.id) === this.runId)) {
-      gh.addRun(Number(this.runId), this.options.task ?? "implement", this.options.number);
+    const attempt = this.options.attempt ?? 1;
+    const run = gh.workflowRuns.find((r) => String(r.id) === this.runId);
+    if (!run) {
+      gh.addRun(Number(this.runId), this.options.task ?? "implement", this.options.number, { attempt });
+    } else if (run.attempt < attempt) {
+      run.attempt = attempt;
+      run.status = "in_progress";
     }
     return this.node("runner/bin/begin.ts");
   }
@@ -270,7 +281,11 @@ export class Job {
 
   /** The log the job uploaded, or undefined when it uploaded none. */
   uploadedLog(): string | undefined {
-    const file = join(this.artifacts, `sandcastle-log-${this.runId}-1`, "run.log");
+    const file = join(
+      this.artifacts,
+      `sandcastle-log-${this.runId}-${String(this.options.attempt ?? 1)}`,
+      "run.log",
+    );
     return existsSync(file) ? readFileSync(file, "utf8") : undefined;
   }
 
@@ -295,7 +310,7 @@ export class Job {
       GITHUB_SERVER_URL: `file://${join(this.world.dir, "git")}`,
       GITHUB_REPOSITORY: "rubenterlingen/asf-demo",
       GITHUB_RUN_ID: this.runId,
-      GITHUB_RUN_ATTEMPT: "1",
+      GITHUB_RUN_ATTEMPT: String(this.options.attempt ?? 1),
       ASF_TASK: this.options.task ?? "implement",
       ASF_REPO: REPO,
       ASF_NUMBER: String(this.options.number),

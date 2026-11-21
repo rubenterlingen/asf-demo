@@ -11,7 +11,7 @@ const { stateFile, resultFile, logFile } = stepFiles();
 const errors: unknown[] = [];
 
 try {
-  const name = `sandcastle-log-${run.runId}-${required("GITHUB_RUN_ATTEMPT")}`;
+  const name = `sandcastle-log-${String(run.runId)}-${String(run.attempt)}`;
   if (!(await uploadLog(logFile, name))) console.log("No log to upload.");
 } catch (error) {
   errors.push(error);

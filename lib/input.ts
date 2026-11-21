@@ -1,13 +1,5 @@
-// Human input on a subject: what it is now, what a run saw at its start, and what is newer than
-// some moment.
-
-/** The human input as of some moment: an `updatedAt` per database ID, and the last human body edit. */
-export type Seen = {
-  body: string | null;
-  comments: Record<string, string>;
-  reviews: Record<string, string>;
-  reviewComments: Record<string, string>;
-};
+// Human input on a subject: what it is now, what a run saw at its start, and what changed since
+// some moment. A run keeps the snapshot it read at its start as what it saw.
 
 /** One piece of human input as it is now on GitHub. */
 export type Input = {
@@ -28,8 +20,8 @@ export type Snapshot = {
   reviewComments: Input[];
 };
 
-const INPUT_KINDS = ["comments", "reviews", "reviewComments"] as const;
 const KIND_NAMES = { comments: "comment", reviews: "review", reviewComments: "review comment" } as const;
+const INPUT_KINDS = Object.keys(KIND_NAMES) as (keyof typeof KIND_NAMES)[];
 
 /** One piece of human input that is new or edited since some moment. */
 export type Change = {
@@ -38,87 +30,89 @@ export type Change = {
   where: string;
 };
 
-/** Whether `time` is at or after `since`; with no `since`, everything is. */
-const atOrAfter = (time: string, since: number | undefined): boolean =>
-  since === undefined || Date.parse(time) >= since;
+/** A piece of human input, the body edit included, under a key that is the same in every snapshot. */
+type Item = {
+  key: string;
+  kind: Change["kind"];
+  nodeId: string;
+  url: string;
+  /** Null for the body edit, which is always an edit. */
+  createdAt: string | null;
+  updatedAt: string;
+  eyes: boolean;
+};
 
-/**
- * The human input last changed at or after `since` (a time in ms), with the node IDs of what has
- * no 👀 of the App's yet. Only 👀 counts: a 🚀 from older runs is on input they handled.
- */
-function newerThan(since: number | undefined, now: Snapshot): { changes: Change[]; withoutEyes: string[] } {
-  const changes: Change[] = [];
-  const withoutEyes: string[] = [];
+function items(now: Snapshot): Item[] {
+  const list: Item[] = [];
   const { subject } = now;
-  if (subject.humanEdit && subject.editedAt && atOrAfter(subject.editedAt, since)) {
-    changes.push({ kind: "body", state: "edited", where: subject.url });
-    if (!subject.eyes) withoutEyes.push(subject.nodeId);
+  if (subject.humanEdit && subject.editedAt) {
+    const { nodeId, url, eyes } = subject;
+    list.push({ key: "body", kind: "body", nodeId, url, createdAt: null, updatedAt: subject.editedAt, eyes });
   }
   for (const kind of INPUT_KINDS) {
-    for (const input of now[kind]) {
-      if (!atOrAfter(input.updatedAt, since)) continue;
-      const state = atOrAfter(input.createdAt, since) ? "new" : "edited";
-      changes.push({ kind: KIND_NAMES[kind], state, where: input.url });
-      if (!input.eyes) withoutEyes.push(input.nodeId);
-    }
+    for (const input of now[kind])
+      list.push({ ...input, key: `${kind} ${input.id}`, kind: KIND_NAMES[kind] });
   }
-  return { changes, withoutEyes };
+  return list;
 }
 
-/** What changed since `handled`: the input no reply has handled yet. */
-export const changesSince = (handled: number | undefined, now: Snapshot): Change[] =>
-  newerThan(handled, now).changes;
+/** When each piece of input in `seen` was last changed, by key. */
+const stamps = (seen: Snapshot): Map<string, string> =>
+  new Map(items(seen).map((item) => [item.key, item.updatedAt]));
 
-/** The node IDs of the human input no reply has handled yet that has no 👀. */
-export const unacknowledged = (handled: number | undefined, now: Snapshot): string[] =>
-  newerThan(handled, now).withoutEyes;
-
-/** When a human last gave input that is still there, in ms; undefined when there is none. */
-export function lastInputAt(now: Snapshot): number | undefined {
-  const times = INPUT_KINDS.flatMap((kind) => now[kind].map((input) => Date.parse(input.updatedAt)));
-  if (now.subject.humanEdit && now.subject.editedAt) times.push(Date.parse(now.subject.editedAt));
-  return times.length ? Math.max(...times) : undefined;
-}
-
-/** The human input in `now`, as a run sees it at its start. */
-export function see(now: Snapshot): Seen {
-  const updated = (inputs: Input[]) => Object.fromEntries(inputs.map((input) => [input.id, input.updatedAt]));
+/**
+ * The human input last changed at or after `cutoff` (a time in ms; none means all of it), with the
+ * node IDs of what has no 👀 of the App's yet. Only 👀 counts: a 🚀 from older runs is on input
+ * they handled.
+ */
+function changedAtOrAfter(
+  cutoff: number | undefined,
+  now: Snapshot,
+): { changes: Change[]; withoutEyes: string[] } {
+  const since = (time: string) => cutoff === undefined || Date.parse(time) >= cutoff;
+  const changed = items(now).filter((item) => since(item.updatedAt));
   return {
-    body: now.subject.humanEdit ? now.subject.editedAt : null,
-    comments: updated(now.comments),
-    reviews: updated(now.reviews),
-    reviewComments: updated(now.reviewComments),
+    changes: changed.map((item) => ({
+      kind: item.kind,
+      state: item.createdAt !== null && since(item.createdAt) ? "new" : "edited",
+      where: item.url,
+    })),
+    withoutEyes: changed.filter((item) => !item.eyes).map((item) => item.nodeId),
   };
 }
 
-/** Whether the body was edited by a human since `seen`. */
-const bodyEdited = (seen: Seen, now: Snapshot): boolean =>
-  now.subject.humanEdit && now.subject.editedAt !== seen.body;
+/** The input no reply has handled yet: changed at or after `handled`. */
+export const changesSince = (handled: number | undefined, now: Snapshot): Change[] =>
+  changedAtOrAfter(handled, now).changes;
 
-/** Whether `now` has human input that `seen` hasn't: new, edited or deleted. */
-export function hasNewInput(seen: Seen, now: Snapshot): boolean {
-  if (bodyEdited(seen, now)) return true;
-  return INPUT_KINDS.some((kind) => {
-    const ids = new Set(now[kind].map((input) => input.id));
-    return (
-      now[kind].some((input) => seen[kind][input.id] !== input.updatedAt) ||
-      Object.keys(seen[kind]).some((id) => !ids.has(id))
-    );
-  });
+/** The node IDs of the input no reply has handled yet that has no 👀. */
+export const unacknowledged = (handled: number | undefined, now: Snapshot): string[] =>
+  changedAtOrAfter(handled, now).withoutEyes;
+
+/** When a human last gave input that is still there, in ms; undefined when there is none. */
+export function lastInputAt(now: Snapshot): number | undefined {
+  const times = items(now).map((item) => Date.parse(item.updatedAt));
+  return times.length ? Math.max(...times) : undefined;
+}
+
+/** Whether `now` has human input that is new or edited since `seen`. A deletion isn't input. */
+export function hasNewInput(seen: Snapshot, now: Snapshot): boolean {
+  const before = stamps(seen);
+  return items(now).some((item) => before.get(item.key) !== item.updatedAt);
 }
 
 /**
  * The node IDs of what has the App's 👀 and hasn't changed since `seen`: the input a run saw at its
  * start, and the subject unless a human edited it since.
  */
-export function eyesOnSeen(seen: Seen, now: Snapshot): string[] {
+export function eyesOnSeen(seen: Snapshot, now: Snapshot): string[] {
+  const before = stamps(seen);
+  const unchanged = (item: Item) => before.get(item.key) === item.updatedAt;
+  const all = items(now);
+  const body = all.find((item) => item.key === "body");
   const nodeIds: string[] = [];
-  if (now.subject.eyes && !bodyEdited(seen, now)) nodeIds.push(now.subject.nodeId);
-  for (const kind of INPUT_KINDS) {
-    for (const input of now[kind]) {
-      if (input.eyes && seen[kind][input.id] === input.updatedAt) nodeIds.push(input.nodeId);
-    }
-  }
+  if (now.subject.eyes && (!body || unchanged(body))) nodeIds.push(now.subject.nodeId);
+  for (const item of all) if (item !== body && item.eyes && unchanged(item)) nodeIds.push(item.nodeId);
   return nodeIds;
 }
 

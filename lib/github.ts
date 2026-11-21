@@ -1,6 +1,7 @@
 // The only module that talks to GitHub. Its methods are what ASF does, not HTTP verbs.
 import { createSign } from "node:crypto";
 import type { Input, Snapshot } from "./input.ts";
+import type { Reply } from "./reply.ts";
 import type { Kind, SubjectRef, TargetRepo } from "./subject.ts";
 import { repoPath } from "./subject.ts";
 
@@ -15,8 +16,8 @@ export type SubjectView = {
   fromFork: boolean;
   /** The human input on the subject. */
   snapshot: Snapshot;
-  /** The bodies of the App's comments, reviews and review comments: its replies. */
-  replies: string[];
+  /** The App's comments, reviews and review comments: its replies. */
+  replies: Reply[];
   /** When GitHub answered the read, by its own clock: what changed before then is in this view. */
   readAt: string;
 };
@@ -32,6 +33,9 @@ export class GitHubError extends Error {
 
 /** Roles that may direct the factory: triage or higher. */
 const DIRECTING_ROLES = new Set(["admin", "maintain", "write", "triage"]);
+
+/** The statuses of a workflow run that hasn't completed, as the runs API filters on them. */
+const ACTIVE_STATUSES = ["requested", "waiting", "pending", "queued", "in_progress"];
 
 /** The App's own account, as it appears on comments and commits. */
 export const appLogin = (slug: string): string => `${slug}[bot]`;
@@ -270,7 +274,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
         },
         replies: [...comments, ...reviews, ...reviewComments]
           .filter((node) => node.viewerDidAuthor)
-          .map((node) => node.body),
+          .map((node) => ({ body: node.body, createdAt: node.createdAt })),
         readAt: date,
       };
     },
@@ -320,14 +324,30 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       await call("DELETE", "/installation/token");
     },
 
-    /** The workflow runs in `repo` that haven't completed, among its latest 100. */
-    async activeRuns(repo: string): Promise<{ id: number; title: string }[]> {
-      const { workflow_runs } = await call<{
-        workflow_runs: { id: number; display_title: string; status: string }[];
-      }>("GET", `/repos/${repo}/actions/runs?per_page=100`);
-      return workflow_runs
-        .filter((run) => run.status !== "completed")
-        .map((run) => ({ id: run.id, title: run.display_title }));
+    /**
+     * Every workflow run in `repo` that hasn't completed, asked for by status, page by page, so a
+     * busy repo's completed runs never push an active one out of the answer.
+     */
+    async activeRuns(repo: string): Promise<{ id: number; attempt: number; title: string }[]> {
+      type RunPage = { workflow_runs: { id: number; run_attempt: number; display_title: string }[] };
+      const byStatus = await Promise.all(
+        ACTIVE_STATUSES.map(async (status) => {
+          const runs: RunPage["workflow_runs"] = [];
+          for (let page = 1; ; page++) {
+            const path = `/repos/${repo}/actions/runs?status=${status}&per_page=100&page=${String(page)}`;
+            const { workflow_runs } = await call<RunPage>("GET", path);
+            runs.push(...workflow_runs);
+            if (workflow_runs.length < 100) return runs;
+          }
+        }),
+      );
+      // A run that moved on between two of the calls shows up twice.
+      const runs = new Map(byStatus.flat().map((run) => [run.id, run]));
+      return [...runs.values()].map((run) => ({
+        id: run.id,
+        attempt: run.run_attempt,
+        title: run.display_title,
+      }));
     },
 
     /** Starts `.github/workflows/<file>` in `repo` on `ref`. */

@@ -3,9 +3,9 @@
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import type { GitHub, SubjectView } from "./github.ts";
-import { changesSince, eyesOnSeen, hasNewInput, see, type Change, type Seen } from "./input.ts";
+import { changesSince, eyesOnSeen, hasNewInput, type Change, type Snapshot } from "./input.ts";
 import { handledBefore, hasReplied, replyTag } from "./reply.ts";
-import { activeRuns } from "./runs.ts";
+import { activeRuns, attemptName, groupOf, isLater } from "./runs.ts";
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
 import { workOf } from "./tasks.ts";
 
@@ -13,7 +13,9 @@ export type Run = {
   task: string;
   subject: SubjectRef;
   interruptible: boolean;
-  runId: string;
+  /** The Actions run, and which attempt of it this is: a re-run is a run of its own. */
+  runId: number;
+  attempt: number;
 };
 
 export type Result = "success" | "failed" | "cancelled";
@@ -21,18 +23,23 @@ export type Result = "success" | "failed" | "cancelled";
 /** What begin() hands to the later steps, through a file on the runner. */
 export type State = {
   kind: Kind;
-  /** When the run read the subject at its start, by GitHub's clock: its replies' tag carries it. */
+  /** The time the run's replies' tag carries: everything changed before it was in the run's first read. */
   startedAt: string;
-  input: Seen;
+  /** The human input the run's first read returned. */
+  seen: Snapshot;
   changes: Change[];
 };
+
+/**
+ * How far before its first read a run counts as started. GitHub can answer a read without a
+ * comment saved a moment before it, so input from just before the read isn't counted as handled.
+ * Runs start at least ten seconds after the input that starts them, so that stays handled.
+ */
+const READ_MARGIN_MS = 5000;
 
 export async function readState(stateFile: string): Promise<State | undefined> {
   return existsSync(stateFile) ? (JSON.parse(await readFile(stateFile, "utf8")) as State) : undefined;
 }
-
-/** The hidden line that ends each of the run's replies. */
-export const tagOf = (run: Run, state: State): string => replyTag(run.runId, state.startedAt);
 
 const WORKING = "agent:working";
 export const INPUT_PENDING = "agent:input-pending";
@@ -41,9 +48,9 @@ export const INPUT_PENDING = "agent:input-pending";
 export async function begin(run: Run, gh: GitHub, view: SubjectView, stateFile: string): Promise<void> {
   const state: State = {
     kind: view.kind,
-    startedAt: view.readAt,
-    input: see(view.snapshot),
-    changes: changesSince(handledBefore(view.replies), view.snapshot),
+    startedAt: new Date(Date.parse(view.readAt) - READ_MARGIN_MS).toISOString(),
+    seen: view.snapshot,
+    changes: changesSince(handledBefore(view), view.snapshot),
   };
   await writeFile(stateFile, JSON.stringify(state));
 
@@ -89,29 +96,36 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   // Without state, begin() never got as far as the labels.
   const state = await readState(options.stateFile);
   if (!state) return errors;
+  const self = { id: run.runId, attempt: run.attempt };
 
   const view = await attempt(() => gh.readSubject(run.subject));
-  // A newer run on the subject handles the same input, so the 👀 stay for it, and it replies. On an
-  // error, the run still replies and takes its 👀 off: better twice than never.
-  const newer = await attempt(
+  // A later run in the same group that is still at work replaces this one: it handles the same
+  // input, so the 👀 stay for it, and it replies. A run in the other group works beside this one.
+  // On an error, the run still replies and takes its 👀 off: better twice than never.
+  const replaced = await attempt(
     async () =>
-      (await activeRuns(options.asf, options.asfRepo, run.subject)).some((r) => r.id > Number(run.runId)),
+      (await activeRuns(options.asf, options.asfRepo, run.subject)).some(
+        (other) =>
+          groupOf(other.task) === groupOf(run.task) &&
+          isLater(other, self) &&
+          !(view && hasReplied(view, attemptName(other))),
+      ),
     false,
   );
   // New input restarted the run, before or during the agent: the next run handles it all, and replies.
   const restarted =
-    result !== "success" && result !== "failed" && view && hasNewInput(state.input, view.snapshot);
-  if (!newer && !restarted) {
-    const replied = view && hasReplied(view.replies, run.runId);
+    result !== "success" && result !== "failed" && view && hasNewInput(state.seen, view.snapshot);
+  if (!replaced && !restarted) {
+    const replied = view && hasReplied(view, attemptName(self));
     // Without the subject, only a run that failed or stopped is sure to need the cleanup's reply.
     if (result !== "success" || (view && !replied)) {
-      const body = `${fallbackReply(run.task, result)}\n\n${tagOf(run, state)}`;
+      const body = `${fallbackReply(run.task, result)}\n\n${replyTag(attemptName(self), state.startedAt)}`;
       await attempt(() => gh.createComment(run.subject, body));
     }
     await attempt(async () => {
       // 👀 means working on it. Read again just before, so input a human changed since keeps its 👀.
       const now = await gh.readSubject(run.subject);
-      for (const nodeId of eyesOnSeen(state.input, now.snapshot)) await attempt(() => gh.removeEyes(nodeId));
+      for (const nodeId of eyesOnSeen(state.seen, now.snapshot)) await attempt(() => gh.removeEyes(nodeId));
     });
   }
 

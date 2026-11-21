@@ -420,3 +420,22 @@ test("the receiver's config comes from Vercel's environment, and names what's mi
   });
   assert.throws(() => configFromEnv({ ...env, ASF_REPO: "" }), /ASF_REPO is not set/);
 });
+
+test("on a ticket from before the reply tags, 👀 goes only on input after the App's newest comment", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const old = world.gh.comment(7, "ruben", "From before ASF tagged its replies.");
+  world.gh.comment(7, BOT_LOGIN, '🤖 ASF replied.\n\n<!-- asf-status {"v":1} -->');
+  const comment = world.gh.comment(7, "ruben", "A new thought.");
+
+  await receive(
+    webhook("issue_comment", {
+      action: "created",
+      issue: { number: 7 },
+      comment: { id: comment.id },
+      ...sender("ruben"),
+    }),
+    config,
+  );
+
+  assert.deepEqual([old.reactions, comment.reactions], [[], [{ content: "EYES", by: BOT_LOGIN }]]);
+});

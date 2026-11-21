@@ -5,7 +5,7 @@ import { unacknowledged } from "./input.ts";
 import { handledBefore, hasReplied, runsSinceInput } from "./reply.ts";
 import { ROUTES } from "./routes.ts";
 import { INPUT_PENDING } from "./base.ts";
-import { activeRuns, type TaskRun } from "./runs.ts";
+import { activeRuns, attemptName, type TaskRun } from "./runs.ts";
 import { describeSubject, repoPath } from "./subject.ts";
 import { TASKS, type TaskName } from "./tasks.ts";
 
@@ -54,7 +54,7 @@ export async function route(event: Event, router: RouterContext): Promise<string
   task ??= ROUTES.find((r) => matches(r.when, event, view, input))?.task;
   if (!task) return `Ignored: no route for ${event.event} ${event.action ?? ""} on ${where}.`;
 
-  const runs = runsSinceInput(view.replies, view.snapshot);
+  const runs = runsSinceInput(view, view.snapshot);
   if (runs >= CHAIN_LIMIT) {
     // Paused once: needs-human holds back the App's events until a human writes.
     if (!waitsForHuman) {
@@ -126,8 +126,7 @@ export async function acknowledge(
   appLogin: string,
 ): Promise<void> {
   if (isInputEvent(event)) {
-    for (const nodeId of unacknowledged(handledBefore(view.replies), view.snapshot))
-      await target.addEyes(nodeId);
+    for (const nodeId of unacknowledged(handledBefore(view), view.snapshot)) await target.addEyes(nodeId);
   } else if (
     event.actor !== appLogin &&
     event.action === "labeled" &&
@@ -161,13 +160,21 @@ function matches(
 }
 
 /**
- * The task runs on the subject that Actions hasn't completed and that haven't finished their work:
- * a run's reply ends its work, while its job is still in progress. Runs that can't wait for input
- * come first.
+ * The task runs on the subject that Actions hasn't completed and that haven't finished their work.
+ * Runs that can't wait for input come first.
+ *
+ * A task that isn't interruptible replies once, at the end of its work, so once it has replied its
+ * input no longer waits for its job's cleanup. An interruptible one, as comment response, can reply
+ * several times, so it counts as running until Actions completes it: restarting it in its cleanup
+ * only costs a cancelled cleanup.
+ *
+ * When Actions can't say what runs, the route fails rather than guess: a guess of nothing running
+ * would start a second implement, or a comment response beside one. The failed route shows in the
+ * Dispatch workflow's runs, where a re-run routes the event again.
  */
 async function runningTasks(router: RouterContext, event: Event, view: SubjectView): Promise<TaskRun[]> {
   const runs = await activeRuns(router.asf, router.asfRepo, event.subject);
   return runs
-    .filter((run) => !hasReplied(view.replies, String(run.id)))
+    .filter((run) => TASKS[run.task].interruptible || !hasReplied(view, attemptName(run)))
     .sort((a, b) => Number(TASKS[a.task].interruptible) - Number(TASKS[b.task].interruptible));
 }

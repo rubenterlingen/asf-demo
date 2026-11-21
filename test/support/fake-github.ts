@@ -63,6 +63,8 @@ export type Dispatch = { repo: string; event_type: string; client_payload: Recor
 /** A run of one of ASF's workflows, started with workflow_dispatch. */
 export type WorkflowRun = {
   id: number;
+  /** 1, or more once the run was re-run. */
+  attempt: number;
   workflow: string;
   ref: string;
   inputs: Record<string, string>;
@@ -189,10 +191,11 @@ export class FakeGitHub {
     id: number,
     task: string,
     number: number,
-    status: WorkflowRun["status"] = "in_progress",
+    { status = "in_progress", attempt = 1 }: { status?: WorkflowRun["status"]; attempt?: number } = {},
   ): WorkflowRun {
     const run: WorkflowRun = {
       id,
+      attempt,
       workflow: `${task}.yml`,
       ref: "refs/heads/main",
       inputs: { repo: this.repo, number: String(number) },
@@ -273,7 +276,7 @@ export class FakeGitHub {
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const credential = req.headers.authorization?.replace(/^Bearer /, "") ?? "";
-    const path = new URL(req.url ?? "/", this.url).pathname;
+    const { pathname: path, searchParams: query } = new URL(req.url ?? "/", this.url);
     const body = await readBody(req);
     const method = req.method ?? "GET";
     let reply: { status: number; body?: unknown };
@@ -282,7 +285,7 @@ export class FakeGitHub {
         ? this.routeApp(method, path, body)
         : { status: 401, body: { message: "Bad JWT" } };
     } else if (credential === DISPATCH_TOKEN || this.tokens.get(credential)) {
-      reply = this.route(method, path, credential, body);
+      reply = this.route(method, path, credential, body, query);
     } else {
       reply = { status: 401, body: { message: "Bad credentials" } };
     }
@@ -318,6 +321,7 @@ export class FakeGitHub {
     rawPath: string,
     token: string,
     body: unknown,
+    query: URLSearchParams,
   ): { status: number; body?: unknown } {
     const viewer = token === DISPATCH_TOKEN ? "github-actions[bot]" : BOT_LOGIN;
     const path = decodeURIComponent(rawPath);
@@ -350,7 +354,7 @@ export class FakeGitHub {
     if (path.startsWith(`/repos/${ASF_REPO}/actions/`)) {
       if (this.failActions) return { status: 500, body: { message: "Boom" } };
       return token === DISPATCH_TOKEN
-        ? this.actions(method, path.slice(`/repos/${ASF_REPO}/actions`.length), body)
+        ? this.actions(method, path.slice(`/repos/${ASF_REPO}/actions`.length), body, query)
         : { status: 403, body: { message: "Resource not accessible by integration" } };
     }
     if ((match = new RegExp(`^${repo}/issues/comments/(\\d+)$`).exec(path))) {
@@ -389,21 +393,35 @@ export class FakeGitHub {
   }
 
   /** The Actions API of ASF's own repo, as GITHUB_TOKEN sees it. */
-  private actions(method: string, path: string, body: unknown): { status: number; body?: unknown } {
+  private actions(
+    method: string,
+    path: string,
+    body: unknown,
+    query: URLSearchParams,
+  ): { status: number; body?: unknown } {
     let match: RegExpExecArray | null;
     if (method === "POST" && (match = /^\/workflows\/([\w-]+\.yml)\/dispatches$/.exec(path))) {
       const { ref, inputs } = body as { ref: string; inputs: Record<string, string> };
       return this.startWorkflow(match[1] ?? "", ref, inputs);
     }
     if (method === "GET" && path === "/runs") {
-      const runs = [...this.workflowRuns].reverse().map((run) => ({
-        id: run.id,
-        path: `.github/workflows/${run.workflow}`,
-        display_title: run.title,
-        status: run.status,
-        conclusion: run.conclusion,
-      }));
-      return { status: 200, body: { total_count: runs.length, workflow_runs: runs } };
+      // Newest first, filtered by `status`, `per_page` (30 by default, at most 100) to a page.
+      const status = query.get("status");
+      const perPage = Math.min(Number(query.get("per_page") ?? 30), 100);
+      const page = Number(query.get("page") ?? 1);
+      const runs = [...this.workflowRuns]
+        .reverse()
+        .filter((run) => !status || run.status === status)
+        .map((run) => ({
+          id: run.id,
+          run_attempt: run.attempt,
+          path: `.github/workflows/${run.workflow}`,
+          display_title: run.title,
+          status: run.status,
+          conclusion: run.conclusion,
+        }));
+      const workflow_runs = runs.slice((page - 1) * perPage, page * perPage);
+      return { status: 200, body: { total_count: runs.length, workflow_runs } };
     }
     if (method === "POST" && (match = /^\/runs\/(\d+)\/cancel$/.exec(path))) {
       const run = this.workflowRuns.find((r) => r.id === Number(match?.[1]));
@@ -436,6 +454,7 @@ export class FakeGitHub {
 
     const run: WorkflowRun = {
       id: 7000 + this.workflowRuns.length + 1,
+      attempt: 1,
       workflow: file,
       ref,
       inputs,

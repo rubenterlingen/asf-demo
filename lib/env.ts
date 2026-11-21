@@ -22,12 +22,12 @@ export function readRun(): Run {
   if (interruptible !== "true" && interruptible !== "false") {
     throw new Error(`ASF_INTERRUPTIBLE must be true or false, not '${interruptible}'.`);
   }
-  const runId = required("GITHUB_RUN_ID");
   return {
     task: required("ASF_TASK"),
     subject: { repo: parseRepo(required("ASF_REPO")), number: Number(required("ASF_NUMBER")) },
     interruptible: interruptible === "true",
-    runId,
+    runId: Number(required("GITHUB_RUN_ID")),
+    attempt: Number(required("GITHUB_RUN_ATTEMPT")),
   };
 }
 

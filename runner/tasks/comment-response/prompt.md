@@ -23,7 +23,7 @@ Your replies end the run: post them after every other change, and end each with 
    - Any other clear request: update the plan in the ticket body (`gh issue edit {{NUMBER}} --body-file <file>`), or draft a reply. On a ticket, commit nothing.
 
    On either:
-   - An unclear comment: draft one short question with a recommended answer, worded so a plain "yes" accepts it.
+   - An unclear comment: draft one short question, as the `grilling` skill writes one.
    - A greeting or a thank-you: draft a one-line reply. On a first reply, say what you can do here: answer, plan, or implement.
 3. Hand off. For each label you noted, on its ticket: remove `needs-human` and that label, then add the label, as two commands, because adding is what starts the task. For example: `gh issue edit 7 --remove-label needs-human,agent:implement`, then `gh issue edit 7 --add-label agent:implement`.
 4. When one of the drafts is a question, add `needs-human` to this {{KIND}}: `gh issue edit {{NUMBER}} --add-label needs-human`.

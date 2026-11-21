@@ -86,7 +86,7 @@ test("without the completion signal the run fails, replies that it couldn't fini
   assert.deepEqual(world.gh.subject(7).labels, []);
 });
 
-test("every reply of a run carries one tag: the run's id, and its start by GitHub's clock", async () => {
+test("every reply of a run carries one tag: the run's id and attempt, and its start by GitHub's clock", async () => {
   world.gh.addSubject(7, "ticket");
   const input = world.gh.comment(7, "ruben", "Please add a page.");
   const job = world.job({ number: 7, claude: { complete: false, reply: "Half a page." } });
@@ -96,10 +96,72 @@ test("every reply of a run carries one tag: the run's id, and its start by GitHu
   const [agent, cleanup] = world.gh.tags(7);
   assert.ok(agent && cleanup);
   assert.deepEqual(agent, cleanup, "the agent's reply and the cleanup's carry the same tag");
-  assert.equal(agent.runId, job.runId);
+  assert.equal(agent.runId, `${job.runId}-1`);
   const [reply] = world.gh.subject(7).comments.filter((c) => c.author === BOT_LOGIN);
   assert.ok(Date.parse(input.updatedAt) < Date.parse(agent.startedAt), "after the input it saw");
   assert.ok(Date.parse(agent.startedAt) < Date.parse(reply?.createdAt ?? ""), "before its reply");
+});
+
+test("a re-run is a run of its own: attempt 1's reply isn't its reply", async () => {
+  world.gh.addSubject(7, "ticket");
+  const first = world.job({ number: 7, claude: { reply: "🤖 ASF opened #9." } });
+  await first.all();
+  const log = `${world.dir}/prompts.txt`;
+
+  await world.job({ number: 7, runId: first.runId, attempt: 2, claude: { promptLog: log } }).all();
+
+  assert.deepEqual(world.gh.replies(7), ["🤖 ASF opened #9.", "🤖 ASF finished implementing."]);
+  assert.deepEqual(
+    world.gh.tags(7).map((tag) => tag.runId),
+    [`${first.runId}-1`, `${first.runId}-2`],
+  );
+  assert.match(readFileSync(log, "utf8"), new RegExp(`<!-- asf-reply ${first.runId}-2 `));
+});
+
+test("input from just before a run's read, which the read may not have returned, stays unhandled", async () => {
+  world.gh.addSubject(7, "ticket");
+  await world.job({ number: 7 }).all();
+  const [tag] = world.gh.tags(7);
+  assert.ok(tag);
+  // The tag's start is 5 seconds before the run's read: this comment is 2 seconds before it.
+  const late = world.gh.comment(7, "ruben", "Saved as the run read.");
+  late.createdAt = late.updatedAt = new Date(Date.parse(tag.startedAt) + 3000).toISOString();
+  const log = `${world.dir}/prompts.txt`;
+
+  await world.job({ number: 7, claude: { promptLog: log } }).all();
+
+  assert.equal(lastChanges(log), `- new comment: ${late.url}\n`);
+});
+
+test("only the tag that ends an App reply counts, and never with a start later than its reply", async () => {
+  world.gh.addSubject(7, "ticket");
+  world.gh.comment(
+    7,
+    BOT_LOGIN,
+    "Quoting a run:\n\n<!-- asf-reply 1-1 2026-11-20T10:00:00.000Z -->\n\nand more.",
+  );
+  world.gh.comment(7, BOT_LOGIN, "🤖 A reply.\n\n<!-- asf-reply 2-1 2099-01-01T00:00:00.000Z -->");
+  const after = world.gh.comment(7, "ruben", "After the reply.");
+  const log = `${world.dir}/prompts.txt`;
+
+  await world.job({ number: 7, claude: { promptLog: log } }).all();
+
+  assert.equal(lastChanges(log), `- new comment: ${after.url}\n`);
+});
+
+test("on a subject without tagged replies, the App's newest comment is the cutoff; legacy ones stay", async () => {
+  world.gh.addSubject(7, "ticket");
+  world.gh.comment(7, "ruben", "From before ASF tagged its replies.");
+  const legacy = world.gh.comment(7, BOT_LOGIN, '🤖 ASF replied.\n\n<!-- asf-status {"v":1} -->');
+  const body = legacy.body;
+  const after = world.gh.comment(7, "ruben", "After it.");
+  const log = `${world.dir}/prompts.txt`;
+
+  await world.job({ number: 7, claude: { promptLog: log } }).all();
+
+  assert.equal(lastChanges(log), `- new comment: ${after.url}\n`);
+  assert.equal(legacy.body, body);
+  assert.equal(world.gh.subject(7).comments[1], legacy);
 });
 
 test("a run cancelled without new input, as by a timeout, replies, uploads its log and removes agent:working", async () => {
@@ -209,11 +271,11 @@ test("an interruptible run sets no agent:working and leaves pending input to the
   assert.deepEqual(world.gh.dispatches, []);
 });
 
-test("a run that ends after a newer one started on Actions leaves the 👀 and the reply to the newer one", async () => {
+test("a run that ends after a newer one in its group started leaves the 👀 and the reply to the newer one", async () => {
   world.gh.addSubject(7, "ticket");
   const input = world.gh.comment(7, "ruben", "Hello.", { eyes: true });
   const older = world.job({ number: 7, task: "comment-response", interruptible: true });
-  const newer = world.job({ number: 7 });
+  const newer = world.job({ number: 7, task: "triage", interruptible: true });
 
   await older.begin();
   world.gh.comment(7, "ruben", "In between.");
@@ -226,13 +288,40 @@ test("a run that ends after a newer one started on Actions leaves the 👀 and t
   assert.deepEqual(input.reactions, EYES);
 });
 
+test("a newer run in the other group, or one that already replied, leaves this run its reply and 👀", async () => {
+  world.gh.addSubject(7, "ticket");
+  world.gh.addSubject(8, "ticket");
+  const inputs = [7, 8].map((n) => world.gh.comment(n, "ruben", "Hello.", { eyes: true }));
+  const respond = world.job({ number: 7, task: "comment-response", interruptible: true });
+  const work = world.job({ number: 7 });
+  const older = world.job({ number: 8, task: "plan", interruptible: true });
+  const replied = world.job({ number: 8, task: "plan", interruptible: true, claude: { reply: "Planned." } });
+
+  await respond.begin();
+  await work.begin();
+  await respond.run();
+  await respond.end();
+  await older.begin();
+  await replied.begin();
+  await replied.run();
+  await older.run();
+  await older.end();
+
+  assert.deepEqual(world.gh.replies(7), ["🤖 ASF finished replying."], "implement works beside it");
+  assert.deepEqual(world.gh.replies(8), ["Planned.", "🤖 ASF finished planning."]);
+  assert.deepEqual(
+    inputs.map((input) => input.reactions),
+    [[], []],
+  );
+});
+
 test("a run that ended on Actions doesn't count as newer", async () => {
   world.gh.addSubject(7, "ticket");
   const input = world.gh.comment(7, "ruben", "Hello.", { eyes: true });
   const older = world.job({ number: 7, task: "comment-response", interruptible: true });
 
   await older.begin();
-  world.gh.addRun(Number(older.runId) + 1, "implement", 7, "completed");
+  world.gh.addRun(Number(older.runId) + 1, "comment-response", 7, { status: "completed" });
   world.gh.addRun(Number(older.runId) + 2, "implement", 8);
   await older.run();
   await older.end();
@@ -250,7 +339,7 @@ test("the prompt gets REPO, NUMBER, KIND, the reply tag and the task's own argum
   assert.ok(tag);
   assert.equal(
     readFileSync(log, "utf8"),
-    `Work on ticket 7 in rubenterlingen/portfolio. Extra: x.\nReply tag: <!-- asf-reply 9001 ${tag.startedAt} -->\nChanges:\nNone.\n`,
+    `Work on ticket 7 in rubenterlingen/portfolio. Extra: x.\nReply tag: <!-- asf-reply 9001-1 ${tag.startedAt} -->\nChanges:\nNone.\n`,
   );
 });
 
