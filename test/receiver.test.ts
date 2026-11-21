@@ -123,6 +123,32 @@ test("👀 goes on all human input since the last successful run, and not on the
   assert.equal(world.gh.dispatches.length, 2, "the App's label still goes to the router");
 });
 
+test("input an older run gave 🚀 instead of 👀 gets no 👀 again, until a human edits it", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const handled = world.gh.comment(7, "ruben", "Handled by a run that still gave 🚀.");
+  await world.job({ number: 7 }).all();
+  handled.reactions.push({ content: "ROCKET", by: BOT_LOGIN });
+  const comment = world.gh.comment(7, "ruben", "One more thing.");
+  const delivery = (id: number) =>
+    webhook("issue_comment", {
+      action: "created",
+      issue: { number: 7 },
+      comment: { id },
+      ...sender("ruben"),
+    });
+
+  await receive(delivery(comment.id), config);
+  assert.deepEqual(handled.reactions, [{ content: "ROCKET", by: BOT_LOGIN }]);
+  assert.deepEqual(comment.reactions, [{ content: "EYES", by: BOT_LOGIN }]);
+
+  world.gh.editComment(handled, "ruben", "Handled, then edited.");
+  await receive(delivery(handled.id), config);
+  assert.deepEqual(handled.reactions, [
+    { content: "ROCKET", by: BOT_LOGIN },
+    { content: "EYES", by: BOT_LOGIN },
+  ]);
+});
+
 test("on a PR, a comment and a review go to the router as the PR's events", async () => {
   world.branch("agent/7");
   world.gh.addSubject(8, "pr", "agent/7");

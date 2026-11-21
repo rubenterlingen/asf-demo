@@ -12,7 +12,7 @@ export type Marker = {
   v: 1;
   /** The human input when the last run started: new input since then resets `runs`. */
   input: Seen;
-  /** The human input when the last successful run started: newer input gets 🚀 once a run succeeds. */
+  /** The human input when the last successful run started: what's newer is the next run's CHANGES. */
   handled: Seen;
   /** The task running now, so the router knows what to restart. */
   current: { task: string; runId: string } | null;
@@ -76,18 +76,14 @@ export function renderStatus(visible: string, marker: Marker): string {
 
 /**
  * The human input in `now` that `seen` hasn't (new, edited or deleted), and the node IDs of what's
- * still there, split by whether it has the App's 👀.
+ * still there without the App's 👀. Only 👀 counts: a 🚀 from older runs is on input they handled.
  */
-function compare(
-  seen: Seen,
-  now: Snapshot,
-): { changes: Change[]; withEyes: string[]; withoutEyes: string[] } {
+function compare(seen: Seen, now: Snapshot): { changes: Change[]; withoutEyes: string[] } {
   const changes: Change[] = [];
-  const withEyes: string[] = [];
   const withoutEyes: string[] = [];
   if (now.subject.humanEdit && now.subject.editedAt !== seen.body) {
     changes.push({ kind: "body", state: "edited", where: now.subject.url });
-    (now.subject.eyes ? withEyes : withoutEyes).push(now.subject.nodeId);
+    if (!now.subject.eyes) withoutEyes.push(now.subject.nodeId);
   }
   for (const kind of INPUT_KINDS) {
     const deleted = new Set(Object.keys(seen[kind]));
@@ -96,11 +92,11 @@ function compare(
       const before = seen[kind][input.id];
       if (before === input.updatedAt) continue;
       changes.push({ kind: KIND_NAMES[kind], state: before ? "edited" : "new", where: input.url });
-      (input.eyes ? withEyes : withoutEyes).push(input.nodeId);
+      if (!input.eyes) withoutEyes.push(input.nodeId);
     }
     for (const id of deleted) changes.push({ kind: KIND_NAMES[kind], state: "deleted", where: id });
   }
-  return { changes, withEyes, withoutEyes };
+  return { changes, withoutEyes };
 }
 
 /** The node IDs of human input the last successful run didn't handle, and that has no 👀 yet. */
@@ -127,25 +123,21 @@ function see(before: Seen, now: Snapshot): Seen {
 }
 
 /**
- * Starts a run of `task`. Returns the new marker, the node IDs of the input to give 🚀 if the run
- * succeeds, the input as of now, which becomes `handled` when it does, and what changed since the
- * last successful run.
+ * Starts a run of `task`. Returns the new marker, the input as of now, which becomes `handled` if
+ * the run succeeds, and what changed since the last successful run.
  */
 export function startRun(
   marker: Marker,
   now: Snapshot,
   run: { task: string; runId: string },
-): { marker: Marker; toHandle: string[]; input: Seen; changes: Change[] } {
+): { marker: Marker; input: Seen; changes: Change[] } {
   const runs = hasNewInput(marker.input, now) ? {} : { ...marker.runs };
   runs[run.task] = (runs[run.task] ?? 0) + 1;
   const input = see(marker.input, now);
-  const sinceHandled = compare(marker.handled, now);
   return {
     marker: { ...marker, input, current: { task: run.task, runId: run.runId }, started: run.runId, runs },
-    // The subject's 👀 can also be for a label, which the marker doesn't track.
-    toHandle: [...new Set([...sinceHandled.withEyes, ...(now.subject.eyes ? [now.subject.nodeId] : [])])],
     input,
-    changes: sinceHandled.changes,
+    changes: compare(marker.handled, now).changes,
   };
 }
 

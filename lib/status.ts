@@ -27,7 +27,6 @@ export type Result = "success" | "failed" | "cancelled";
 export type State = {
   kind: Kind;
   statusCommentId: number;
-  toHandle: string[];
   input: Seen;
   changes: Change[];
 };
@@ -63,7 +62,7 @@ function statusLine(task: string, result: Result | "running" | undefined): strin
 }
 
 export async function begin(run: Run, gh: GitHub, view: SubjectView, stateFile: string): Promise<void> {
-  const { marker, toHandle, input, changes } = startRun(parseMarker(view.status?.body), view.snapshot, run);
+  const { marker, input, changes } = startRun(parseMarker(view.status?.body), view.snapshot, run);
   const body = renderStatus(statusLine(run.task, "running"), marker);
 
   // Below newer comments, an edit goes unseen: post it again at the bottom, where people read.
@@ -75,7 +74,7 @@ export async function begin(run: Run, gh: GitHub, view: SubjectView, stateFile: 
     statusCommentId = await gh.createComment(run.subject, body);
     if (view.status) await gh.deleteComment(run.subject.repo, view.status.id);
   }
-  const state: State = { kind: view.kind, statusCommentId, toHandle, input, changes };
+  const state: State = { kind: view.kind, statusCommentId, input, changes };
   await writeFile(stateFile, JSON.stringify(state));
 
   if (!run.interruptible) await gh.addLabel(run.subject, WORKING);
@@ -136,10 +135,6 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
     const visible = pending ? `${line} It will pick up what you wrote meanwhile.` : line;
     await gh.updateComment(run.subject.repo, state.statusCommentId, renderStatus(visible, marker));
   });
-
-  if (result === "success") {
-    for (const nodeId of state.toHandle) await attempt(() => gh.swapEyesForRocket(nodeId));
-  }
 
   if (!run.interruptible) await attempt(() => gh.removeLabel(run.subject, WORKING));
   if (pending) {

@@ -23,6 +23,7 @@ export const APP_SLUG = "asf-demo";
 export const BOT_LOGIN = `${APP_SLUG}[bot]`;
 export const BOT_ID = 4242;
 
+/** ROCKET only on input that older runs handled: the App no longer adds it. */
 type Reaction = { content: "EYES" | "ROCKET"; by: string };
 
 export type Comment = {
@@ -429,22 +430,6 @@ export class FakeGitHub {
           .find((r) => r.nodeId === variables.id);
         return {
           data: { node: review ? { comments: view.page(review.comments, after, view.input) } : null },
-        };
-      }
-      case "AsfSwapReaction": {
-        const target = this.findReactable(variables.id as string);
-        if (!target)
-          return {
-            errors: [
-              { message: `Could not resolve to a node with the global id of '${String(variables.id)}'` },
-            ],
-          };
-        target.reactions = target.reactions.filter((r) => !(r.content === "EYES" && r.by === viewer));
-        if (!target.reactions.some((r) => r.content === "ROCKET" && r.by === viewer)) {
-          target.reactions.push({ content: "ROCKET", by: viewer });
-        }
-        return {
-          data: { removeReaction: { clientMutationId: null }, addReaction: { clientMutationId: null } },
         };
       }
       case "AsfAddEyes": {

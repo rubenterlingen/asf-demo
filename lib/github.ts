@@ -270,11 +270,6 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       await graphql(EYES_MUTATION, { id: nodeId });
     },
 
-    /** Replaces the App's 👀 on a comment, review or subject with 🚀. */
-    async swapEyesForRocket(nodeId: string): Promise<void> {
-      await graphql(SWAP_MUTATION, { id: nodeId });
-    },
-
     async dispatch(repo: string, eventType: string, payload: Record<string, unknown>): Promise<void> {
       await call("POST", `/repos/${repo}/dispatches`, { event_type: eventType, client_payload: payload });
     },
@@ -376,9 +371,4 @@ const MORE_REVIEW_COMMENTS = `query AsfMoreReviewComments($id: ID!, $after: Stri
 
 const EYES_MUTATION = `mutation AsfAddEyes($id: ID!) {
   addReaction(input: { subjectId: $id, content: EYES }) { clientMutationId }
-}`;
-
-const SWAP_MUTATION = `mutation AsfSwapReaction($id: ID!) {
-  removeReaction(input: { subjectId: $id, content: EYES }) { clientMutationId }
-  addReaction(input: { subjectId: $id, content: ROCKET }) { clientMutationId }
 }`;
