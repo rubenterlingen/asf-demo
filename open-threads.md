@@ -13,3 +13,4 @@ As of 2026-11-20 21:45 UTC:
 - 2026-11-21: speed round agreed (drop 🚀, keep 👀; faster receiver + timing log; smaller cached install; Begin before install; keep the router; one subagent PR after #32). See [timings](timings.md).
 - 2026-11-21: Ruben wants to replace the router with ASF's own queue at some point. Not designed yet.
 - 2026-11-21: Ruben wants Sonnet instead of Opus (cheaper).
+- 2026-11-21: speed work built on local branch `speed` (f0a4ce4, c38732a, 16d1572, d4f8b0d; 55 tests pass), not pushed: waits for PR #32 to merge, then goes to `claude/jolly-davinci-nl2ki6` as one PR. Not asked for but added: `Server-Timing` header, agent CLIs as npm workspaces (`runner/agents/*`), musl binaries deleted. Needs a real run: cache hit, 👀 latency, `installation.id` in payloads, actionlint.

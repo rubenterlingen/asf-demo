@@ -10,3 +10,5 @@ Agreed with Ruben on 2026-11-20:
 - Session limit: code pushes only to `claude/jolly-davinci-nl2ki6`, so one code PR is open at a time; `portfolio` is read-only here; Actions variables and secrets are Ruben's to set.
 
 - Context: on 2026-11-20 this session reached ~500k tokens. Durable knowledge goes into this wiki first, so compaction or a fresh session loses little. Schedules (`trig_014oZyDm5YgrpU2rdRBjrEdm` daily, `trig_01DpXWk2SKM2rnkmUMVL5PUd` weekly) are bound to this session.
+
+Learned on 2026-11-21: a general-purpose build subagent has no Agent tool, so `/implement`'s `code-review` step runs both axes in the builder's own context. Retro candidate: run code review from this session instead, after the subagent reports.
