@@ -540,3 +540,20 @@ test("failed runs count for the chain guard, and their input stays unhandled pas
     `- new comment: ${input.url}\n- new comment: ${retry.url}\n`,
   );
 });
+
+test("working comments don't count for the chain guard", async () => {
+  ticket().labels.push("agent:smoke");
+  world.gh.comment(7, "ruben", "Go on.");
+  for (const run of [1, 2, 3])
+    world.gh.comment(7, BOT_LOGIN, `Thinking…\n\n<!-- asf-working ${String(run)}-1 -->`);
+
+  const exit = await world.route({
+    number: 7,
+    event: "issues",
+    action: "labeled",
+    label: "agent:smoke",
+    actor: BOT_LOGIN,
+  });
+
+  assert.match(exit.output, /Started smoke/);
+});

@@ -287,6 +287,15 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       return (await call<{ id: number }>("POST", `${issuePath(subject)}/comments`, { body })).id;
     },
 
+    /** Deletes a comment; one that's gone already is fine. */
+    async deleteComment(repo: TargetRepo, id: number): Promise<void> {
+      try {
+        await call("DELETE", `/repos/${repoPath(repo)}/issues/comments/${String(id)}`);
+      } catch (error) {
+        if (!(error instanceof GitHubError && error.status === 404)) throw error;
+      }
+    },
+
     async labels(subject: SubjectRef): Promise<string[]> {
       const labels = await call<{ name: string }[]>("GET", `${issuePath(subject)}/labels`);
       return labels.map((label) => label.name);

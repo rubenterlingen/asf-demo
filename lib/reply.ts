@@ -22,16 +22,23 @@ export const replyTag = (run: string, startedAt: string, { failed = false } = {}
 /** The hidden line that ends the chain guard's pause: it isn't a run's reply. */
 export const PAUSE_TAG = "<!-- asf-paused -->";
 
-/** Only the line at the very end of a body is its tag: one quoted or pasted above it isn't. */
-const TAIL = /\s*<!-- asf-(?:reply (\S+) (\S+)( failed)?|(paused)) -->\s*$/;
+/** The hidden line that ends a run's working comment: it isn't a reply. */
+export const workingTag = (run: string): string => `<!-- asf-working ${run} -->`;
 
-/** Reads the tag that ends a body: a run's reply tag, the pause's, or none; `text` is the rest. */
-export function readTag(body: string): { text: string; tag?: Tag; pause: boolean } {
+/** Only the line at the very end of a body is its tag: one quoted or pasted above it isn't. */
+const TAIL = /\s*<!-- asf-(?:reply (\S+) (\S+)( failed)?|(paused)|working (\S+)) -->\s*$/;
+
+/** What ends a body: a run's reply tag, the pause's, a run's working comment's, or nothing. */
+export type Ending = { text: string; tag?: Tag; pause: boolean; working?: string };
+
+/** Reads the tag that ends a body; `text` is the rest. */
+export function readTag(body: string): Ending {
   const match = TAIL.exec(body);
   if (!match) return { text: body, pause: false };
-  const [all, run, startedAt, failed, pause] = match;
+  const [all, run, startedAt, failed, pause, working] = match;
   const text = body.slice(0, body.length - all.length);
   if (pause) return { text, pause: true };
+  if (working) return { text, pause: false, working };
   return {
     text,
     tag: { run: run ?? "", startedAt: startedAt ?? "", failed: failed !== undefined },
@@ -60,22 +67,22 @@ function tagsIn({ replies }: History): Read[] {
 export const hasReplied = (history: History, run: string): boolean =>
   tagsIn(history).some((tag) => tag.run === run);
 
-/** Whether `run` has marked its replies as failed. */
-export const hasFailed = (history: History, run: string): boolean =>
-  tagsIn(history).some((tag) => tag.run === run && tag.failed);
-
 /**
  * The cutoff for handled input, in ms: input last changed before it is handled. It is the start of
  * the latest run that replied and didn't fail; a run fails as a whole, also when its agent replied
  * before the failure. A ticket from before the tags, with no tag at all, has the App's newest
- * comment as its cutoff; without one, or with only failed runs, nothing is handled.
+ * comment as its cutoff, other than a pause or a working comment; without one, or with only failed
+ * runs, nothing is handled.
  */
 export function handledBefore(history: History): number | undefined {
   const tags = tagsIn(history);
   const failed = new Set(tags.filter((tag) => tag.failed).map((tag) => tag.run));
   const starts = tags.filter((tag) => !failed.has(tag.run)).map((tag) => tag.startedAt);
   if (!tags.length) {
-    const legacy = history.replies.filter((reply) => !readTag(reply.body).pause);
+    const legacy = history.replies.filter((reply) => {
+      const { pause, working } = readTag(reply.body);
+      return !pause && working === undefined;
+    });
     starts.push(...legacy.map((reply) => Date.parse(reply.createdAt)));
   }
   return starts.length ? Math.max(...starts) : undefined;

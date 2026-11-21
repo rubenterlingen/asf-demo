@@ -4,10 +4,10 @@ import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import type { GitHub, SubjectView } from "./github.ts";
 import { changesSince, eyesOnSeen, hasNewInput, type Change, type Snapshot } from "./input.ts";
-import { handledBefore, hasFailed, hasReplied, replyTag } from "./reply.ts";
+import { handledBefore, hasReplied, replyTag, workingTag } from "./reply.ts";
 import { activeRuns, attemptName, groupOf, isLater } from "./runs.ts";
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
-import { workOf } from "./tasks.ts";
+import { workingText, workOf } from "./tasks.ts";
 
 export type Run = {
   task: string;
@@ -28,6 +28,8 @@ export type State = {
   /** The human input the run's first read returned. */
   seen: Snapshot;
   changes: Change[];
+  /** The run's working comment, which the cleanup deletes; undefined when posting it failed. */
+  workingCommentId?: number;
 };
 
 /**
@@ -52,6 +54,13 @@ export async function begin(run: Run, gh: GitHub, view: SubjectView, stateFile: 
     seen: view.snapshot,
     changes: changesSince(handledBefore(view), view.snapshot),
   };
+  // Says the run started, and on what, until its reply replaces it. Without it the run still works.
+  const body = `${workingText(run.task)}\n\n${workingTag(attemptName({ id: run.runId, attempt: run.attempt }))}`;
+  try {
+    state.workingCommentId = await gh.createComment(run.subject, body);
+  } catch (error) {
+    console.error("The working comment failed:", error);
+  }
   await writeFile(stateFile, JSON.stringify(state));
 
   if (!run.interruptible) await gh.addLabel(run.subject, WORKING);
@@ -116,15 +125,13 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   const restarted =
     result !== "success" && result !== "failed" && view && hasNewInput(state.seen, view.snapshot);
   const name = attemptName(self);
-  if (replaced || restarted) {
-    // The next run handles this run's input, and replies. When the agent replied already, its tag
-    // would count that input as handled: a comment with only the failed tag, and no text, undoes
-    // that.
-    if (view && hasReplied(view, name) && !hasFailed(view, name)) {
-      const tag = replyTag(name, state.startedAt, { failed: true });
-      await attempt(() => gh.createComment(run.subject, tag));
-    }
-  } else {
+  // The reply, or the next run's, replaces the working comment, whichever way the run ended.
+  const { workingCommentId } = state;
+  if (workingCommentId !== undefined) {
+    await attempt(() => gh.deleteComment(run.subject.repo, workingCommentId));
+  }
+  // A run that new input stopped, or a newer run replaced, posts nothing: the next run replies.
+  if (!replaced && !restarted) {
     const replied = view && hasReplied(view, name);
     // Without the subject, only a run that failed or stopped is sure to need the cleanup's reply.
     // That reply marks the run as failed, so its input stays unhandled for the next run.

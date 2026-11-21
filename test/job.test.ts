@@ -186,35 +186,87 @@ test("once a subject has a tag, the legacy cutoff is gone: with only failed runs
   assert.equal(lastChanges(log), `- new comment: ${old.url}\n- new comment: ${after.url}\n`);
 });
 
-test("a run that new input stopped after its agent replied leaves its input unhandled, with no visible text", async () => {
+test("a run posts a working comment as it begins, and its reply replaces it", async () => {
   world.gh.addSubject(7, "ticket");
-  const first = world.gh.comment(7, "ruben", "Two questions.");
-  const stopped = world.job({
-    number: 7,
-    task: "comment-response",
-    interruptible: true,
-    claude: { reply: "One answer." },
-  });
-  await stopped.begin();
-  const second = world.gh.comment(7, "ruben", "And a third.");
-  await stopped.cancelRun();
-  await stopped.end();
+  const implement = world.job({ number: 7, claude: { reply: "I opened #9." } });
+  const plan = world.job({ number: 7, task: "plan", interruptible: true });
+
+  await implement.begin();
+  const building = world.gh.working(7);
+  await implement.run();
+  await implement.end();
+  await plan.begin();
+  const thinking = world.gh.working(7);
+  await plan.run();
+  await plan.end();
+
+  assert.deepEqual(building, [`${implement.runId}-1 Building…`]);
+  assert.deepEqual(thinking, [`${plan.runId}-1 Thinking…`]);
+  assert.deepEqual(world.gh.working(7), []);
+  assert.deepEqual(world.gh.replies(7), ["I opened #9.", "I've finished planning this."]);
+});
+
+test("a failed run's working comment goes, and the fallback says it couldn't finish", async () => {
+  world.gh.addSubject(7, "ticket");
+
+  await world.job({ number: 7, maxIterations: 1, claude: { complete: false } }).all();
+
+  assert.deepEqual(world.gh.working(7), []);
+  assert.deepEqual(world.gh.replies(7), ["I couldn't finish implementing this. Reply to try again."]);
+});
+
+test("a run that new input stopped deletes its working comment and posts nothing", async () => {
+  world.gh.addSubject(7, "ticket");
+  const job = world.job({ number: 7, task: "plan", interruptible: true });
+
+  await job.begin();
+  world.gh.comment(7, "ruben", "And a footer.");
+  await job.cancelRun();
+  const end = await job.end();
+
+  assert.equal(end.code, 0, end.output);
+  assert.deepEqual(world.gh.working(7), []);
+  assert.deepEqual(world.gh.replies(7), []);
+});
+
+test("a working comment someone deleted is fine: the run still replies", async () => {
+  world.gh.addSubject(7, "ticket");
+  const job = world.job({ number: 7 });
+
+  await job.begin();
+  const subject = world.gh.subject(7);
+  subject.comments = subject.comments.filter((c) => !c.body.includes("asf-working"));
+  await job.run();
+  const end = await job.end();
+
+  assert.equal(end.code, 0, end.output);
+  assert.deepEqual(world.gh.replies(7), ["I've finished implementing this."]);
+});
+
+test("a working comment that fails to post doesn't fail the run", async () => {
+  world.gh.addSubject(7, "ticket");
+  const job = world.job({ number: 7 });
+
+  world.gh.failNewComments = true;
+  const begin = await job.begin();
+  world.gh.failNewComments = false;
+  const run = await job.run();
+  const end = await job.end();
+
+  assert.deepEqual([begin.code, run.code, end.code], [0, 0, 0], begin.output);
+  assert.match(begin.output, /The working comment failed/);
+  assert.deepEqual(world.gh.replies(7), ["I've finished implementing this."]);
+});
+
+test("a working comment left behind isn't a reply: it hands nothing, nor counts as an old reply", async () => {
+  world.gh.addSubject(7, "ticket");
+  const input = world.gh.comment(7, "ruben", "Please add a page.");
+  await world.job({ number: 7 }).begin();
   const log = `${world.dir}/prompts.txt`;
 
-  await world
-    .job({ number: 7, task: "comment-response", interruptible: true, claude: { promptLog: log } })
-    .all();
+  await world.job({ number: 7, claude: { promptLog: log } }).all();
 
-  assert.equal(lastChanges(log), `- new comment: ${first.url}\n- new comment: ${second.url}\n`);
-  assert.deepEqual(world.gh.replies(7).slice(0, 2), ["One answer.", ""], "only a hidden failed tag");
-  assert.deepEqual(
-    world.gh.tags(7).map((tag) => [tag.run, tag.failed]),
-    [
-      [`${stopped.runId}-1`, false],
-      [`${stopped.runId}-1`, true],
-      [`${String(Number(stopped.runId) + 1)}-1`, false],
-    ],
-  );
+  assert.equal(lastChanges(log), `- new comment: ${input.url}\n`);
 });
 
 test("a run cancelled without new input, as by a timeout, replies, uploads its log and removes agent:working", async () => {

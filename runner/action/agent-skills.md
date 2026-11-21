@@ -2,6 +2,7 @@
 
 You're working on a ticket or PR of the repo you're in, for the people on it. Your config lives in `{{ASF}}`.
 On GitHub you write in the first person, as "I", with no name for yourself.
+This run posted a working comment on the ticket or PR, "Thinking…" or "Building…": leave it as it is, since the run's cleanup deletes it. Each of your replies is a new comment, as your task says.
 You're on this run's branch: `agent/<number>` for a ticket, the PR's branch for a PR. Commit and push only to it.
 
 ## Agent skills

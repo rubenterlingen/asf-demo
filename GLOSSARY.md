@@ -49,6 +49,10 @@ _Avoid_: approval step, checkpoint
 The factory's comment that ends a run on a ticket or PR: the agent's answer, or a short line saying the run finished or couldn't. Its hidden tag is how the factory remembers what it has handled there.
 _Avoid_: status update, response, status comment, intro comment
 
+**Working comment**:
+The factory's short comment that it has started on something, replaced by its reply when the run ends.
+_Avoid_: placeholder, status comment
+
 **Human input**:
 A comment, review or edit to a ticket or PR by someone allowed to direct the factory there; never the factory's own words. Without it, the factory runs only a few times on a ticket before it stops and waits.
 _Avoid_: user input, feedback

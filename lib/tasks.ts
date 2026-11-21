@@ -26,3 +26,6 @@ export const isTask = (name: string): name is TaskName => Object.hasOwn(TASKS, n
 
 /** What the cleanup's reply calls a task's work; a task without its own words falls back to its name. */
 export const workOf = (task: string): string => (isTask(task) ? TASKS[task].work : task);
+
+/** The working comment's text: implement builds, every other task thinks. */
+export const workingText = (task: string): string => (task === "implement" ? "Building…" : "Thinking…");

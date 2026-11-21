@@ -96,6 +96,8 @@ export class FakeGitHub {
   failEyes = false;
   /** Makes every call to the Actions API fail, as when GitHub's API errors. */
   failActions = false;
+  /** Makes every new comment fail, as when GitHub's API errors. */
+  failNewComments = false;
   /** Runs once, after the next subject read was answered from the state before it. */
   private afterRead: (() => Promise<void> | void) | undefined;
   private firedRead: (() => Promise<void> | void) | undefined;
@@ -230,8 +232,16 @@ export class FakeGitHub {
   /** The App's comments on a subject, without their tags: its replies, as people see them. */
   replies(number: number): string[] {
     return this.subject(number)
-      .comments.filter((c) => c.author === BOT_LOGIN)
+      .comments.filter((c) => c.author === BOT_LOGIN && readTag(c.body).working === undefined)
       .map((c) => readTag(c.body).text);
+  }
+
+  /** The App's working comments on a subject, as `<run> <text>`. */
+  working(number: number): string[] {
+    return this.subject(number).comments.flatMap((c) => {
+      const { working, text } = readTag(c.body);
+      return c.author === BOT_LOGIN && working !== undefined ? [`${working} ${text}`] : [];
+    });
   }
 
   /** The reply tags on a subject's comments, as ASF reads them. */
@@ -373,6 +383,7 @@ export class FakeGitHub {
       return { status: 200, body: { id: comment.id, body: comment.body } };
     }
     if (method === "POST" && (match = new RegExp(`^${repo}/issues/(\\d+)/comments$`).exec(path))) {
+      if (this.failNewComments) return { status: 500, body: { message: "Boom" } };
       const comment = this.comment(Number(match[1]), viewer, (body as { body: string }).body);
       return { status: 201, body: { id: comment.id, body: comment.body } };
     }
