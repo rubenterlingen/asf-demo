@@ -88,6 +88,8 @@ export class FakeGitHub {
   /** Installation tokens the fake handed out; `false` once expired or revoked. */
   readonly tokens = new Map<string, boolean>();
   url = "";
+  /** Makes every 👀 fail, as when GitHub's API errors. */
+  failEyes = false;
 
   private nextId = 1000;
   private clock = Date.parse("2026-11-20T10:00:00Z");
@@ -436,6 +438,7 @@ export class FakeGitHub {
         };
       }
       case "AsfAddEyes": {
+        if (this.failEyes) return { errors: [{ message: "Something went wrong" }] };
         const target = this.findReactable(variables.id as string);
         if (!target) return { errors: [{ message: `Could not resolve '${String(variables.id)}'` }] };
         if (!target.reactions.some((r) => r.content === "EYES" && r.by === viewer)) {

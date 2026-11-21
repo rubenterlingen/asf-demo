@@ -81,7 +81,8 @@ function appJwt(clientId: string, privateKey: string): string {
 /** The App's slug per API and App: it never changes, so a warm receiver asks for it once. */
 const slugs = new Map<string, Promise<string>>();
 
-function appSlug(app: ReturnType<typeof api>, key: string): Promise<string> {
+function appSlug(app: ReturnType<typeof api>, apiUrl: string, clientId: string): Promise<string> {
+  const key = `${apiUrl} ${clientId}`;
   let slug = slugs.get(key);
   if (!slug) {
     slug = app.call<{ slug: string }>("GET", "/app").then((r) => r.slug);
@@ -111,11 +112,19 @@ export async function connectAsApp(options: {
       repositories: [options.repo.name],
     });
   };
-  const [slug, { token }] = await Promise.all([
-    appSlug(app, `${options.apiUrl} ${options.clientId}`),
-    mint(),
-  ]);
-  return { gh: connect({ apiUrl: options.apiUrl, token }), token, login: appLogin(slug) };
+  const [slug, minted] = await Promise.allSettled([appSlug(app, options.apiUrl, options.clientId), mint()]);
+  if (slug.status === "rejected") {
+    // Revoked here, as the caller never gets the token.
+    if (minted.status === "fulfilled") {
+      await connect({ apiUrl: options.apiUrl, token: minted.value.token })
+        .revokeToken()
+        .catch(() => undefined);
+    }
+    throw slug.reason;
+  }
+  if (minted.status === "rejected") throw minted.reason;
+  const { token } = minted.value;
+  return { gh: connect({ apiUrl: options.apiUrl, token }), token, login: appLogin(slug.value) };
 }
 
 export type GitHub = ReturnType<typeof connect>;

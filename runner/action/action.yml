@@ -82,13 +82,13 @@ runs:
         ASF_APP_PRIVATE_KEY: ${{ inputs.app-private-key }}
       run: node "$GITHUB_WORKSPACE/runner/bin/begin.ts"
 
-    # node_modules per lockfile and agent: most runs restore it and skip npm ci.
+    # node_modules per lockfile, agent and this file's install recipe: most runs restore it and skip npm ci.
     - name: Restore the packages
       id: packages
       uses: actions/cache/restore@v4
       with:
         path: ${{ github.workspace }}/node_modules
-        key: asf-node-modules-${{ runner.os }}-${{ runner.arch }}-node22-${{ inputs.agent }}-${{ hashFiles('package-lock.json') }}
+        key: asf-node-modules-${{ runner.os }}-${{ runner.arch }}-node22-${{ inputs.agent }}-${{ hashFiles('package-lock.json', 'runner/action/action.yml') }}
 
     # Runtime packages and the run's own agent CLI (runner/agents/<agent>), without dev packages.
     - name: Install the packages
@@ -100,7 +100,7 @@ runs:
       run: |
         npm ci --omit=dev --include-workspace-root --workspace "runner/agents/$ASF_AGENT" --no-audit --no-fund
         # The lockfile doesn't tell glibc from musl, so npm installs both; the runner uses glibc.
-        rm -rf node_modules/@anthropic-ai/claude-code-linux-x64-musl node_modules/@github/copilot-linuxmusl-x64
+        rm -rf node_modules/@anthropic-ai/claude-code-linux-*-musl node_modules/@github/copilot-linuxmusl-*
 
     - name: Save the packages
       if: steps.packages.outputs.cache-hit != 'true'

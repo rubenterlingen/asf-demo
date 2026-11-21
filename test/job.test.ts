@@ -22,7 +22,7 @@ const marker = (body: string | undefined) =>
     current: unknown;
   };
 
-test("a ticket run works on agent/<n>, reports done and marks the input it handled", async () => {
+test("a ticket run works on agent/<n>, reports done and leaves 👀 on the input it handled", async () => {
   world.gh.addSubject(7, "ticket");
   const input = world.gh.comment(7, "ruben", "Please add a page.", { eyes: true });
   const job = world.job({ number: 7, claude: { commit: { file: "page.md", content: "A page" } } });

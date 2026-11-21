@@ -67,6 +67,7 @@ export async function receive(request: Request, config: ReceiverConfig): Promise
   const timer = stopwatch();
   const credentials = { apiUrl: config.apiUrl, clientId: config.clientId, privateKey: config.privateKey };
   // asf-demo's token is made alongside the checks, so the dispatch needn't wait for it after 👀.
+  // An ignored event pays for minting and revoking it: one call each, off the 👀 path.
   const inAsf = timer.time("connect-asf", () =>
     connectAsApp({ ...credentials, repo: parseRepo(config.asfRepo) }),
   );
@@ -76,7 +77,7 @@ export async function receive(request: Request, config: ReceiverConfig): Promise
     connectAsApp({ ...credentials, repo: event.subject.repo, installationId: webhook.installation?.id }),
   );
 
-  let text: string;
+  let text = `Failed: ${name} ${event.action ?? ""} on ${describeSubject(event.subject)}.`;
   try {
     const { gh, login } = await inTarget;
     const view = await timer.time("read", () => gh.readSubject(event.subject));
@@ -84,26 +85,24 @@ export async function receive(request: Request, config: ReceiverConfig): Promise
     if (rejected) {
       text = rejected;
     } else {
-      await settleAll([
+      const [eyes, dispatch] = await Promise.allSettled([
         timer.time("eyes", () => acknowledge(event, view, gh, login)),
         timer.time("dispatch", async () => (await inAsf).gh.dispatch(config.asfRepo, "asf", payload)),
       ]);
+      if (dispatch.status === "rejected") throw dispatch.reason;
+      // Once the dispatch is out, the delivery succeeded: failing it would let a redelivery start a
+      // second run. A missing 👀 only shows in the log.
       text = `Forwarded: ${name} ${event.action ?? ""} on ${describeSubject(event.subject)}.`;
+      if (eyes.status === "rejected") text += ` 👀 failed: ${String(eyes.reason)}`;
     }
   } finally {
     await timer.time("revoke", () =>
       Promise.allSettled([inTarget, inAsf].map(async (connection) => (await connection).gh.revokeToken())),
     );
+    // In finally, so a failed delivery's timings reach the log too.
+    console.log(`${text} ${timer.total()}`);
   }
-  const timing = timer.total();
-  console.log(`${text} ${timing}`);
-  return reply(200, text, { "server-timing": timing });
-}
-
-/** Waits for every one of `work`, then throws the first error, if any. */
-async function settleAll(work: Promise<unknown>[]): Promise<void> {
-  const failed = (await Promise.allSettled(work)).find((r) => r.status === "rejected");
-  if (failed) throw failed.reason;
+  return reply(200, text, { "server-timing": timer.total() });
 }
 
 /** How long each step of a delivery took, as a Server-Timing header: also in the log, for Vercel. */

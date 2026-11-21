@@ -247,6 +247,27 @@ test("the receiver's answer says how long each step took, for measuring 👀", a
   }
 });
 
+test("a failed 👀 after the dispatch still answers 200, so a redelivery can't start a second run", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const comment = world.gh.comment(7, "ruben", "Plan this.");
+  world.gh.failEyes = true;
+
+  const response = await receive(
+    webhook("issue_comment", {
+      action: "created",
+      issue: { number: 7 },
+      comment: { id: comment.id },
+      ...sender("ruben"),
+    }),
+    config,
+  );
+
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /👀 failed/);
+  assert.equal(world.gh.dispatches.length, 1);
+  assert.deepEqual(comment.reactions, []);
+});
+
 test("a delivery without the right signature is refused and does nothing", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const payload = { action: "created", issue: { number: 7 }, comment: { id: 1 }, ...sender("ruben") };
