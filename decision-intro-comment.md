@@ -6,3 +6,10 @@ Agreed with Ruben on 2026-11-21 (supersedes [decision-status-comment](decision-s
 - Every run ends with a reply. The agent writes it; if the agent posts nothing, fails or times out, the cleanup step replies, e.g. "🤖 ASF couldn't finish planning. Reply to try again." A run stopped by new input posts no reply. Implement/Smoke reply with one short line.
 - The chain guard pauses with a reply: "🤖 ASF paused after 3 runs without your input. Reply to continue."
 - Why: two bot comments per run, a status line that guessed wrong ("planned this ticket" on an answer), and 👀 everywhere.
+
+Superseded in part on 2026-11-21 (round 2, before #35 merged):
+- No intro comment and no stored marker. Each reply carries a hidden tag with its run id and start time, written once. Handled = input last changed before the newest reply's run started; chain guard = ASF replies since the last human input; running = GitHub Actions. A stopped run leaves no reply, so its input stays unhandled.
+- 👀 on the ticket/PR itself when an `agent*` label is added; the run it starts removes it.
+- Agree box dropped. Questions are worded so a plain "yes" accepts all recommendations (like the grilling skill); no 👍.
+- `agent` alone on a ticket starts **Triage** (new task, own short prompt, not the `triage` skill): plan, implement, or a question; replies what and why; sets exactly one `agent:*` task label, which starts that task. Glossary: Triage (_Avoid_: diagnose).
+- `agent` on a PR: still being grilled (comment response vs code review).
