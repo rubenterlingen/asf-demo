@@ -10,3 +10,6 @@ Measured 2026-11-21 on PR #34's branch (450411e), Smoke on portfolio#87, action 
 - Before (main, run 44879835795): 37.4 s (setup-node 9.8, `npm ci` 14.0, Begin 13.3).
 - Cache miss (run 44892570355): 21.7 s (setup-node 5.0, Begin 5.7, `npm ci` 6.0 for 265 packages, cache save 4.3).
 - Cache hit (run 44892911906): 9.3 s (setup-node 0.6, Begin 5.9, cache restore 2.7). Status comment at +6.5 s instead of +37 s.
+
+Measured 2026-11-21 after PR #34 merged (ba75bf4), real comment on portfolio#87 (plan task, Copilot, Sonnet):
+- Comment 10:46:56 → router run created +9 s (44895969915) → plan run created +20 s (44895984399) → status comment +33 s → reply +63 s. Was 97–101 s. Ruben: 👀 "felt a lot faster" (Vercel log line not yet read).
