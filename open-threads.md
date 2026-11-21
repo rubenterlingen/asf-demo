@@ -10,3 +10,6 @@ As of 2026-11-20 21:45 UTC:
 - Roadmap tickets not started: review (asf-demo#6, Copilot code review recommended on 2026-11-20), retro per PR (#7), Playwright recording (#8), lint ratchet (#9), weekly retro (#10), prototype task (#12), board triggers (#13).
 - The chain guard counts a ticket and its PR separately (accepted on 2026-11-20, asf-demo#23 out of scope).
 - On 2026-11-20 Ruben removed `ASF_APP_PRIVATE_KEY`, `ASF_APP_CLIENT_ID`, `ASF_REPO` from portfolio's Actions settings: done.
+- 2026-11-21: speed round agreed (drop 🚀, keep 👀; faster receiver + timing log; smaller cached install; Begin before install; keep the router; one subagent PR after #32). See [timings](timings.md).
+- 2026-11-21: Ruben wants to replace the router with ASF's own queue at some point. Not designed yet.
+- 2026-11-21: Ruben wants Sonnet instead of Opus (cheaper).
