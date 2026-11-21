@@ -1,7 +1,8 @@
 name: Triage
 
-# Started by the router (#3) on `agent`, on a ticket without a task label, or by hand: decides
-# whether the ticket needs a plan or an implementation, and starts it with that label.
+# Started by the router (#3) on `agent`, on a ticket or PR without a task label, or by hand:
+# decides what it needs next (a plan or an implementation for a ticket; a comment response, a
+# review or nothing for a PR), and starts it.
 run-name: triage · ${{ inputs.repo }}#${{ inputs.number }}
 
 on:
@@ -11,7 +12,7 @@ on:
         description: The target repo, as owner/name.
         required: true
       number:
-        description: The ticket number in that repo.
+        description: The ticket or PR number in that repo.
         required: true
 
 # The respond group, beside the task it starts; interruptible, as lib/tasks.ts says: new input

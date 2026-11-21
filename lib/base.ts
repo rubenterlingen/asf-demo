@@ -7,7 +7,7 @@ import { changesSince, eyesOnSeen, hasNewInput, type Change, type Snapshot } fro
 import { handledBefore, hasReplied, replyTag, workingComments, workingTag } from "./reply.ts";
 import { activeRuns, attemptName, groupOf, isLater } from "./runs.ts";
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
-import { takesInput, workingText, workOf } from "./tasks.ts";
+import { takesInput, TASKS, workingText, workOf } from "./tasks.ts";
 
 export type Run = {
   task: string;
@@ -163,10 +163,17 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
     });
   }
 
-  // Only a task that isn't interruptible sets agent:working, and only its input waits for it. Read
-  // last: until the run has replied, the router still counts it as running and adds the label.
-  if (!run.interruptible) {
-    await attempt(() => gh.removeLabel(run.subject, WORKING));
+  // Only a task that isn't interruptible sets agent:working, and only its input waits for it.
+  if (!run.interruptible) await attempt(() => gh.removeLabel(run.subject, WORKING));
+  // Pending input goes on from the end of the run it waits for. An interruptible run sends it on
+  // only when it can tell no such run is at work, as when triage hands a PR's input to a comment
+  // response. Read last: until the run has replied, the router still counts it as running and adds
+  // the label.
+  const sendsPending =
+    !run.interruptible ||
+    (active !== undefined &&
+      !active.some((other) => other.id !== self.id && !TASKS[other.task].interruptible));
+  if (sendsPending) {
     await attempt(async () => {
       if (!(await gh.labels(run.subject)).includes(INPUT_PENDING)) return;
       await gh.removeLabel(run.subject, INPUT_PENDING);

@@ -362,9 +362,10 @@ test("a review on a PR is human input too", async () => {
   assert.deepEqual(review.reactions, []);
 });
 
-test("an interruptible run sets no agent:working and leaves pending input to the router", async () => {
+test("an interruptible run sets no agent:working and leaves pending input to the run it waits for", async () => {
   world.gh.addSubject(7, "ticket");
-  const job = world.job({ number: 7, task: "plan", interruptible: true });
+  const job = world.job({ number: 7, task: "comment-response", interruptible: true });
+  world.gh.addRun(8001, "implement", 7);
 
   await job.begin();
   assert.deepEqual(world.gh.subject(7).labels, []);
@@ -459,16 +460,17 @@ test("a run that ended on Actions doesn't count as newer", async () => {
   assert.deepEqual(input.reactions, []);
 });
 
-test("the prompt gets REPO, NUMBER, KIND, the reply tag and the task's own arguments", async () => {
+test("the prompt gets REPO, NUMBER, KIND, the reply and hand-off tags and the task's own arguments", async () => {
   world.gh.addSubject(7, "ticket");
   const log = `${world.dir}/prompts.txt`;
   await world.job({ number: 7, claude: { promptLog: log }, promptArgs: { EXTRA: "x" } }).all();
 
   const [tag] = world.gh.tags(7);
   assert.ok(tag);
+  const run = `9001-1 ${tag.startedAt}`;
   assert.equal(
     readFileSync(log, "utf8"),
-    `Work on ticket 7 in rubenterlingen/portfolio. Extra: x.\nReply tag: <!-- asf-reply 9001-1 ${tag.startedAt} -->\nChanges:\nNone.\n`,
+    `Work on ticket 7 in rubenterlingen/portfolio. Extra: x.\nReply tag: <!-- asf-reply ${run} -->\nHand-off tag: <!-- asf-reply ${run} handoff -->\nChanges:\nNone.\n`,
   );
 });
 
@@ -942,4 +944,48 @@ test("a review that a new push replaced posts nothing: the newer review replies"
   await older.end();
 
   assert.deepEqual(world.gh.replies(8), []);
+});
+
+test("triage on a PR hands the open input to a comment response, which still sees it as unanswered", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7").labels.push("agent");
+  const question = world.gh.comment(8, "ruben", "Why this name?");
+  const triage = world.job({
+    number: 8,
+    task: "triage",
+    interruptible: true,
+    claude: { reply: "I'll answer the open comments.", handoff: true, labels: ["agent:input-pending"] },
+  });
+
+  const { end } = await triage.all();
+  const log = `${world.dir}/prompts.txt`;
+  await world
+    .job({ number: 8, task: "comment-response", interruptible: true, claude: { promptLog: log } })
+    .all();
+
+  assert.equal(end.code, 0, end.output);
+  assert.deepEqual(world.gh.replies(8), ["I'll answer the open comments.", "I've finished answering you."]);
+  assert.deepEqual(
+    world.gh.dispatches.map((d) => [d.client_payload.event, d.client_payload.number]),
+    [["input-pending", 8]],
+  );
+  assert.deepEqual(world.gh.subject(8).labels, ["agent"]);
+  assert.equal(lastChanges(log), `- new comment: ${question.url}\n`);
+});
+
+test("triage runs its own prompt on a PR: a comment response through input-pending, a review through agent:review", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
+  const log = `${world.dir}/prompts.txt`;
+  const job = world.job({ number: 8, workflow: "triage", claude: { promptLog: log, complete: false } });
+
+  await job.all();
+
+  const prompt = readFileSync(log, "utf8");
+  assert.match(prompt, /^You're triaging pr #8 in rubenterlingen\/portfolio/);
+  assert.match(prompt, /Follow the steps for a pr: \*\*On a ticket\*\* or \*\*On a PR\*\*/);
+  assert.match(prompt, /`gh issue edit 8 --add-label agent:input-pending`/);
+  assert.match(prompt, /`gh issue edit 8 --add-label agent:review`/);
+  assert.match(prompt, /end the reply with `<!-- asf-reply \S+ \S+ handoff -->`/);
+  assert.doesNotMatch(prompt, /\{\{/);
 });

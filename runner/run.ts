@@ -37,6 +37,7 @@ const { result, message } = await runTask({
     KIND: state.kind,
     CHANGES: renderChanges(state.changes),
     REPLY_TAG: replyTag(runName(run), state.startedAt),
+    HANDOFF_TAG: replyTag(runName(run), state.startedAt, { handoff: true }),
   },
   model,
   maxIterations: Number(required("ASF_MAX_ITERATIONS")),

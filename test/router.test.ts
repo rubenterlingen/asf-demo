@@ -669,3 +669,30 @@ test("the chain guard stops a loop of the App's pushes and reviews, until a huma
   assert.equal(world.gh.subject(8).labels.includes("needs-human"), true);
   assert.match((await world.route(push)).output, /Ignored: .*#8 waits for a human/);
 });
+
+test("triage on a PR starts a comment response and a review side by side", async () => {
+  const subject = pr("agent");
+  await world.route({ number: 8, event: "pull_request", action: "labeled", label: "agent" });
+  const triage = await begin("triage", 8);
+  // The agent replies, then adds both labels; the cleanup sends input-pending on.
+  subject.labels.push("agent:input-pending", "agent:review");
+  const review = await world.route({
+    number: 8,
+    event: "pull_request",
+    action: "labeled",
+    label: "agent:review",
+    actor: BOT_LOGIN,
+  });
+  await finish(triage);
+  const [pending] = world.gh.dispatches;
+  assert.ok(pending, "the cleanup sent no input-pending");
+  const respond = await world.route({ number: 8, ...pending.client_payload });
+
+  assert.match(review.output, /Started review on .*#8\.$/m);
+  assert.match(respond.output, /Started comment-response on .*#8\.$/m);
+  assert.deepEqual(started(), [
+    `triage · ${REPO}#8 · completed`,
+    `review · ${REPO}#8 · queued`,
+    `comment-response · ${REPO}#8 · queued`,
+  ]);
+});
