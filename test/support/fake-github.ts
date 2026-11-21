@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
+import { readTag, type Tag } from "../../lib/reply.ts";
 
 export const CLIENT_ID = "Iv23liFakeClientId";
 export const INSTALLATION_ID = 77;
@@ -226,20 +227,18 @@ export class FakeGitHub {
     for (const token of this.tokens.keys()) this.tokens.set(token, false);
   }
 
-  /** The App's comments on a subject, without their reply tags: its replies. */
+  /** The App's comments on a subject, without their tags: its replies, as people see them. */
   replies(number: number): string[] {
     return this.subject(number)
       .comments.filter((c) => c.author === BOT_LOGIN)
-      .map((c) => c.body.replace(/\n\n<!-- asf-(reply \S+ \S+( failed)?|paused) -->$/, ""));
+      .map((c) => readTag(c.body).text);
   }
 
-  /** The reply tags on a subject's comments: the run and its attempt, its start, and whether it failed. */
-  tags(number: number): { runId: string; startedAt: string; failed: boolean }[] {
+  /** The reply tags on a subject's comments, as ASF reads them. */
+  tags(number: number): Tag[] {
     return this.subject(number).comments.flatMap((c) => {
-      const match = /<!-- asf-reply (\S+) (\S+)( failed)? -->/.exec(c.body);
-      return match
-        ? [{ runId: match[1] ?? "", startedAt: match[2] ?? "", failed: match[3] !== undefined }]
-        : [];
+      const { tag } = readTag(c.body);
+      return tag ? [tag] : [];
     });
   }
 

@@ -1,6 +1,6 @@
 You're implementing ticket #{{NUMBER}} in {{REPO}}, on this run's branch, `agent/{{NUMBER}}`.
 
-Human input ASF hasn't handled yet:
+Human input no run has handled yet:
 
 {{CHANGES}}
 

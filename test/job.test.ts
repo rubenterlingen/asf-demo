@@ -101,7 +101,7 @@ test("every reply of a run carries one tag: the run's id and attempt, and its st
     "the cleanup's reply carries the run's tag, marked as failed",
   );
   assert.equal(agent.failed, false);
-  assert.equal(agent.runId, `${job.runId}-1`);
+  assert.equal(agent.run, `${job.runId}-1`);
   const [reply] = world.gh.subject(7).comments.filter((c) => c.author === BOT_LOGIN);
   assert.ok(Date.parse(input.updatedAt) < Date.parse(agent.startedAt), "after the input it saw");
   assert.ok(Date.parse(agent.startedAt) < Date.parse(reply?.createdAt ?? ""), "before its reply");
@@ -117,7 +117,7 @@ test("a re-run is a run of its own: attempt 1's reply isn't its reply", async ()
 
   assert.deepEqual(world.gh.replies(7), ["I opened #9.", "I've finished implementing this."]);
   assert.deepEqual(
-    world.gh.tags(7).map((tag) => tag.runId),
+    world.gh.tags(7).map((tag) => tag.run),
     [`${first.runId}-1`, `${first.runId}-2`],
   );
   assert.match(readFileSync(log, "utf8"), new RegExp(`<!-- asf-reply ${first.runId}-2 `));
@@ -157,16 +157,64 @@ test("only the tag that ends an App reply counts, and never with a start later t
 test("on a subject without tagged replies, the App's newest comment is the cutoff; legacy ones stay", async () => {
   world.gh.addSubject(7, "ticket");
   world.gh.comment(7, "ruben", "From before ASF tagged its replies.");
-  const legacy = world.gh.comment(7, BOT_LOGIN, '🤖 ASF replied.\n\n<!-- asf-status {"v":1} -->');
+  const legacy = world.gh.comment(
+    7,
+    BOT_LOGIN,
+    '🤖 ASF replied, quoting <!-- asf-paused --> above its end.\n\n<!-- asf-status {"v":1} -->',
+  );
   const body = legacy.body;
   const after = world.gh.comment(7, "ruben", "After it.");
   const log = `${world.dir}/prompts.txt`;
 
   await world.job({ number: 7, claude: { promptLog: log } }).all();
 
-  assert.equal(lastChanges(log), `- new comment: ${after.url}\n`);
+  assert.equal(lastChanges(log), `- new comment: ${after.url}\n`, "only a pause tag at the end is a pause");
   assert.equal(legacy.body, body);
   assert.equal(world.gh.subject(7).comments[1], legacy);
+});
+
+test("once a subject has a tag, the legacy cutoff is gone: with only failed runs, nothing is handled", async () => {
+  world.gh.addSubject(7, "ticket");
+  const old = world.gh.comment(7, "ruben", "From before ASF tagged its replies.");
+  world.gh.comment(7, BOT_LOGIN, '🤖 ASF replied.\n\n<!-- asf-status {"v":1} -->');
+  const after = world.gh.comment(7, "ruben", "After it.");
+  await world.job({ number: 7, maxIterations: 1, claude: { complete: false } }).all();
+  const log = `${world.dir}/prompts.txt`;
+
+  await world.job({ number: 7, claude: { promptLog: log } }).all();
+
+  assert.equal(lastChanges(log), `- new comment: ${old.url}\n- new comment: ${after.url}\n`);
+});
+
+test("a run that new input stopped after its agent replied leaves its input unhandled, with no visible text", async () => {
+  world.gh.addSubject(7, "ticket");
+  const first = world.gh.comment(7, "ruben", "Two questions.");
+  const stopped = world.job({
+    number: 7,
+    task: "comment-response",
+    interruptible: true,
+    claude: { reply: "One answer." },
+  });
+  await stopped.begin();
+  const second = world.gh.comment(7, "ruben", "And a third.");
+  await stopped.cancelRun();
+  await stopped.end();
+  const log = `${world.dir}/prompts.txt`;
+
+  await world
+    .job({ number: 7, task: "comment-response", interruptible: true, claude: { promptLog: log } })
+    .all();
+
+  assert.equal(lastChanges(log), `- new comment: ${first.url}\n- new comment: ${second.url}\n`);
+  assert.deepEqual(world.gh.replies(7).slice(0, 2), ["One answer.", ""], "only a hidden failed tag");
+  assert.deepEqual(
+    world.gh.tags(7).map((tag) => [tag.run, tag.failed]),
+    [
+      [`${stopped.runId}-1`, false],
+      [`${stopped.runId}-1`, true],
+      [`${String(Number(stopped.runId) + 1)}-1`, false],
+    ],
+  );
 });
 
 test("a run cancelled without new input, as by a timeout, replies, uploads its log and removes agent:working", async () => {
@@ -547,7 +595,7 @@ test("implement runs its own prompt on a ticket, with 5 iterations, as a task th
     prompt,
     /^You're implementing ticket #7 in rubenterlingen\/portfolio, on this run's branch, `agent\/7`/,
   );
-  assert.match(prompt, /Human input ASF hasn't handled yet:\n\nNone\.\n/);
+  assert.match(prompt, /Human input no run has handled yet:\n\nNone\.\n/);
   assert.match(
     prompt,
     /gh api repos\/rubenterlingen\/portfolio\/pulls\/<number>\/comments/,
@@ -612,6 +660,10 @@ test("triage runs its own prompt on a ticket, as an interruptible task that repl
   assert.match(prompt, /`gh issue edit 7 --add-label agent:plan`/);
   // The fake agent doesn't follow the steps, so the re-read before the label is checked as text.
   assert.match(prompt, /Read the labels again.*`gh issue view 7 --json labels`/);
+  assert.match(
+    prompt,
+    /5\. Read the labels once more, right before the label: `gh issue view 7 --json labels`/,
+  );
   assert.doesNotMatch(prompt, /\{\{/);
   assert.deepEqual(world.gh.replies(7), ["I couldn't finish triaging this. Reply to try again."]);
 });

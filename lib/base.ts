@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import type { GitHub, SubjectView } from "./github.ts";
 import { changesSince, eyesOnSeen, hasNewInput, type Change, type Snapshot } from "./input.ts";
-import { handledBefore, hasReplied, replyTag } from "./reply.ts";
+import { handledBefore, hasFailed, hasReplied, replyTag } from "./reply.ts";
 import { activeRuns, attemptName, groupOf, isLater } from "./runs.ts";
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
 import { workOf } from "./tasks.ts";
@@ -115,14 +115,22 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   // New input restarted the run, before or during the agent: the next run handles it all, and replies.
   const restarted =
     result !== "success" && result !== "failed" && view && hasNewInput(state.seen, view.snapshot);
-  if (!replaced && !restarted) {
-    const replied = view && hasReplied(view, attemptName(self));
+  const name = attemptName(self);
+  if (replaced || restarted) {
+    // The next run handles this run's input, and replies. When the agent replied already, its tag
+    // would count that input as handled: a comment with only the failed tag, and no text, undoes
+    // that.
+    if (view && hasReplied(view, name) && !hasFailed(view, name)) {
+      const tag = replyTag(name, state.startedAt, { failed: true });
+      await attempt(() => gh.createComment(run.subject, tag));
+    }
+  } else {
+    const replied = view && hasReplied(view, name);
     // Without the subject, only a run that failed or stopped is sure to need the cleanup's reply.
     // That reply marks the run as failed, so its input stays unhandled for the next run.
     const failed = result !== "success";
     if (failed || (view && !replied)) {
-      const tag = replyTag(attemptName(self), state.startedAt, failed);
-      const body = `${fallbackReply(run.task, result)}\n\n${tag}`;
+      const body = `${fallbackReply(run.task, result)}\n\n${replyTag(name, state.startedAt, { failed })}`;
       await attempt(() => gh.createComment(run.subject, body));
     }
     await attempt(async () => {

@@ -253,7 +253,7 @@ export class Job {
     const started = join(this.runner, "claude-started");
     const exit = await this.node(
       "runner/run.ts",
-      { FAKE_CLAUDE: JSON.stringify({ hangAfter: started }) },
+      { FAKE_CLAUDE: JSON.stringify({ ...this.options.claude, hangAfter: started }) },
       (child) => {
         const timer = setInterval(() => {
           if (existsSync(started)) {

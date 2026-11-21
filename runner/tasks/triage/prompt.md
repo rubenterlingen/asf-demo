@@ -1,6 +1,6 @@
 You're triaging ticket #{{NUMBER}} in {{REPO}}: deciding what it needs next, a plan or an implementation, telling the humans on it why, and starting it.
 
-Human input ASF hasn't handled yet:
+Human input no run has handled yet:
 
 {{CHANGES}}
 
@@ -18,7 +18,8 @@ Your reply is required: it tells the humans what happens next. End it with `{{RE
 4. Reply on the ticket with one comment: `gh issue comment {{NUMBER}} --body-file <file>`.
    - Implement: "I'll implement this ticket: <reason>."
    - Plan: "I'll plan this ticket first: <reason>."
-   - Running: "Planning is already running on this ticket, so I'll leave it to that." for `agent:plan`, or "Implementing" for `agent:implement`. Leave the labels as they are, and go on to step 6.
+   - Running, with `agent:plan`: "Planning is already running on this ticket, so I'll leave it to that." Go on to step 6.
+   - Running, with `agent:implement`: "Implementing is already running on this ticket, so I'll leave it to that." Go on to step 6.
    - Question: first add `needs-human`: `gh issue edit {{NUMBER}} --add-label needs-human`. Then reply with the question, as the `grilling` skill writes one, and go on to step 6.
-5. Start the step with its label, as two commands: `gh issue edit {{NUMBER}} --remove-label needs-human,agent:plan,agent:implement`, then `gh issue edit {{NUMBER}} --add-label agent:plan` for a plan, or `--add-label agent:implement` for an implementation. The ticket ends with exactly one of the two.
+5. Read the labels once more, right before the label: `gh issue view {{NUMBER}} --json labels`. With `agent:plan` or `agent:implement` on the ticket now, that task started after your reply: leave the labels as they are, and go on to step 6. Otherwise start the step with its label, as two commands: `gh issue edit {{NUMBER}} --remove-label needs-human,agent:plan,agent:implement`, then `gh issue edit {{NUMBER}} --add-label agent:plan` for a plan, or `--add-label agent:implement` for an implementation. The ticket ends with exactly one of the two.
 6. Print <promise>COMPLETE</promise> on a line of its own.

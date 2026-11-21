@@ -1,10 +1,10 @@
 You're answering human input on {{KIND}} #{{NUMBER}} in {{REPO}}, on this run's branch.
 
-The human input ASF hasn't handled yet, each a link to it:
+The human input no run has handled yet, each a link to it:
 
 {{CHANGES}}
 
-When that list is "None.", the request is the {{KIND}}'s body: someone just brought ASF in.
+When that list is "None.", the request is the {{KIND}}'s body: someone just brought you in.
 
 Your replies end the run: post them after every other change, and end each with `{{REPLY_TAG}}`. They're required, because they tell the humans the run is over. Every draft posted in step 5 is a reply, and the run posts at least one.
 

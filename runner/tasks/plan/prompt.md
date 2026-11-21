@@ -1,6 +1,6 @@
 You're grilling ticket #{{NUMBER}} in {{REPO}} in its comments, on this run's branch, `agent/{{NUMBER}}`. The humans answer there, between your runs.
 
-Human input ASF hasn't handled yet:
+Human input no run has handled yet:
 
 {{CHANGES}}
 
