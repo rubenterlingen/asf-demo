@@ -22,6 +22,8 @@ Memory of the chief-of-staff session for ASF (`rubenterlingen/asf-demo`). Every 
 ## Specs
 - [spec-pr35-round2](spec-pr35-round2.md): no marker, subject 👀, triage, no Agree box.
 
+- [spec-pr-review](spec-pr-review.md): review task (#6) and triage on PRs.
+
 ## Decisions
 - [decision-labels-and-handoff](decision-labels-and-handoff.md): `agent`, `agent:plan`, `agent:implement`, hand-off by label.
 - [decision-agree-box](decision-agree-box.md): answering a round with one click.
