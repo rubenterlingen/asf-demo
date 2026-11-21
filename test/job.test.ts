@@ -710,6 +710,7 @@ test("comment response runs its own prompt on a PR, with the input it answers, a
   assert.match(run.output, /never emitted the completion signal \(3 iterations\)/);
   const prompt = readFileSync(log, "utf8");
   assert.match(prompt, /^You're answering human input on pr #8 in rubenterlingen\/portfolio/);
+  assert.match(prompt, /couldn't finish reviewing this: restart the review.*note `agent:review` for this PR/);
   assert.match(prompt, new RegExp(`- new comment: ${comment.url}\n`));
   assert.doesNotMatch(prompt, /\{\{/);
 });
@@ -897,6 +898,10 @@ test("review runs its own prompt on a PR, as an interruptible task, under a work
   assert.match(prompt, /^You're reviewing PR #8 in rubenterlingen\/portfolio/);
   assert.match(prompt, /`code-review` skill/);
   assert.match(prompt, /"event": "COMMENT"/);
+  assert.match(
+    prompt,
+    /When GitHub answers 422.*post once more with every inline comment moved into the summary/,
+  );
   assert.match(prompt, /gh api repos\/rubenterlingen\/portfolio\/pulls\/8\/reviews/);
   assert.doesNotMatch(prompt, /\{\{/);
 });
@@ -985,11 +990,13 @@ test("triage runs its own prompt on a PR: a comment response through input-pendi
   world.branch("agent/7");
   world.gh.addSubject(8, "pr", "agent/7");
   const log = `${world.dir}/prompts.txt`;
+  world.gh.addRun(8001, "review", 8);
   const job = world.job({ number: 8, workflow: "triage", claude: { promptLog: log, complete: false } });
 
   await job.all();
 
   const prompt = readFileSync(log, "utf8");
+  assert.match(prompt, /at work on this PR when you started: review\. With `review` among them/);
   assert.match(prompt, /^You're triaging pr #8 in rubenterlingen\/portfolio/);
   assert.match(prompt, /Follow the steps for a pr: \*\*On a ticket\*\* or \*\*On a PR\*\*/);
   assert.match(prompt, /`gh issue edit 8 --add-label agent:input-pending`/);

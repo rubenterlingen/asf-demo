@@ -17,6 +17,7 @@ Your replies end the run: post them after every other change, and end each with 
    - A small change, one commit to at most 3 files that changes only what the comment points at: make it, commit, push to this branch, and draft a reply saying what changed.
    - Another implementation round, a change that needs a new test, changes behaviour elsewhere, or touches more than 3 files: hand off to implement. Draft "Handing this to implement on #<n>." and note `agent:implement` for ticket `<n>`.
    - A comment that questions the plan itself: hand off to plan. Draft "Handing this to plan on #<n>." and note `agent:plan` for ticket `<n>`.
+   - A request to try again, when my latest reply here says I couldn't finish reviewing this: restart the review. Draft "Starting the review again." and note `agent:review` for this PR.
 
    On a ticket:
    - A clear request to plan, grill or refine: hand off to plan. Draft "Starting a plan." and note `agent:plan` for this ticket.
@@ -26,7 +27,7 @@ Your replies end the run: post them after every other change, and end each with 
    On either:
    - An unclear comment: draft one short question, as the `grilling` skill writes one.
    - A greeting or a thank-you: draft a one-line reply. On a first reply, say what you can do here: answer, plan, or implement.
-3. Hand off. For each label you noted, on its ticket: remove `needs-human` and that label, then add the label, as two commands, because adding is what starts the task. For example: `gh issue edit 7 --remove-label needs-human,agent:implement`, then `gh issue edit 7 --add-label agent:implement`.
+3. Hand off. For each label you noted, on its ticket or PR: remove `needs-human` and that label, then add the label, as two commands, because adding is what starts the task. For example: `gh issue edit 7 --remove-label needs-human,agent:implement`, then `gh issue edit 7 --add-label agent:implement`.
 4. When one of the drafts is a question, add `needs-human` to this {{KIND}}: `gh issue edit {{NUMBER}} --add-label needs-human`.
 5. Post every draft now, after all other changes. When no entry got a draft, post one line saying what you did. A reply to a review comment goes in its thread: `gh api repos/{{REPO}}/pulls/{{NUMBER}}/comments/<id>/replies -f body=<reply>`. Every other reply is a comment on the {{KIND}}: `gh issue comment {{NUMBER}} --body-file <file>`.
 6. Print <promise>COMPLETE</promise> on a line of its own.

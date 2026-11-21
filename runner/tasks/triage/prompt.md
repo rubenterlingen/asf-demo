@@ -38,7 +38,7 @@ End your reply with `{{REPLY_TAG}}`.
 
    This step is done when you can name your pick and its reason in one sentence.
 
-3. Read the labels again, as someone may have started a review while you ran: `gh issue view {{NUMBER}} --json labels`. With `agent:review` on the PR now, a review is already running: your review pick is **Running**.
+3. Before you reply, see whether a review is at work. The tasks Actions had at work on this PR when you started: {{RUNNING}} With `review` among them, your review pick is **Running**. The `agent:review` label alone proves nothing: it stays on the PR after a review ends. Note whether the PR has `agent:review` now: `gh issue view {{NUMBER}} --json labels`.
 4. Reply on the PR with one comment, `gh issue comment {{NUMBER}} --body-file <file>`, made of the sentences for your pick, in this order:
    - Comment response: "I'll answer the open comments: <reason>."
    - Review: "I'll review this PR: <reason>."
@@ -47,5 +47,7 @@ End your reply with `{{REPLY_TAG}}`.
 
    With a comment response in your pick, end the reply with `{{HANDOFF_TAG}}`, so the comment response still sees the input as unanswered. Otherwise end it with `{{REPLY_TAG}}`.
 
-5. Read the labels once more, right before the labels: `gh issue view {{NUMBER}} --json labels`. With `agent:review` on the PR now, a review started after your reply: your review pick is Running. Nothing and Running add no label. Otherwise start your pick, one command per label: first `gh issue edit {{NUMBER}} --remove-label needs-human`, then `gh issue edit {{NUMBER}} --add-label agent:input-pending` for a comment response, which this run's end hands on, and `gh issue edit {{NUMBER}} --add-label agent:review` for a review.
+5. Start your pick, one command per label, after `gh issue edit {{NUMBER}} --remove-label needs-human`. Nothing and Running add no label.
+   - Comment response: `gh issue edit {{NUMBER}} --add-label agent:input-pending`. This run's end hands it on.
+   - Review: read the labels once more, `gh issue view {{NUMBER}} --json labels`. When `agent:review` appeared since step 3, a review started after your reply: leave it. When it was there in step 3 already, remove it first, `gh issue edit {{NUMBER}} --remove-label agent:review`, because adding the label is what starts the review. Then `gh issue edit {{NUMBER}} --add-label agent:review`.
 6. Print <promise>COMPLETE</promise> on a line of its own.

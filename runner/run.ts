@@ -52,7 +52,12 @@ const { result, message } = await runTask({
     ...(handsOff(run.task)
       ? {
           HANDOFF_TAG: replyTag(runName(run), state.startedAt, "handoff"),
-          RUNNING: state.running?.length ? state.running.join(", ") : "None.",
+          RUNNING:
+            state.running === undefined
+              ? "Unknown."
+              : state.running.length
+                ? `${state.running.join(", ")}.`
+                : "None.",
         }
       : {}),
   },

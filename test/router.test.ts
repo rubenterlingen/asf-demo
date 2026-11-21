@@ -760,3 +760,19 @@ test("a push by someone other than the App resets the chain guard's count, but i
     false,
   );
 });
+
+test("after a failed review, comment response restarts it by taking agent:review off and on again", async () => {
+  const subject = pr("agent", "agent:review");
+  await world.route({ number: 8, comment_id: world.gh.comment(8, "ruben", "Try again.").id });
+  await begin("comment-response", 8);
+  const app = { number: 8, event: "pull_request", label: "agent:review", actor: BOT_LOGIN };
+
+  subject.labels = ["agent"];
+  const off = await world.route({ ...app, action: "unlabeled" });
+  subject.labels.push("agent:review");
+  const on = await world.route({ ...app, action: "labeled" });
+
+  assert.match(off.output, /Ignored: no route for pull_request unlabeled/);
+  assert.match(on.output, /Started review on .*#8\.$/m);
+  assert.deepEqual(started(), [`comment-response · ${REPO}#8 · in_progress`, `review · ${REPO}#8 · queued`]);
+});
