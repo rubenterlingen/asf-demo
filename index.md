@@ -16,6 +16,9 @@ Memory of the chief-of-staff session for ASF (`rubenterlingen/asf-demo`). Every 
 - [subsystem-tasks](subsystem-tasks.md): implement, plan, comment response, smoke.
 - [subsystem-receiver](subsystem-receiver.md): the webhook receiver on Vercel.
 
+## Measurements
+- [timings](timings.md): where the time goes from a comment to 👀 and to the reply.
+
 ## Decisions
 - [decision-labels-and-handoff](decision-labels-and-handoff.md): `agent`, `agent:plan`, `agent:implement`, hand-off by label.
 - [decision-agree-box](decision-agree-box.md): answering a round with one click.
