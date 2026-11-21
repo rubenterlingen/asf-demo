@@ -13,12 +13,13 @@ on:
         description: The ticket or PR number in that repo.
         required: true
 
-# Its own group; interruptible, as lib/tasks.ts says: new input cancels the run in progress.
+# The respond group, with triage; interruptible, as lib/tasks.ts says: new input cancels the run in progress.
 concurrency:
   group: asf-${{ inputs.repo }}-${{ inputs.number }}-respond
   cancel-in-progress: true
 
 permissions:
+  actions: read # the cleanup looks for a newer run on the subject
   contents: write # the input-pending repository_dispatch
 
 jobs:

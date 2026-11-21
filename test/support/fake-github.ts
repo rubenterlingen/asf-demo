@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
+import { readTag, type Tag } from "../../lib/reply.ts";
 
 export const CLIENT_ID = "Iv23liFakeClientId";
 export const INSTALLATION_ID = 77;
@@ -34,6 +35,7 @@ export type Comment = {
   author: string;
   /** The last one to edit it, when that isn't the author. */
   editor?: string;
+  createdAt: string;
   updatedAt: string;
   reactions: Reaction[];
 };
@@ -62,6 +64,8 @@ export type Dispatch = { repo: string; event_type: string; client_payload: Recor
 /** A run of one of ASF's workflows, started with workflow_dispatch. */
 export type WorkflowRun = {
   id: number;
+  /** 1, or more once the run was re-run. */
+  attempt: number;
   workflow: string;
   ref: string;
   inputs: Record<string, string>;
@@ -90,12 +94,19 @@ export class FakeGitHub {
   url = "";
   /** Makes every 👀 fail, as when GitHub's API errors. */
   failEyes = false;
+  /** Makes every call to the Actions API fail, as when GitHub's API errors. */
+  failActions = false;
+  /** Makes every new comment fail, as when GitHub's API errors. */
+  failNewComments = false;
+  /** Runs once, after the next subject read was answered from the state before it. */
+  private afterRead: (() => Promise<void> | void) | undefined;
+  private firedRead: (() => Promise<void> | void) | undefined;
 
   private nextId = 1000;
   private clock = Date.parse("2026-11-20T10:00:00Z");
   private server = createServer((req, res) => {
     this.handle(req, res).catch((error: unknown) => {
-      send(res, 500, { message: String(error) });
+      send(res, 500, { message: String(error) }, new Date(this.now()).toUTCString());
     });
   });
 
@@ -175,11 +186,42 @@ export class FakeGitHub {
     if (eyes) subject.reactions.push({ content: "EYES", by: BOT_LOGIN });
   }
 
-  /** Edits a comment as `editor`, as ticking a box in it does. */
+  /**
+   * Adds a run of `<task>.yml` on subject `number`, as Actions shows it once the router started it.
+   * A job's begin adds its own, unless the router's is there.
+   */
+  addRun(
+    id: number,
+    task: string,
+    number: number,
+    { status = "in_progress", attempt = 1 }: { status?: WorkflowRun["status"]; attempt?: number } = {},
+  ): WorkflowRun {
+    const run: WorkflowRun = {
+      id,
+      attempt,
+      workflow: `${task}.yml`,
+      ref: "refs/heads/main",
+      inputs: { repo: this.repo, number: String(number) },
+      title: `${task} · ${this.repo}#${String(number)}`,
+      group: "",
+      cancelInProgress: false,
+      status,
+      conclusion: null,
+    };
+    this.workflowRuns.push(run);
+    return run;
+  }
+
+  /** Edits a comment as `editor`. */
   editComment(comment: Comment, editor: string, body: string): void {
     comment.body = body;
     comment.editor = editor;
     comment.updatedAt = this.now();
+  }
+
+  /** Runs `hook` once, right after the next subject read: what it changes, that read doesn't see. */
+  afterNextRead(hook: () => Promise<void> | void): void {
+    this.afterRead = hook;
   }
 
   /** Expires every installation token handed out so far, as an hour passing would. */
@@ -187,19 +229,40 @@ export class FakeGitHub {
     for (const token of this.tokens.keys()) this.tokens.set(token, false);
   }
 
-  statusComment(number: number): Comment | undefined {
-    return this.subject(number).comments.find((c) => c.author === BOT_LOGIN && c.body.includes("asf-status"));
+  /** The App's comments on a subject, without their tags: its replies, as people see them. */
+  replies(number: number): string[] {
+    return this.subject(number)
+      .comments.filter((c) => c.author === BOT_LOGIN && readTag(c.body).kind !== "working")
+      .map((c) => readTag(c.body).text);
+  }
+
+  /** The App's working comments on a subject, as `<run> <text>`. */
+  working(number: number): string[] {
+    return this.subject(number).comments.flatMap((c) => {
+      const ending = readTag(c.body);
+      return c.author === BOT_LOGIN && ending.kind === "working" ? [`${ending.run} ${ending.text}`] : [];
+    });
+  }
+
+  /** The reply tags on a subject's comments, as ASF reads them. */
+  tags(number: number): Tag[] {
+    return this.subject(number).comments.flatMap((c) => {
+      const ending = readTag(c.body);
+      return ending.kind === "reply" ? [ending.tag] : [];
+    });
   }
 
   private newComment(author: string, body: string, url: (id: number) => string): Comment {
     const id = this.nextId++;
+    const now = this.now();
     return {
       id,
       nodeId: `C_${String(id)}`,
       url: url(id),
       body,
       author,
-      updatedAt: this.now(),
+      createdAt: now,
+      updatedAt: now,
       reactions: [],
     };
   }
@@ -224,7 +287,7 @@ export class FakeGitHub {
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const credential = req.headers.authorization?.replace(/^Bearer /, "") ?? "";
-    const path = new URL(req.url ?? "/", this.url).pathname;
+    const { pathname: path, searchParams: query } = new URL(req.url ?? "/", this.url);
     const body = await readBody(req);
     const method = req.method ?? "GET";
     let reply: { status: number; body?: unknown };
@@ -233,11 +296,16 @@ export class FakeGitHub {
         ? this.routeApp(method, path, body)
         : { status: 401, body: { message: "Bad JWT" } };
     } else if (credential === DISPATCH_TOKEN || this.tokens.get(credential)) {
-      reply = this.route(method, path, credential, body);
+      reply = this.route(method, path, credential, body, query);
     } else {
       reply = { status: 401, body: { message: "Bad credentials" } };
     }
-    send(res, reply.status, reply.body);
+    // GitHub's clock when it answered, as its Date header has it: before the hook changes anything.
+    const date = new Date(this.now()).toUTCString();
+    const hook = this.firedRead;
+    this.firedRead = undefined;
+    if (hook) await hook();
+    send(res, reply.status, reply.body, date);
   }
 
   /** Calls made as the App itself, with a JWT. */
@@ -264,6 +332,7 @@ export class FakeGitHub {
     rawPath: string,
     token: string,
     body: unknown,
+    query: URLSearchParams,
   ): { status: number; body?: unknown } {
     const viewer = token === DISPATCH_TOKEN ? "github-actions[bot]" : BOT_LOGIN;
     const path = decodeURIComponent(rawPath);
@@ -294,8 +363,9 @@ export class FakeGitHub {
       return { status: 204 };
     }
     if (path.startsWith(`/repos/${ASF_REPO}/actions/`)) {
+      if (this.failActions) return { status: 500, body: { message: "Boom" } };
       return token === DISPATCH_TOKEN
-        ? this.actions(method, path.slice(`/repos/${ASF_REPO}/actions`.length), body)
+        ? this.actions(method, path.slice(`/repos/${ASF_REPO}/actions`.length), body, query)
         : { status: 403, body: { message: "Resource not accessible by integration" } };
     }
     if ((match = new RegExp(`^${repo}/issues/comments/(\\d+)$`).exec(path))) {
@@ -313,6 +383,7 @@ export class FakeGitHub {
       return { status: 200, body: { id: comment.id, body: comment.body } };
     }
     if (method === "POST" && (match = new RegExp(`^${repo}/issues/(\\d+)/comments$`).exec(path))) {
+      if (this.failNewComments) return { status: 500, body: { message: "Boom" } };
       const comment = this.comment(Number(match[1]), viewer, (body as { body: string }).body);
       return { status: 201, body: { id: comment.id, body: comment.body } };
     }
@@ -334,21 +405,35 @@ export class FakeGitHub {
   }
 
   /** The Actions API of ASF's own repo, as GITHUB_TOKEN sees it. */
-  private actions(method: string, path: string, body: unknown): { status: number; body?: unknown } {
+  private actions(
+    method: string,
+    path: string,
+    body: unknown,
+    query: URLSearchParams,
+  ): { status: number; body?: unknown } {
     let match: RegExpExecArray | null;
     if (method === "POST" && (match = /^\/workflows\/([\w-]+\.yml)\/dispatches$/.exec(path))) {
       const { ref, inputs } = body as { ref: string; inputs: Record<string, string> };
       return this.startWorkflow(match[1] ?? "", ref, inputs);
     }
     if (method === "GET" && path === "/runs") {
-      const runs = [...this.workflowRuns].reverse().map((run) => ({
-        id: run.id,
-        path: `.github/workflows/${run.workflow}`,
-        display_title: run.title,
-        status: run.status,
-        conclusion: run.conclusion,
-      }));
-      return { status: 200, body: { total_count: runs.length, workflow_runs: runs } };
+      // Newest first, filtered by `status`, `per_page` (30 by default, at most 100) to a page.
+      const status = query.get("status");
+      const perPage = Math.min(Number(query.get("per_page") ?? 30), 100);
+      const page = Number(query.get("page") ?? 1);
+      const runs = [...this.workflowRuns]
+        .reverse()
+        .filter((run) => !status || run.status === status)
+        .map((run) => ({
+          id: run.id,
+          run_attempt: run.attempt,
+          path: `.github/workflows/${run.workflow}`,
+          display_title: run.title,
+          status: run.status,
+          conclusion: run.conclusion,
+        }));
+      const workflow_runs = runs.slice((page - 1) * perPage, page * perPage);
+      return { status: 200, body: { total_count: runs.length, workflow_runs } };
     }
     if (method === "POST" && (match = /^\/runs\/(\d+)\/cancel$/.exec(path))) {
       const run = this.workflowRuns.find((r) => r.id === Number(match?.[1]));
@@ -381,6 +466,7 @@ export class FakeGitHub {
 
     const run: WorkflowRun = {
       id: 7000 + this.workflowRuns.length + 1,
+      attempt: 1,
       workflow: file,
       ref,
       inputs,
@@ -414,6 +500,8 @@ export class FakeGitHub {
 
     switch (operation) {
       case "AsfSubject": {
+        this.firedRead = this.afterRead;
+        this.afterRead = undefined;
         const subject = this.subjects.get(variables.number as number);
         return { data: { repository: { issueOrPullRequest: subject ? view.subject(subject) : null } } };
       }
@@ -446,6 +534,13 @@ export class FakeGitHub {
         }
         this.writes.push(`eyes ${String(variables.id)}`);
         return { data: { addReaction: { clientMutationId: null } } };
+      }
+      case "AsfRemoveEyes": {
+        const target = this.findReactable(variables.id as string);
+        if (!target) return { errors: [{ message: `Could not resolve '${String(variables.id)}'` }] };
+        target.reactions = target.reactions.filter((r) => !(r.content === "EYES" && r.by === viewer));
+        this.writes.push(`uneyes ${String(variables.id)}`);
+        return { data: { removeReaction: { clientMutationId: null } } };
       }
       default:
         return { errors: [{ message: `Unknown operation ${String(operation)}` }] };
@@ -480,7 +575,9 @@ class GraphView {
   input = (c: Comment) => ({
     id: c.nodeId,
     databaseId: c.id,
+    body: c.body,
     url: c.url,
+    createdAt: c.createdAt,
     updatedAt: c.updatedAt,
     viewerDidAuthor: c.author === this.viewer,
     // GraphQL drops the [bot] suffix from an App's login.
@@ -524,8 +621,8 @@ function verifyJwt(jwt: string): boolean {
   return claims.iss === CLIENT_ID && claims.exp > Date.now() / 1000;
 }
 
-function send(res: ServerResponse, status: number, body?: unknown): void {
-  res.writeHead(status, { "content-type": "application/json" });
+function send(res: ServerResponse, status: number, body: unknown, date: string): void {
+  res.writeHead(status, { "content-type": "application/json", date });
   res.end(body === undefined ? undefined : JSON.stringify(body));
 }
 

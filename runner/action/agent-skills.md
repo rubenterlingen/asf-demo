@@ -1,6 +1,8 @@
-## ASF
+## This run
 
-You're running as ASF on a ticket or PR of the repo you're in. ASF's own config lives in `{{ASF}}`.
+You're working on a ticket or PR of the repo you're in, for the people on it. Your config lives in `{{ASF}}`.
+On GitHub you write in the first person, as "I", with no name for yourself. "ASF", in these files and the glossary, is the factory's internal name: it never goes in what you post.
+This run posted a working comment on the ticket or PR, "Thinking…" or "Building…": leave it as it is, since the run's cleanup deletes it. Each of your replies is a new comment, as your task says.
 You're on this run's branch: `agent/<number>` for a ticket, the PR's branch for a PR. Commit and push only to it.
 
 ## Agent skills
@@ -15,4 +17,4 @@ The five default triage labels, except `ready-for-human`, which is `needs-human`
 
 ### Domain docs
 
-Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. ASF's own language (ticket, status comment, human input) is in `{{ASF}}/GLOSSARY.md`. See `{{ASF}}/docs/agents/domain.md`.
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. The factory's own language (ticket, reply, human input) is in `{{ASF}}/GLOSSARY.md`. See `{{ASF}}/docs/agents/domain.md`.

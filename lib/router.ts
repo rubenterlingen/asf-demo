@@ -1,13 +1,15 @@
 // The router: takes one event from a target repo and either starts the right task or ends.
 import { isInputEvent, type Event } from "./event.ts";
 import type { GitHub, SubjectView } from "./github.ts";
-import { hasNewInput, parseMarker, unacknowledged, type Marker } from "./marker.ts";
+import { unacknowledged } from "./input.ts";
+import { handledBefore, hasReplied, PAUSE_TAG, runsSinceInput } from "./reply.ts";
 import { ROUTES } from "./routes.ts";
-import { INPUT_PENDING, stopStatus } from "./status.ts";
+import { INPUT_PENDING } from "./base.ts";
+import { activeRuns, attemptName, type TaskRun } from "./runs.ts";
 import { describeSubject, repoPath } from "./subject.ts";
-import { isTask, TASKS, type TaskName } from "./tasks.ts";
+import { TASKS, type TaskName } from "./tasks.ts";
 
-/** How often a task may run on a subject with no human input in between. */
+/** How often the factory may run on a subject with no human input in between. */
 export const CHAIN_LIMIT = 3;
 
 const NEEDS_HUMAN = "needs-human";
@@ -34,11 +36,12 @@ export async function route(event: Event, router: RouterContext): Promise<string
 
   const input = isInputEvent(event);
   const fromApp = event.actor === router.appLogin;
+  // Human input lifts needs-human: from here on, the subject no longer waits.
+  const waitsForHuman = view.labels.includes(NEEDS_HUMAN) && !input;
   if (input && view.labels.includes(NEEDS_HUMAN)) await target.removeLabel(event.subject, NEEDS_HUMAN);
-  const marker = parseMarker(view.status?.body);
 
   // The run that sends input-pending is still finishing, so it would count as running.
-  const running = event.event === "input-pending" ? [] : await runningTasks(router, where, view, marker);
+  const running = event.event === "input-pending" ? [] : await runningTasks(router, event, view);
   let task: TaskName | undefined;
   if (input) {
     const waiting = running.find((run) => !TASKS[run.task].interruptible);
@@ -51,11 +54,16 @@ export async function route(event: Event, router: RouterContext): Promise<string
   task ??= ROUTES.find((r) => matches(r.when, event, view, input))?.task;
   if (!task) return `Ignored: no route for ${event.event} ${event.action ?? ""} on ${where}.`;
 
-  const runs = marker.runs[task] ?? 0;
-  if (runs >= CHAIN_LIMIT && !hasNewInput(marker.input, view.snapshot)) {
-    await target.addLabel(event.subject, NEEDS_HUMAN);
-    if (view.status)
-      await target.updateComment(event.subject.repo, view.status.id, stopStatus(view.status.body, runs));
+  const runs = runsSinceInput(view, view.snapshot);
+  if (runs >= CHAIN_LIMIT) {
+    // Paused once: needs-human holds back the App's events until a human writes.
+    if (!waitsForHuman) {
+      await target.addLabel(event.subject, NEEDS_HUMAN);
+      await target.createComment(
+        event.subject,
+        `I've paused after ${String(runs)} runs without your input. Reply to continue.\n\n${PAUSE_TAG}`,
+      );
+    }
     return `Stopped: ${task} on ${where} after ${String(runs)} runs without human input.`;
   }
 
@@ -93,7 +101,7 @@ export async function rejection(
   if (!fromApp && !(await target.mayDirect(event.subject.repo, event.actor))) {
     return `Ignored: ${event.actor} doesn't direct the factory on ${repoPath(event.subject.repo)}.`;
   }
-  // An edit to the App's own comment is input only when a human ticked its Agree box.
+  // A human's edit to the App's own comment isn't input: the App's words stay the App's.
   if (input && event.action === "edited" && event.commentId !== null) {
     const inputs =
       event.event === "pull_request_review_comment" ? view.snapshot.reviewComments : view.snapshot.comments;
@@ -108,8 +116,8 @@ export async function rejection(
 }
 
 /**
- * 👀 on what the factory took on: every piece of human input since the last successful run that
- * has none yet, or the subject for a human's label that starts a task.
+ * 👀 on what the factory took on: every piece of human input that no reply has handled yet and
+ * that has none yet, or the subject for a human's label that starts a task.
  */
 export async function acknowledge(
   event: Event,
@@ -118,8 +126,7 @@ export async function acknowledge(
   appLogin: string,
 ): Promise<void> {
   if (isInputEvent(event)) {
-    for (const nodeId of unacknowledged(parseMarker(view.status?.body), view.snapshot))
-      await target.addEyes(nodeId);
+    for (const nodeId of unacknowledged(handledBefore(view), view.snapshot)) await target.addEyes(nodeId);
   } else if (
     event.actor !== appLogin &&
     event.action === "labeled" &&
@@ -147,29 +154,27 @@ function matches(
     (when.label === undefined || when.label === event.label) &&
     (when.kind === undefined || when.kind === view.kind) &&
     (when.hasLabel === undefined || view.labels.includes(when.hasLabel)) &&
+    !when.lacksLabels?.some((label) => view.labels.includes(label)) &&
     (when.input === undefined || input)
   );
 }
 
 /**
- * The task runs on the subject that are queued or in progress and haven't finished their work: a
- * run's `end` happens while its job is still in progress. A run that the marker names as current is
- * running; one that began last but isn't current has ended; any other hasn't begun yet.
+ * The task runs on the subject that Actions hasn't completed and that haven't finished their work.
  * Runs that can't wait for input come first.
+ *
+ * A task that isn't interruptible replies once, at the end of its work, so once it has replied its
+ * input no longer waits for its job's cleanup. An interruptible one, as comment response, can reply
+ * several times, so it counts as running until Actions completes it: restarting it in its cleanup
+ * only costs a cancelled cleanup.
+ *
+ * When Actions can't say what runs, the route fails rather than guess: a guess of nothing running
+ * would start a second implement, or a comment response beside one. The failed route shows in the
+ * Dispatch workflow's runs, where a re-run routes the event again.
  */
-async function runningTasks(
-  router: RouterContext,
-  where: string,
-  view: SubjectView,
-  marker: Marker,
-): Promise<{ id: number; task: TaskName }[]> {
-  const runs: { id: number; task: TaskName }[] = [];
-  for (const run of await router.asf.activeRuns(router.asfRepo)) {
-    const [task, subject] = run.title.split(" · ");
-    if (subject !== where || !task || !isTask(task)) continue;
-    const id = String(run.id);
-    const ended = marker.current?.runId !== id && marker.started === id;
-    if (!ended) runs.push({ id: run.id, task });
-  }
-  return runs.sort((a, b) => Number(TASKS[a.task].interruptible) - Number(TASKS[b.task].interruptible));
+async function runningTasks(router: RouterContext, event: Event, view: SubjectView): Promise<TaskRun[]> {
+  const runs = await activeRuns(router.asf, router.asfRepo, event.subject);
+  return runs
+    .filter((run) => TASKS[run.task].interruptible || !hasReplied(view, attemptName(run)))
+    .sort((a, b) => Number(TASKS[a.task].interruptible) - Number(TASKS[b.task].interruptible));
 }

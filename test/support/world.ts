@@ -44,6 +44,8 @@ export type JobOptions = {
   maxIterations?: number;
   /** The run's GITHUB_RUN_ID; by default one of its own. */
   runId?: string;
+  /** The run's GITHUB_RUN_ATTEMPT: 1, or more for a re-run of `runId`. */
+  attempt?: number;
   /** The agent the run uses, as `vars.ASF_AGENT` picks it (default claude). */
   agent?: AgentName;
   /** Run as `.github/workflows/<workflow>.yml` does: its task, prompt, iterations and interruptible. */
@@ -191,7 +193,8 @@ export class Job {
     this.options = { ...workflow, ...options };
     this.promptFile = workflow?.promptFile ?? join(ROOT, "test/support/prompt.md");
     this.runId = options.runId ?? String(9000 + run);
-    this.runner = join(world.dir, `runner-${this.runId}`);
+    // A fresh runner per attempt, as on Actions.
+    this.runner = join(world.dir, `runner-${this.runId}-${String(options.attempt ?? 1)}`);
     for (const dir of ["temp", "workspace", "home", "artifacts"])
       mkdirSync(join(this.runner, dir), { recursive: true });
   }
@@ -214,15 +217,30 @@ export class Job {
     return join(this.runner, "temp", "target");
   }
 
-  /** Runs begin, run and end, as the action does on a job that isn't cancelled. */
+  /** Runs begin, run and end, as the action does on a job that isn't cancelled, then completes its run. */
   async all(): Promise<{ begin: Exit; run: Exit; end: Exit }> {
     const begin = await this.begin();
     const run = begin.code === 0 ? await this.run() : { code: null, output: "skipped" };
     const end = await this.end();
+    const actions = this.world.gh.workflowRuns.find((r) => String(r.id) === this.runId);
+    if (actions) actions.status = "completed";
     return { begin, run, end };
   }
 
+  /**
+   * Begins the job, in progress on Actions under its own run, unless the router started that run.
+   * A re-run puts the run's new attempt in progress.
+   */
   begin(): Promise<Exit> {
+    const { gh } = this.world;
+    const attempt = this.options.attempt ?? 1;
+    const run = gh.workflowRuns.find((r) => String(r.id) === this.runId);
+    if (!run) {
+      gh.addRun(Number(this.runId), this.options.task ?? "implement", this.options.number, { attempt });
+    } else if (run.attempt < attempt) {
+      run.attempt = attempt;
+      run.status = "in_progress";
+    }
     return this.node("runner/bin/begin.ts");
   }
 
@@ -235,7 +253,7 @@ export class Job {
     const started = join(this.runner, "claude-started");
     const exit = await this.node(
       "runner/run.ts",
-      { FAKE_CLAUDE: JSON.stringify({ hangAfter: started }) },
+      { FAKE_CLAUDE: JSON.stringify({ ...this.options.claude, hangAfter: started }) },
       (child) => {
         const timer = setInterval(() => {
           if (existsSync(started)) {
@@ -263,13 +281,25 @@ export class Job {
 
   /** The log the job uploaded, or undefined when it uploaded none. */
   uploadedLog(): string | undefined {
-    const file = join(this.artifacts, `sandcastle-log-${this.runId}-1`, "run.log");
+    const file = join(
+      this.artifacts,
+      `sandcastle-log-${this.runId}-${String(this.options.attempt ?? 1)}`,
+      "run.log",
+    );
     return existsSync(file) ? readFileSync(file, "utf8") : undefined;
   }
 
   private env(): NodeJS.ProcessEnv {
     const { gh } = this.world;
+    // As on Actions, what an earlier step exported is in every later step's environment.
+    const exported = Object.fromEntries(
+      this.exported
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
+    );
     return {
+      ...exported,
       PATH: `${this.world.bin}:${process.env.PATH ?? ""}`,
       NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE,
       HOME: this.home,
@@ -280,7 +310,7 @@ export class Job {
       GITHUB_SERVER_URL: `file://${join(this.world.dir, "git")}`,
       GITHUB_REPOSITORY: "rubenterlingen/asf-demo",
       GITHUB_RUN_ID: this.runId,
-      GITHUB_RUN_ATTEMPT: "1",
+      GITHUB_RUN_ATTEMPT: String(this.options.attempt ?? 1),
       ASF_TASK: this.options.task ?? "implement",
       ASF_REPO: REPO,
       ASF_NUMBER: String(this.options.number),

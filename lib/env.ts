@@ -3,7 +3,7 @@ import { appendFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { AgentName } from "./agent.ts";
 import { connectAsApp } from "./github.ts";
-import type { Run } from "./status.ts";
+import type { Run } from "./base.ts";
 import { parseRepo } from "./subject.ts";
 
 export function required(name: string): string {
@@ -22,12 +22,12 @@ export function readRun(): Run {
   if (interruptible !== "true" && interruptible !== "false") {
     throw new Error(`ASF_INTERRUPTIBLE must be true or false, not '${interruptible}'.`);
   }
-  const runId = required("GITHUB_RUN_ID");
   return {
     task: required("ASF_TASK"),
     subject: { repo: parseRepo(required("ASF_REPO")), number: Number(required("ASF_NUMBER")) },
     interruptible: interruptible === "true",
-    runId,
+    runId: Number(required("GITHUB_RUN_ID")),
+    attempt: Number(required("GITHUB_RUN_ATTEMPT")),
   };
 }
 

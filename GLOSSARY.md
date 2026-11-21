@@ -37,16 +37,24 @@ _Avoid_: spec, refinement
 **Plan task**:
 The task that grills in the ticket tracker and writes the plan.
 
+**Triage**:
+The task that decides what a ticket needs next, a plan or an implementation, tells the people on it why, and starts it.
+_Avoid_: diagnose
+
 **Human gate**:
 A point where work stops until a human approves it: the plan before implementation, and the PR before merge.
 _Avoid_: approval step, checkpoint
 
-**Status comment**:
-The factory's one comment on a ticket or PR, showing its current state in its own voice. It's edited in place, or posted again below newer comments so people see it.
-_Avoid_: bot comment, progress comment
+**Reply**:
+The factory's comment that ends a run on a ticket or PR: the agent's answer, or a short line saying the run finished or couldn't. Its hidden tag is how the factory remembers what it has handled there.
+_Avoid_: status update, response, status comment, intro comment
+
+**Working comment**:
+The factory's short comment that it has started on something; it is deleted when the run ends, and the reply follows as its own comment.
+_Avoid_: placeholder, status comment
 
 **Human input**:
-A comment, review or edit to a ticket or PR by someone allowed to direct the factory there, including their tick in the factory's Agree box; never the factory's own words. Without it, the factory runs only a few times on a ticket before it stops and waits.
+A comment, review or edit to a ticket or PR by someone allowed to direct the factory there; never the factory's own words. Without it, the factory runs only a few times on a ticket before it stops and waits.
 _Avoid_: user input, feedback
 
 **Router**:
@@ -54,7 +62,7 @@ The part of ASF that receives every event from a target repo and either starts t
 _Avoid_: dispatcher
 
 **Chain guard**:
-The limit on how often a task runs on a subject without human input in between. When it trips, the subject waits for a human.
+The limit on how often the factory runs on a subject without human input in between. When it trips, the subject waits for a human.
 _Avoid_: loop guard, run limit
 
 **Comment response**:

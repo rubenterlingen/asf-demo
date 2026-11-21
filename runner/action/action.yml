@@ -7,15 +7,16 @@ description: >
 
 inputs:
   task:
-    description: The task's name, as shown in the status comment and counted by the chain guard.
+    description: The task's name, as the cleanup's reply calls it and the chain guard counts it.
     required: true
   prompt-file:
     description: The task's prompt, relative to the asf-demo root.
     required: true
   prompt-args:
     description: >
-      A JSON object of extra {{KEY}} values for the prompt. REPO, NUMBER, KIND and CHANGES (the
-      human input since the last successful run, as a Markdown list) are always set.
+      A JSON object of extra {{KEY}} values for the prompt. REPO, NUMBER, KIND, CHANGES (the
+      human input no reply has handled yet, as a Markdown list) and REPLY_TAG (the hidden
+      line with the run's id, attempt and start time that ends each of its replies) are always set.
     default: "{}"
   model:
     description: The Claude model.
@@ -70,7 +71,7 @@ runs:
       with:
         node-version: 22
 
-    # Begin and end use Node's own modules only, so the status comment needn't wait for the install.
+    # Begin and end use Node's own modules only, so they needn't wait for the install.
     - name: Begin
       shell: bash
       env:

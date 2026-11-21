@@ -1,0 +1,45 @@
+name: Triage
+
+# Started by the router (#3) on `agent`, on a ticket without a task label, or by hand: decides
+# whether the ticket needs a plan or an implementation, and starts it with that label.
+run-name: triage · ${{ inputs.repo }}#${{ inputs.number }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: The target repo, as owner/name.
+        required: true
+      number:
+        description: The ticket number in that repo.
+        required: true
+
+# The respond group, beside the task it starts; interruptible, as lib/tasks.ts says: new input
+# cancels the run in progress.
+concurrency:
+  group: asf-${{ inputs.repo }}-${{ inputs.number }}-respond
+  cancel-in-progress: true
+
+permissions:
+  actions: read # the cleanup looks for a newer run on the subject
+  contents: write # the input-pending repository_dispatch
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./runner/action
+        with:
+          task: triage
+          prompt-file: runner/tasks/triage/prompt.md
+          repo: ${{ inputs.repo }}
+          number: ${{ inputs.number }}
+          interruptible: true
+          app-client-id: ${{ vars.ASF_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.ASF_APP_PRIVATE_KEY }}
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          agent: ${{ vars.ASF_AGENT || 'claude' }}
+          copilot-model: ${{ vars.ASF_COPILOT_MODEL }}
+          copilot-github-token: ${{ secrets.COPILOT_GITHUB_TOKEN }}
