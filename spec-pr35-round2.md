@@ -18,3 +18,7 @@ Built on PR #35's branch (79ac42d), so #35 becomes the whole change. Supersedes 
 5. **Glossary:** remove Intro comment (status comment, intro comment → _Avoid_ under Reply if useful); keep/adjust **Reply** (its hidden tag is how the factory remembers what it handled); add **Triage**: "The task that decides what a ticket needs next, a plan or an implementation, tells the people on it why, and starts it." _Avoid_: diagnose. Remove the Agree box from Human input.
 
 Later, PR B (#6): review task, `agent:review`, triage on PRs (comment response and/or review, side by side; comment response decides answer/change/hand-off).
+
+## Round 3 (Ruben, 2026-11-21)
+- A run that fails, times out or is cancelled by hand leaves its input **unhandled**: its fallback reply's tag is marked failed and doesn't move the handled cutoff. The next run (started by any new input) sees the original input again. No automatic retry. The 👀 still goes on failure; a later reply puts 👀 back on both.
+- Fallback texts in the first person, no "ASF", no 🤖: "I couldn't finish planning this. Reply to try again." (implementing this / answering you / triaging this / the smoke test); "I've finished planning this." when a run succeeds without its own reply; chain guard: "I've paused after 3 runs without your input. Reply to continue."
