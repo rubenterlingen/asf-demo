@@ -18,3 +18,4 @@ As of 2026-11-20 21:45 UTC:
 - 2026-11-21: #34 merged (ba75bf4); real comment → reply 63 s. Intro comment / 👀 while working / reply per run is asf-demo PR #35 (79ac42d), two-axis reviewed from this session, findings fixed. Needs a real run: removeReaction, timeout = cancelled, agents adding `<!-- asf-reply <runId> -->`.
 - 2026-11-21: PR #35 now holds rounds 2–4 (head 870fb13, 97 tests): replies with hidden tags instead of a marker, working comment, 👀 while working, triage, first-person fallbacks. Awaits Ruben's review/merge, then a real run on portfolio#87 and a ticket created with `agent`. Next: PR B = #6 review task + triage on PRs.
 - Retro candidate: the round-2 builder subagent (many review findings across 3 rounds).
+- 2026-11-21 daily check: no failed runs in 24 h (only cancels from new input on #87 at 21:16, by design); CI green on #35. Waiting on Ruben: asf-demo #35, portfolio PR #97 (since 2026-11-20), portfolio#87 needs-human (plan round 3).
