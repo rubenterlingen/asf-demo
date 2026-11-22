@@ -26,6 +26,7 @@ import {
   groupOf,
   isLater,
   isOwnedBy,
+  hasRunReplied,
   isStarting,
   named,
   ownerName,
@@ -113,7 +114,7 @@ export async function begin(
   };
   if (handsOff(run.task)) {
     try {
-      const others = (await runsAtWork(asf, run.subject, view)).filter((r) => !isSelf(r, { id: run.runId }));
+      const others = (await runsAtWork(asf, run.subject, view)).filter((r) => !isSelf(r, run));
       state.running = [...new Set(others.map((r) => r.task))];
     } catch (error) {
       console.error("The runs at work beside this one are unknown:", error);
@@ -229,7 +230,7 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
     const active = await attempt(() => readRuns(view));
     const decided = await decide(view, active);
     const { keeps } = decided;
-    const otherWork = active?.some((other) => !isSelf(other, self) && !TASKS[other.task].interruptible);
+    const otherWork = active?.some((other) => !isSelf(other, run) && !TASKS[other.task].interruptible);
     if (!run.interruptible && !decided.keepsWorking && otherWork === false) {
       await attempt(() => gh.removeLabel(run.subject, WORKING));
     }
@@ -277,7 +278,8 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
       const replaced = (active ?? []).some(
         (other) =>
           groupOf(other.task) === groupOf(run.task) &&
-          (isStarting(other) || (isLater(other, self) && !(view && hasReplied(view, attemptName(other))))),
+          !isSelf(other, run) &&
+          (isStarting(other) || (isLater(other, self) && !(view && hasRunReplied(view, other)))),
       );
       // New input restarted the run, before or during the agent: the next run handles it all,
       // and replies. Input never restarts a task that doesn't take it, such as review.
@@ -296,7 +298,7 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
       // working comment. Input that came in meanwhile starts the count of tries afresh, as a
       // human was there. A task that looks back on a closed PR, or one the guard doesn't count,
       // tries by its own count: needs-human and the chain count never hold it back.
-      const others = named(active ?? []).filter((other) => !isSelf(other, self));
+      const others = named(active ?? []).filter((other) => !isSelf(other, run));
       const chainAllows = async (subject: SubjectView) =>
         afterCloseOf(run.task) || !guarded(run.task)
           ? run.try < CHAIN_LIMIT
@@ -346,7 +348,7 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
         errors.push(error);
       }
     }
-    sends = !runs?.some((other) => !isSelf(other, self) && !TASKS[other.task].interruptible);
+    sends = !runs?.some((other) => !isSelf(other, run) && !TASKS[other.task].interruptible);
   }
   /**
    * Whether routing the event started a run, or undefined when it failed after its tries, which
@@ -397,5 +399,11 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
 export const runTag = (run: Run, state: State, mark: Mark | null): string =>
   replyTag({ run: runName(run), startedAt: state.startedAt, mark, task: run.task, tries: run.try });
 
-const isSelf = (other: RunAtWork, self: { id: number }): boolean =>
-  !isStarting(other) && other.id === self.id;
+/**
+ * Whether `other` is this run: by its ID, or, while Actions hasn't named it to the router, by the
+ * working comment the router handed it, which it hasn't claimed yet.
+ */
+const isSelf = (other: RunAtWork, run: Run): boolean =>
+  isStarting(other)
+    ? run.workingComment !== undefined && other.workingComment === run.workingComment
+    : other.id === run.runId;

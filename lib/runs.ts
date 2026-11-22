@@ -1,14 +1,29 @@
 // The task runs on a subject that GitHub Actions hasn't completed: queued, waiting or in progress.
 import { GitHubError, isActiveStatus, type Asf, type SubjectView } from "./github.ts";
-import { isYoungUnclaimed, workingComments, type WorkingComment } from "./reply.ts";
+import {
+  hasAnyAttemptReplied,
+  hasReplied,
+  isYoungUnclaimed,
+  workingComments,
+  type History,
+  type WorkingComment,
+} from "./reply.ts";
 import { describeSubject, type SubjectRef } from "./subject.ts";
 import { isTask, TASKS, type TaskName } from "./tasks.ts";
 
 /**
  * `try` is which try of its task the run is: 1, or more for a retry; `workingComment` is the
- * working comment the router handed it, when it did.
+ * working comment the router handed it, when it did. `unread` marks a run Actions couldn't say
+ * anything about, counted at work from its working comment: its attempt and try are guesses.
  */
-export type TaskRun = { id: number; attempt: number; task: TaskName; try: number; workingComment?: number };
+export type TaskRun = {
+  id: number;
+  attempt: number;
+  task: TaskName;
+  try: number;
+  workingComment?: number;
+  unread?: true;
+};
 
 /**
  * A run the router has started that no one has named yet: all there is of it is its young
@@ -27,6 +42,13 @@ export const named = (runs: RunAtWork[]): TaskRun[] => runs.filter((run): run is
 /** A run attempt's name, as its replies' tag carries it: a re-run is a run of its own. */
 export const attemptName = (run: { id: number | string; attempt: number | string }): string =>
   `${String(run.id)}-${String(run.attempt)}`;
+
+/**
+ * Whether a run's attempt has replied on the subject; for a run whose attempt is unknown
+ * (`unread`), whether any attempt of it has.
+ */
+export const hasRunReplied = (history: History, run: TaskRun): boolean =>
+  run.unread ? hasAnyAttemptReplied(history, run.id) : hasReplied(history, attemptName(run));
 
 /**
  * The owner a working comment's tag names: a run, by its ID, so whichever attempt of it is at work
@@ -147,6 +169,6 @@ async function ownerAtWork(
       return undefined;
     }
     console.error(`Run ${String(id)} on ${where} is unknown, so it counts as a ${task} at work:`, error);
-    return { id, attempt: 1, task, try: 1, workingComment: comment.commentId };
+    return { id, attempt: 1, task, try: 1, workingComment: comment.commentId, unread: true };
   }
 }

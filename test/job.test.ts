@@ -389,6 +389,52 @@ test("a run's end leaves the working comment of a queued run the runs list doesn
   assert.ok(world.gh.subject(7).comments.some((c) => c.id === queued.id));
 });
 
+/**
+ * A run the router started on subject `number` that Actions hasn't listed yet and whose working
+ * comment it couldn't claim: the run's ID and the young unclaimed comment it was handed.
+ */
+function unlistedStart(number: number, task: string): { runId: string; workingComment: number } {
+  world.gh.tickMs = 1000;
+  world.gh.unlistsQueuedRuns = true;
+  const comment = world.gh.comment(
+    number,
+    BOT_LOGIN,
+    `Thinking…\n\n<!-- asf-working (unclaimed) task=${task} -->`,
+  );
+  const run = world.gh.addRun(8001, task, number, { status: "queued" });
+  run.title += ` · comment ${String(comment.id)}`;
+  return { runId: String(run.id), workingComment: comment.id };
+}
+
+test("a run whose unclaimed working comment is its own doesn't count itself at work beside it, at its begin", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
+  const log = `${world.dir}/prompts.txt`;
+  const job = world.job({
+    number: 8,
+    workflow: "triage",
+    ...unlistedStart(8, "triage"),
+    claude: { promptLog: log, complete: false },
+  });
+
+  await job.begin();
+  await job.run();
+
+  assert.match(readFileSync(log, "utf8"), /when you started: None\./);
+});
+
+test("a run whose unclaimed working comment is its own replies, deletes it and takes agent:working off, at its end", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent:working");
+  const job = world.job({ number: 7, ...unlistedStart(7, "implement") });
+
+  const { end } = await job.all();
+
+  assert.equal(end.code, 0, end.output);
+  assert.deepEqual(world.gh.replies(7), ["I've finished implementing this."]);
+  assert.deepEqual(world.gh.working(7), []);
+  assert.deepEqual(world.gh.subject(7).labels, []);
+});
+
 test("a working comment of an earlier attempt whose cleanup never ran is swept by the re-run", async () => {
   world.gh.addSubject(7, "ticket");
   const lost = world.job({ number: 7 });

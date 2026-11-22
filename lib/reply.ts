@@ -118,6 +118,10 @@ export const hasDone = ({ replies }: History, task: string): boolean =>
 export const hasReplied = (history: History, run: string): boolean =>
   tagsIn(history).some((tag) => tag.run === run);
 
+/** Whether any attempt of the run with ID `id` has posted a reply, also one saying it failed. */
+export const hasAnyAttemptReplied = (history: History, id: number): boolean =>
+  tagsIn(history).some((tag) => tag.run.split("-")[0] === String(id));
+
 /** How old a working comment no run has claimed may be while a run's start may still claim it. */
 const UNCLAIMED_MS = 10 * 60_000;
 
