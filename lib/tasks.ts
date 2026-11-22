@@ -124,10 +124,3 @@ export const ownerOfBranch = (branch: string | undefined): TaskName | undefined 
 
 /** The working comment's text; a task without its own says it's thinking. */
 export const workingText = (task: string): string => info(task).working ?? "Thinking…";
-
-/**
- * The task a working comment's text shows: the first in the table whose working text it starts
- * with, so Thinking… reads as comment response. Undefined for a text no task shows.
- */
-export const taskShowing = (text: string): TaskName | undefined =>
-  (Object.keys(TASKS) as TaskName[]).find((task) => text.startsWith(TASKS[task].working));

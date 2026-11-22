@@ -378,6 +378,17 @@ test("a working comment from a run stopped during its begin, before its state, i
   assert.deepEqual(world.gh.working(7), [`${other.runId} Thinking…`], "a run still at work keeps its own");
 });
 
+test("a run's end leaves the working comment of a queued run the runs list doesn't show yet", async () => {
+  world.gh.addSubject(7, "ticket");
+  world.gh.addRun(8001, "implement", 7, { status: "queued" });
+  world.gh.unlistsQueuedRuns = true;
+  const queued = world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working 8001 -->");
+
+  await world.job({ number: 7, task: "plan", interruptible: true }).all();
+
+  assert.ok(world.gh.subject(7).comments.some((c) => c.id === queued.id));
+});
+
 test("a working comment of an earlier attempt whose cleanup never ran is swept by the re-run", async () => {
   world.gh.addSubject(7, "ticket");
   const lost = world.job({ number: 7 });

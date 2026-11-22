@@ -242,10 +242,10 @@ test("input right after a comment response starts restarts it, while the runs li
   assert.deepEqual(world.gh.working(7), [`${String(run?.id)} Thinking…`], "one working comment, taken over");
 });
 
-test("a young working comment no run has claimed yet counts as its task starting", async () => {
+test("a young working comment no run has claimed yet counts as the task its tag names, starting", async () => {
   ticket();
   world.gh.tickMs = 1000;
-  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working (unclaimed) -->");
+  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working (unclaimed) task=implement -->");
 
   const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Wait.").id });
 
@@ -254,14 +254,148 @@ test("a young working comment no run has claimed yet counts as its task starting
   assert.deepEqual(started(), []);
 });
 
-test("an old working comment no run claimed counts for nothing", async () => {
+test("an unclaimed working comment that's old, or whose tag names no task, counts for nothing", async () => {
   ticket();
-  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working (unclaimed) -->").createdAt =
+  world.gh.tickMs = 1000;
+  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working (unclaimed) task=implement -->").createdAt =
     "2026-01-01T00:00:00Z";
+  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working (unclaimed) -->");
 
   const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Go.").id });
 
   assert.match(exit.output, /Started comment-response/);
+});
+
+test("the working comment's tag names its task, unclaimed and once its run claims it", async () => {
+  ticket();
+
+  await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });
+
+  const [run] = world.gh.workflowRuns;
+  const tags = world.gh.subject(7).comments.map((c) => /<!-- asf-working .* -->$/.exec(c.body)?.[0]);
+  assert.deepEqual(tags, [`<!-- asf-working ${String(run?.id)} task=implement -->`]);
+});
+
+test("a smoke run that starts unclaimed and unlisted is at work: input waits for it, and agent:working stays", async () => {
+  ticket().labels.push("agent:smoke");
+  world.gh.tickMs = 1000;
+  world.gh.unlistsQueuedRuns = true;
+  world.gh.startsWithoutRunId = true;
+  world.gh.unlistedRuns = 5;
+  await world.route({
+    number: 7,
+    event: "issues",
+    action: "labeled",
+    label: "agent:smoke",
+    actor: BOT_LOGIN,
+  });
+  const unclaimed = world.gh.subject(7).comments.at(-1)?.body;
+
+  const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Wait.").id });
+
+  assert.match(unclaimed ?? "", /<!-- asf-working \(unclaimed\) task=smoke -->$/);
+  assert.match(exit.output, /Waiting: smoke is running/);
+  assert.deepEqual(started(), [`smoke · ${REPO}#7 · queued`]);
+  assert.deepEqual(world.gh.subject(7).labels.sort(), [
+    "agent:implement",
+    "agent:input-pending",
+    "agent:smoke",
+    "agent:working",
+  ]);
+});
+
+test("a retro that is starting, unclaimed and unlisted, keeps a second agent:retro from starting another", async () => {
+  world.branch("agent/6");
+  const subject = world.gh.addSubject(8, "pr", "agent/6");
+  subject.labels.push("agent:retro", "agent:working");
+  subject.state = "MERGED";
+  world.gh.tickMs = 1000;
+  world.gh.comment(8, BOT_LOGIN, "Thinking…\n\n<!-- asf-working (unclaimed) task=retro -->");
+
+  const exit = await world.route({
+    number: 8,
+    event: "pull_request",
+    action: "labeled",
+    label: "agent:retro",
+  });
+
+  assert.match(exit.output, /Ignored: a retro is at work on .*#8/);
+  assert.deepEqual(started(), []);
+  assert.ok(subject.labels.includes("agent:working"));
+});
+
+test("a working comment's run that Actions can't read counts as at work, with a line in the log", async (t) => {
+  ticket();
+  world.gh.failRunReads = true;
+  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working 8001 task=implement -->");
+  const log = t.mock.method(console, "error", () => undefined);
+
+  const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Wait.").id });
+
+  assert.match(exit.output, /Waiting: implement is running/);
+  assert.ok(log.mock.calls.some((call) => String(call.arguments[0]).includes("Run 8001 ")));
+});
+
+test("a working comment whose run works on another subject doesn't count here", async () => {
+  ticket();
+  world.gh.addRun(8001, "implement", 99, { status: "queued" });
+  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working 8001 -->");
+  world.gh.unlistsQueuedRuns = true;
+
+  const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Go.").id });
+
+  assert.match(exit.output, /Started comment-response/);
+});
+
+test("a work task's end leaves agent:working on while another work run is at work there", async () => {
+  ticket();
+  await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });
+  const first = await begin("implement", 7, { reply: "I opened #9." });
+  await first.run();
+  await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });
+  await first.end();
+  const afterFirst = world.gh.subject(7).labels.includes("agent:working");
+  const firstRun = world.gh.workflowRuns[0];
+  if (firstRun) firstRun.status = "completed";
+  await finish(await begin("implement"));
+
+  assert.deepEqual(started(), [`implement · ${REPO}#7 · completed`, `implement · ${REPO}#7 · completed`]);
+  assert.equal(afterFirst, true, "the second implement is at work");
+  assert.deepEqual(workingLabel(), ["labeled", "unlabeled"]);
+});
+
+test("a human's work task cancels a comment response that is still starting, found by its working comment", async () => {
+  ticket();
+  world.gh.tickMs = 1000;
+  const comment = world.gh.comment(
+    7,
+    BOT_LOGIN,
+    "Thinking…\n\n<!-- asf-working (unclaimed) task=comment-response -->",
+  );
+  world.gh.addRun(8001, "comment-response", 7, { status: "queued" }).title +=
+    ` · comment ${String(comment.id)}`;
+  world.gh.unlistsQueuedRuns = true;
+
+  const exit = await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });
+
+  assert.match(exit.output, /Started implement/);
+  assert.equal(world.gh.workflowRuns[0]?.conclusion, "cancelled");
+});
+
+test("a comment response still starting that can't be found yet runs on beside the work task, and the log says so", async (t) => {
+  ticket();
+  world.gh.tickMs = 1000;
+  world.gh.comment(7, BOT_LOGIN, "Thinking…\n\n<!-- asf-working (unclaimed) task=comment-response -->");
+  const log = t.mock.method(console, "error", () => undefined);
+
+  const exit = await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });
+
+  assert.match(exit.output, /Started implement/);
+  assert.ok(
+    log.mock.calls.some((call) =>
+      /comment-response .* wasn't found to cancel/.test(String(call.arguments[0])),
+    ),
+  );
 });
 
 /** What happened to agent:working on subject `number`, as its label events. */

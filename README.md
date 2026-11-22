@@ -46,11 +46,13 @@ at a time, under a lock in Upstash Redis; an event that finds the lock taken for
 logged and dropped. Each routing decision is one line in Vercel's logs, or in the job's log.
 
 A work task (implement, smoke or a retro) isn't interruptible: input waits for its run with
-`agent:input-pending`. The router puts `agent:working` on the ticket or PR as it starts one, under
-the lock and before the run starts; the run's end takes it off, unless its retry takes over. The
-router counts a run as at work from the runs list and from the working comments, whose runs it
-asks Actions about by ID, because GitHub lists a run it has just created only after a while. A
-label with no work run at work comes off, with a line in the log.
+`agent:input-pending`. The router finds the runs at work from the runs list and from the working
+comments, whose tags name their run and task: it asks Actions about a comment's run by ID, because
+GitHub lists a run it has just created only after a while, and a young comment no run has claimed
+yet counts as its task starting. `agent:working` shows people a work task is at work: the router
+puts it on, under the lock and before the run starts, and the run's end takes it off, unless its
+retry or another work run is at work there. The router takes off a label no work run is behind,
+with a line in the log.
 
 To set it up:
 

@@ -168,6 +168,8 @@ export class FakeGitHub {
    * it has just created. A run by ID still answers.
    */
   unlistsQueuedRuns = false;
+  /** Makes every read of one run by its ID fail, as when GitHub's API errors. */
+  failRunReads = false;
   /** Makes the workflow_dispatches it returns true for fail, as when GitHub's API errors. */
   failStart: ((file: string, inputs: Record<string, string>) => boolean) | undefined;
   /** Runs once, after the next subject read was answered from the state before it. */
@@ -638,6 +640,7 @@ export class FakeGitHub {
       return { status: 200, body: { total_count: runs.length, workflow_runs } };
     }
     if (method === "GET" && (match = /^\/runs\/(\d+)$/.exec(path))) {
+      if (this.failRunReads) return { status: 500, body: { message: "Boom" } };
       const run = this.workflowRuns.find((r) => r.id === Number(match?.[1]));
       if (!run) return { status: 404, body: { message: "Not Found" } };
       return {
