@@ -16,3 +16,9 @@ Measured 2026-11-21 after PR #34 merged (ba75bf4), real comment on portfolio#87 
 
 Measured 2026-11-22 after #41 (5a56f23), first real event through the new receiver: `agent:smoke` added to asf-demo #44 by Ruben's token (run 45052750894):
 - Label 18:02:05 → working comment "Thinking…" 18:02:07 (**2 s**, was 33 s) → smoke run created 18:02:08 (3 s) → reply 18:02:40 (35 s). Run id claimed (run-name carries comment 7083291848). Working comment cleaned, agent:working removed, no Redis or lock errors in the end step. App Actions: write confirmed.
+
+Live test on asf-demo, 2026-11-22 18:25–18:30 (main 76b500f):
+- Canary run 45054993418: working comment 2 s, smoke start 4 s, reply 35 s, all checks pass.
+- #48 `agent:implement` (human): "Building…" ~1 s; implement run 45055131849 opened PR #49 at +35 s (no readiness check); review on #49 done ~+40 s (COMMENTED, 1 Standards finding).
+- Comments at +5 s and +6 s during the build: BUG — the first route (4 s after implement started) didn't see implement as running and started a comment response beside it; the second waited correctly (waits line, agent:input-pending). Likely cause: the Actions runs list by status lags for a just-created run (or its run-name isn't set yet). Result: the questions were answered 3 times (implement's reply, the early comment response, the pending one).
+- Closing #49 unmerged → retro replied "Nothing to improve from this PR." after 53 s, filing nothing, despite the triple answer.
