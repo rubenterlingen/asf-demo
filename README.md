@@ -10,14 +10,16 @@ install it on a repository and the factory runs there.
 
 The App's repository permissions, on the target repo and on asf-demo:
 
-- Contents: write: pushes the run's branch, and sends asf-demo the router's events.
-- Issues: write: comments, labels and 👀 on tickets and PRs.
+- Contents: write: pushes the run's branch.
+- Issues: write: comments, working comments and labels on tickets and PRs.
 - Pull requests: write: opens PRs, and posts the review task's reviews.
 - Metadata: read: who may direct the factory, and who last pushed to a PR's branch.
 - Checks: read and Commit statuses: read, on the target repo: the CI results a retro reads.
 
 In asf-demo, Issues: write also files the retro tickets; a retro's agent gets a token for
-that alone.
+that alone. Actions: write, on asf-demo only, lets the webhook receiver start the task runs with
+`workflow_dispatch`, cancel a comment response a work task replaces, and read which runs are at
+work.
 
 It subscribes to the Issues, Issue comment, Pull request, Pull request review and Pull
 request review comment events; Pull request's `closed` starts the retros. A PR from a fork
@@ -29,3 +31,24 @@ tickets.
 
 A retro reads the Sandcastle logs of the runs on a PR from asf-demo's Actions artifacts, with
 the workflow's own token, so it needs no App permission for them.
+
+## Routing
+
+The webhook receiver (`web/`, on Vercel) answers GitHub at once, then routes the event in
+process: it posts the working comment and starts the task's run. A run's end routes its own
+pending input and retry the same way, from the job. Events for one ticket or PR are routed one
+at a time, under a lock in Upstash Redis; an event that finds the lock taken for a minute is
+logged and dropped. Each routing decision is one line in Vercel's logs, or in the job's log.
+
+To set it up:
+
+1. Add Upstash Redis to the Vercel project from the Vercel Marketplace. It sets
+   `KV_REST_API_URL` and `KV_REST_API_TOKEN`; `UPSTASH_REDIS_REST_URL` and
+   `UPSTASH_REDIS_REST_TOKEN` work too, and win when both are set.
+2. Beside them, the Vercel project needs `GITHUB_WEBHOOK_SECRET`, `ASF_APP_CLIENT_ID`,
+   `ASF_APP_PRIVATE_KEY` and `ASF_REPO` (`rubenterlingen/asf-demo`), and `ASF_REF` for the
+   branch the runs start from when it isn't `main`. The route may run for 120 s
+   (`web/vercel.json`), which needs Fluid compute.
+3. In asf-demo's Actions secrets, add the same database as `UPSTASH_REDIS_REST_URL` and
+   `UPSTASH_REDIS_REST_TOKEN`, for the runs' end step.
+4. Give the App Actions: write on asf-demo.

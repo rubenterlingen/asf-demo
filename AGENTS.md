@@ -6,9 +6,9 @@ This repo is the demo of ASF, the factory that works on other repos' tickets. It
 
 - `lib/`: all logic, shared by both sides below.
 - `runner/`: what runs on Actions runners: the composite action, the entry points in `bin/`, `run.ts`, the task prompts in `tasks/`, and each agent's CLI as an npm workspace in `agents/`, so a run installs only its own agent. Entry points and YAML only wire `lib/` up. `bin/` runs before the install, or after a failed one, so what it imports uses Node's own modules.
-- `web/`: the webhook receiver, a Next.js app on Vercel with its own `package.json`. Its route only calls `lib/receiver.ts`, so everything it imports from `lib/` uses Node's own modules.
-- `.github/workflows/`: one workflow per task, plus `dispatch.yml` (the router) and `ci.yml`. GitHub only reads workflows from here.
-- `test/`: integration tests against `test/support/fake-github.ts`. They run the runner's entry points as processes, and call `lib/receiver.ts` in process, since the web route only calls it.
+- `web/`: the webhook receiver, a Next.js app on Vercel with its own `package.json`. Its route only calls `lib/receiver.ts` and hands the routing to `after()`, so everything it imports from `lib/` uses Node's own modules: Redis too goes through `fetch` (`lib/lock.ts`).
+- `.github/workflows/`: one workflow per task, plus `ci.yml`. GitHub only reads workflows from here. The router has no workflow: the receiver and a run's end call `lib/router.ts` in process.
+- `test/`: integration tests against `test/support/fake-github.ts` and `test/support/fake-redis.ts`. They run the runner's entry points as processes, and call `lib/receiver.ts` and the router in process.
 
 ## Agent skills
 

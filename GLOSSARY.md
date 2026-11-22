@@ -54,7 +54,7 @@ The factory's comment, or a review's summary, that ends a run on a ticket or PR:
 _Avoid_: status update, response, status comment, intro comment
 
 **Working comment**:
-The factory's short comment that it has started on something; it is deleted when the run ends, and the reply follows as its own comment.
+The factory's short comment that a run is at work on a ticket or PR, posted as the run starts and owned by that run. A run that replaces it, or tries again, takes it over; the run that owns it deletes it when it ends, and the reply follows as its own comment. Input that waits for the run adds a line to it.
 _Avoid_: placeholder, status comment
 
 **Human input**:
@@ -62,7 +62,7 @@ A comment, review or edit to a ticket or PR by someone allowed to direct the fac
 _Avoid_: user input, feedback
 
 **Router**:
-The part of ASF that receives every event from a target repo and either starts the right task or ignores the event.
+The part of ASF that takes every event from a target repo, one at a time per ticket or PR, and either starts the right task with its working comment or ignores the event. It runs where the event happens: in the webhook receiver, and in a run's end for the run's own pending input and retry.
 _Avoid_: dispatcher
 
 **Chain guard**:
@@ -77,12 +77,8 @@ _Avoid_: re-run (a re-run is started by hand on Actions)
 The task that answers human input on a ticket or PR.
 _Avoid_: reply task
 
-**Forwarder**:
-The workflow in a target repo that passes its events to ASF. A stand-in for the webhook receiver.
-_Avoid_: relay, proxy
-
 **Webhook receiver**:
-The endpoint where GitHub sends the App's events, which acknowledges human input and passes the events to the router.
+The endpoint where GitHub sends the App's events, which answers at once and then routes each event.
 _Avoid_: webhook server, listener
 
 **Interruptible task**:
