@@ -5,15 +5,12 @@ import { randomUUID } from "node:crypto";
 /** Upstash's REST endpoint and its token. */
 export type Redis = { url: string; token: string };
 
-/**
- * Redis from the environment: Upstash's own names, or the ones the Vercel Marketplace sets
- * (`KV_REST_API_*`).
- */
+/** Redis from the environment, under the names the Vercel Marketplace's Upstash Redis sets. */
 export function redisFromEnv(env: NodeJS.ProcessEnv = process.env): Redis {
-  const url = env.UPSTASH_REDIS_REST_URL ?? env.KV_REST_API_URL;
-  const token = env.UPSTASH_REDIS_REST_TOKEN ?? env.KV_REST_API_TOKEN;
-  if (!url) throw new Error("UPSTASH_REDIS_REST_URL is not set.");
-  if (!token) throw new Error("UPSTASH_REDIS_REST_TOKEN is not set.");
+  const url = env.KV_REST_API_URL;
+  const token = env.KV_REST_API_TOKEN;
+  if (!url) throw new Error("KV_REST_API_URL is not set.");
+  if (!token) throw new Error("KV_REST_API_TOKEN is not set.");
   return { url, token };
 }
 

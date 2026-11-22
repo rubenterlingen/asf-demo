@@ -43,12 +43,11 @@ logged and dropped. Each routing decision is one line in Vercel's logs, or in th
 To set it up:
 
 1. Add Upstash Redis to the Vercel project from the Vercel Marketplace. It sets
-   `KV_REST_API_URL` and `KV_REST_API_TOKEN`; `UPSTASH_REDIS_REST_URL` and
-   `UPSTASH_REDIS_REST_TOKEN` work too, and win when both are set.
+   `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
 2. Beside them, the Vercel project needs `GITHUB_WEBHOOK_SECRET`, `ASF_APP_CLIENT_ID`,
    `ASF_APP_PRIVATE_KEY` and `ASF_REPO` (`rubenterlingen/asf-demo`), and `ASF_REF` for the
    branch the runs start from when it isn't `main`. The route may run for 300 s
    (`web/vercel.json`), which needs Fluid compute.
-3. In asf-demo's Actions secrets, add the same database as `UPSTASH_REDIS_REST_URL` and
-   `UPSTASH_REDIS_REST_TOKEN`, for the runs' end step.
+3. In asf-demo's Actions secrets, add the same two, `KV_REST_API_URL` and
+   `KV_REST_API_TOKEN`, for the runs' end step.
 4. Give the App Actions: write on asf-demo.

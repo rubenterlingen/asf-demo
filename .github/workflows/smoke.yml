@@ -57,8 +57,8 @@ jobs:
           interruptible: false
           app-client-id: ${{ vars.ASF_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.ASF_APP_PRIVATE_KEY }}
-          redis-url: ${{ secrets.UPSTASH_REDIS_REST_URL }}
-          redis-token: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+          redis-url: ${{ secrets.KV_REST_API_URL }}
+          redis-token: ${{ secrets.KV_REST_API_TOKEN }}
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           agent: ${{ vars.ASF_AGENT || 'claude' }}
           copilot-model: ${{ vars.ASF_COPILOT_MODEL }}

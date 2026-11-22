@@ -330,20 +330,9 @@ test("the receiver's config comes from Vercel's environment, and names what's mi
     apiUrl: "https://api.github.com",
     redis: { url: "https://redis.example", token: "token" },
   });
-  assert.deepEqual(
-    configFromEnv({
-      ...env,
-      ASF_REF: "speed",
-      UPSTASH_REDIS_REST_URL: "https://upstash.example",
-      UPSTASH_REDIS_REST_TOKEN: "upstash",
-    }).redis,
-    { url: "https://upstash.example", token: "upstash" },
-  );
+  assert.equal(configFromEnv({ ...env, ASF_REF: "speed" }).ref, "speed");
   assert.throws(() => configFromEnv({ ...env, ASF_REPO: "" }), /ASF_REPO is not set/);
-  assert.throws(
-    () => configFromEnv({ ...env, KV_REST_API_TOKEN: "" }),
-    /UPSTASH_REDIS_REST_TOKEN is not set/,
-  );
+  assert.throws(() => configFromEnv({ ...env, KV_REST_API_TOKEN: "" }), /KV_REST_API_TOKEN is not set/);
 });
 
 test("a push to a factory PR with agent:review starts a review, a human's or the App's", async () => {

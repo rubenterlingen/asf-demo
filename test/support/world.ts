@@ -380,8 +380,8 @@ export class Job {
       ASF_TRY: this.options.try === undefined ? "" : String(this.options.try),
       ASF_WORKING_COMMENT:
         this.options.workingComment === undefined ? "" : String(this.options.workingComment),
-      UPSTASH_REDIS_REST_URL: this.world.redis.url,
-      UPSTASH_REDIS_REST_TOKEN: REDIS_TOKEN,
+      KV_REST_API_URL: this.world.redis.url,
+      KV_REST_API_TOKEN: REDIS_TOKEN,
       ASF_ROUTE_RETRY_MS: "50,50",
       ASF_AGENT_MINUTES: this.options.agentMinutes === undefined ? "" : String(this.options.agentMinutes),
       ASF_JOB_STARTED: this.options.jobStartedAt === undefined ? "" : String(this.options.jobStartedAt),
