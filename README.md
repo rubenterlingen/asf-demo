@@ -56,3 +56,18 @@ To set it up:
 3. In asf-demo's Actions secrets, add the same two, `KV_REST_API_URL` and
    `KV_REST_API_TOKEN`, for the runs' end step.
 4. Give the App Actions: write on asf-demo.
+
+## Canary
+
+`.github/workflows/canary.yml` proves the whole path works with real GitHub, Vercel and Redis.
+It runs daily at 04:47 UTC, and by hand with `workflow_dispatch`. It adds `agent:smoke` to
+asf-demo #44 as the App, so GitHub sends the receiver a real signed webhook, and fails when:
+
+- the working comment didn't come within 10 s of the label;
+- the smoke run didn't reply within 3 minutes;
+- a working comment is still on #44 a minute after the reply;
+- the smoke run's end step logged a Redis error.
+
+It always takes `agent:smoke` off again, and writes to the job's summary how long the working
+comment, the smoke run's start and the reply took after the label, by GitHub's clock, and each
+check's result. #44 must stay open, without other labels: another label would start another task.
