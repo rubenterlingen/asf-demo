@@ -13,7 +13,7 @@ Tickets live in the GitHub Issues of the repo you're working in. See `{{ASF}}/do
 
 ### Triage labels
 
-The five default triage labels, except `ready-for-human`, which is `needs-human`. See `{{ASF}}/docs/agents/triage-labels.md`.
+The five default triage labels, and `needs-human` for a factory that is stuck. See `{{ASF}}/docs/agents/triage-labels.md`.
 
 ### Domain docs
 
