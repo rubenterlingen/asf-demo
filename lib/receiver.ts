@@ -66,11 +66,19 @@ export type Delivery = {
   routing?: Promise<string>;
 };
 
+/** How long the receiver waits before trying a failed route again: once. */
+export const ROUTE_RETRY_DELAYS_MS = [1000];
+
 /**
  * Handles one delivery. GitHub needs an answer within 10 seconds, and an event can wait up to a
- * minute for its subject's lock, so the answer only says the event was accepted. The routing
- * after it fits web/vercel.json's maxDuration of 180 s: a minute's wait for the lock and a
- * route, then once more for a route that failed.
+ * minute for its subject's lock, so the answer only says the event was accepted.
+ *
+ * The routing after it fits web/vercel.json's maxDuration of 300 s, Fluid compute's most. An
+ * event waits for its lock once, at most 60 s: a route that fails is tried again, but not one
+ * that waited for the lock in vain. A route takes about ten calls one after the other, each cut
+ * off at 10 s, and finding a run GitHub didn't name takes up to 8 s more; a route is a few
+ * seconds when GitHub answers, so two of them, the wait and the connects fit with room to spare.
+ * The line logged as routing begins shows the event in the log even if the function is cut off.
  */
 export async function receive(request: Request, config: ReceiverConfig): Promise<Delivery> {
   const body = await request.text();
@@ -115,7 +123,9 @@ async function routeDelivery(
       ref: config.ref,
       appLogin: target.login,
     };
-    ({ line } = await timer.time("route", () => routeEvent(event, router, config.redis, [1000])));
+    ({ line } = await timer.time("route", () =>
+      routeEvent(event, router, config.redis, ROUTE_RETRY_DELAYS_MS),
+    ));
   } catch (error) {
     line =
       error instanceof LockTimeout

@@ -155,6 +155,8 @@ export class FakeGitHub {
   failNewComments = false;
   /** Answers every workflow_dispatch with a bare 204, as without the run's ID. */
   startsWithoutRunId = false;
+  /** Makes every listing of a workflow's runs fail. */
+  failRunListings = false;
   /** How many listings of a workflow's runs leave out its newest run, as one GitHub hasn't listed yet. */
   unlistedRuns = 0;
   /** Makes the workflow_dispatches it returns true for fail, as when GitHub's API errors. */
@@ -565,6 +567,7 @@ export class FakeGitHub {
         : started;
     }
     if (method === "GET" && (match = /^\/workflows\/([\w-]+\.yml)\/runs$/.exec(path))) {
+      if (this.failRunListings) return { status: 500, body: { message: "Boom" } };
       // Newest first, created at or after `created=>=<time>`; the newest are hidden for a while.
       const since = Date.parse((query.get("created") ?? ">=").slice(2)) || 0;
       const hidden = this.unlistedRuns > 0;

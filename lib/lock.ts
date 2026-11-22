@@ -20,6 +20,9 @@ export function redisFromEnv(env: NodeJS.ProcessEnv = process.env): Redis {
 /** Redis didn't answer, or answered with an error: the lock can't be had either way. */
 export class RedisError extends Error {}
 
+/** How long one command may take before it counts as failed. */
+const TIMEOUT_MS = 10_000;
+
 async function command(redis: Redis, ...words: string[]): Promise<unknown> {
   const what = `Redis ${words[0] ?? ""}`;
   let response: Response;
@@ -28,6 +31,7 @@ async function command(redis: Redis, ...words: string[]): Promise<unknown> {
       method: "POST",
       headers: { authorization: `Bearer ${redis.token}`, "content-type": "application/json" },
       body: JSON.stringify(words),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch (error) {
     throw new RedisError(`${what}: ${String(error)}`);
@@ -53,26 +57,43 @@ const RENEW_MS = 10_000;
 export const WAIT_MS = 60_000;
 const POLL_MS = 250;
 
+/** A lock while its work runs: `confirm()` says whether it is still the holder's. */
+export type Hold = { confirm: () => Promise<boolean> };
+
+/** The hold of work that runs without a lock, as when Redis is down: nothing to lose. */
+export const NO_LOCK: Hold = { confirm: () => Promise.resolve(true) };
+
 /**
- * Runs `work` while holding `key`, renewing it as the work goes on, and releases it after. Throws
- * LockTimeout when another holder kept it for all of WAIT_MS, and RedisError, before `work`
- * starts, when Redis fails.
+ * Runs `work` while holding `key`, renewing it as the work goes on, and releases it after. `work`
+ * gets the hold, to confirm before an act that needs the lock. Throws LockTimeout when another
+ * holder kept it for all of WAIT_MS, and RedisError, before `work` starts, when Redis fails.
  */
-export async function withLock<T>(redis: Redis, key: string, work: () => Promise<T>): Promise<T> {
+export async function withLock<T>(redis: Redis, key: string, work: (hold: Hold) => Promise<T>): Promise<T> {
   const owner = randomUUID();
   const giveUpAt = Date.now() + WAIT_MS;
   while ((await command(redis, "SET", key, owner, "NX", "PX", String(HOLD_MS))) !== "OK") {
     if (Date.now() >= giveUpAt) throw new LockTimeout(`${key} stayed locked for ${String(WAIT_MS / 1000)} s`);
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
-  // A renewal that fails leaves the lock to expire early: the work goes on.
+  // Renewing is the owner-checked call: 0 means the lock expired and may be someone else's.
+  let lost = false;
+  const renew = async (): Promise<boolean> => {
+    if (!lost && (await command(redis, "EVAL", RENEW, "1", key, owner, String(HOLD_MS))) === 0) {
+      lost = true;
+      console.error(`${key} is no longer this route's lock.`);
+    }
+    return !lost;
+  };
+  // A renewal that fails leaves the lock to expire early: the work goes on, and confirms later.
   const renewal = setInterval(() => {
-    command(redis, "EVAL", RENEW, "1", key, owner, String(HOLD_MS)).catch((error: unknown) => {
+    renew().catch((error: unknown) => {
       console.error(`Renewing ${key} failed:`, error);
     });
   }, RENEW_MS);
+  // Redis failing as the work confirms is the outage the router goes on without the lock for.
+  const hold: Hold = { confirm: () => renew().catch(() => !lost) };
   try {
-    return await work();
+    return await work(hold);
   } finally {
     clearInterval(renewal);
     // A release that fails leaves the lock to expire: the work is done either way.

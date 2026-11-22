@@ -41,6 +41,11 @@ const ACTIVE_STATUSES = ["requested", "waiting", "pending", "queued", "in_progre
 /** The App's own account, as it appears on comments and commits. */
 export const appLogin = (slug: string): string => `${slug}[bot]`;
 
+/** How long one call may take before it counts as failed, so a hung call can't outlast the receiver. */
+const TIMEOUT_MS = 10_000;
+/** An artifact's zip, which a retro downloads on its runner, may take longer. */
+const DOWNLOAD_TIMEOUT_MS = 120_000;
+
 function api(apiUrl: string, credential: string) {
   /** One call's response, which failed with a GitHubError unless GitHub answered ok. */
   async function send(
@@ -48,6 +53,7 @@ function api(apiUrl: string, credential: string) {
     path: string,
     body?: unknown,
     version = "2022-11-28",
+    timeoutMs = TIMEOUT_MS,
   ): Promise<Response> {
     const response = await fetch(`${apiUrl}${path}`, {
       method,
@@ -57,6 +63,7 @@ function api(apiUrl: string, credential: string) {
         "x-github-api-version": version,
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
       throw new GitHubError(
@@ -87,7 +94,9 @@ function api(apiUrl: string, credential: string) {
 
   /** A file GitHub serves, such as an artifact's zip: fetch follows its redirect to storage. */
   async function download(path: string): Promise<Buffer> {
-    return Buffer.from(await (await send("GET", path)).arrayBuffer());
+    return Buffer.from(
+      await (await send("GET", path, undefined, undefined, DOWNLOAD_TIMEOUT_MS)).arrayBuffer(),
+    );
   }
 
   /** A query's data, and GitHub's clock when it answered. */

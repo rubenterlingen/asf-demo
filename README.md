@@ -47,7 +47,7 @@ To set it up:
    `UPSTASH_REDIS_REST_TOKEN` work too, and win when both are set.
 2. Beside them, the Vercel project needs `GITHUB_WEBHOOK_SECRET`, `ASF_APP_CLIENT_ID`,
    `ASF_APP_PRIVATE_KEY` and `ASF_REPO` (`rubenterlingen/asf-demo`), and `ASF_REF` for the
-   branch the runs start from when it isn't `main`. The route may run for 180 s
+   branch the runs start from when it isn't `main`. The route may run for 300 s
    (`web/vercel.json`), which needs Fluid compute.
 3. In asf-demo's Actions secrets, add the same database as `UPSTASH_REDIS_REST_URL` and
    `UPSTASH_REDIS_REST_TOKEN`, for the runs' end step.

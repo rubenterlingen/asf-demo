@@ -106,29 +106,33 @@ test("each task's run gets its own words in the working comment", async () => {
   );
 });
 
-test("two events for one subject at once are routed one after the other, under its lock", async () => {
+test("two events for one subject a second apart are routed one after the other, under its lock", async () => {
   const ticket = world.gh.addSubject(7, "ticket");
   ticket.labels.push("agent:implement");
   const comment = world.gh.comment(7, "ruben", "Start with the header.");
+  const key = lockKey({ repo: parseRepo(REPO), number: 7 });
+  const tries = () => world.redis.commands.filter((c) => c.startsWith(`SET ${key} `)).length;
+  // The label's route holds the lock for a second after its read; the comment arrives meanwhile.
+  let second: Promise<{ answer: string; line: string }> | undefined;
+  world.gh.afterNextRead(async () => {
+    second = deliver(commented(7, comment.id));
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    assert.ok(tries() >= 2, "the comment's route tried for the lock while the label's held it");
+  });
 
-  const [label, input] = await Promise.all([
-    deliver(labeled(7, "agent:implement")),
-    deliver(commented(7, comment.id)),
-  ]);
+  const first = await deliver(labeled(7, "agent:implement"));
+  const { line } = await (second ?? Promise.reject(new Error("no second event")));
 
-  // Whichever came first, implement starts and the comment waits for it: never a comment
-  // response beside it, as two routers that both saw no run would start.
-  const lines = [label.line, input.line].sort();
-  assert.match(lines[0] ?? "", /^Started implement on /);
-  assert.match(lines[1] ?? "", /^Waiting: implement is running on /);
+  assert.equal(first.line, `Started implement on ${REPO}#7.`);
+  assert.equal(
+    line,
+    `Waiting: implement is running on ${REPO}#7, so the input waits for it (agent:input-pending).`,
+  );
   assert.deepEqual(
     starts().map((s) => s.split(" ")[0]),
     ["implement.yml"],
   );
-  const key = lockKey({ repo: parseRepo(REPO), number: 7 });
-  const sets = world.redis.commands.filter((c) => c.startsWith(`SET ${key} `));
-  assert.ok(sets.length >= 2, "both took the subject's lock");
-  assert.equal(world.redis.get(key), null, "and both released it");
+  assert.equal(world.redis.get(key), null, "both released it");
 });
 
 /** Resolves once `check` holds, looking every 10 ms. */
@@ -155,7 +159,7 @@ test("an event that finds its subject locked for the whole wait is logged and dr
   assert.equal(world.redis.get(key), "someone else", "the lock stays its holder's");
 });
 
-test("the routing logs one line, its timings included, and the answer waits for none of it", async () => {
+test("the routing logs a line as it begins, and one with what it did and its timings; the answer waits for neither", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const comment = world.gh.comment(7, "ruben", "Plan this.");
   const logged: string[] = [];
@@ -170,10 +174,11 @@ test("the routing logs one line, its timings included, and the answer waits for 
     console.log = log;
   }
 
-  assert.equal(logged.length, 1);
-  assert.match(logged[0] ?? "", /^Started comment-response on .*#7\. /);
+  assert.equal(logged.length, 2);
+  assert.equal(logged[0], `Routing issue_comment created on ${REPO}#7…`);
+  assert.match(logged[1] ?? "", /^Started comment-response on .*#7\. /);
   for (const step of ["connect", "connect-asf", "route", "revoke", "total"]) {
-    assert.match(logged[0] ?? "", new RegExp(`(^|, | )${step};dur=\\d+`), step);
+    assert.match(logged[1] ?? "", new RegExp(`(^|, | )${step};dur=\\d+`), step);
   }
 });
 
@@ -442,6 +447,36 @@ test("a route that holds the lock renews it every 10 s, and stops once it lets g
   t.mock.timers.tick(30_000);
 
   assert.equal(line, `Started comment-response on ${REPO}#7.`);
-  assert.equal(renewals(), 2);
+  assert.equal(renewals(), 3, "two as it went, and one to confirm the lock before the run started");
   assert.equal(world.redis.get(key), null);
+});
+
+test("a route that lost its lock before the run's start stops there, and starts nothing", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const comment = world.gh.comment(7, "ruben", "Plan this.");
+  const key = lockKey({ repo: parseRepo(REPO), number: 7 });
+  // The lock expires during the route, and another event's route takes it.
+  world.gh.afterNextRead(() => {
+    world.redis.keys.set(key, { value: "another route", expiresAt: Infinity });
+  });
+
+  const { line } = await deliver(commented(7, comment.id));
+
+  assert.equal(line, `Stopped: the lock on ${REPO}#7 expired before comment-response started.`);
+  assert.deepEqual(starts(), []);
+  assert.deepEqual(world.gh.working(7), []);
+  assert.equal(world.redis.get(key), "another route", "and the other route's lock stays");
+});
+
+test("a run that started but can't be found starts once, with its working comment unclaimed", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const comment = world.gh.comment(7, "ruben", "Plan this.");
+  world.gh.startsWithoutRunId = true;
+  world.gh.failRunListings = true;
+
+  const { line } = await deliver(commented(7, comment.id));
+
+  assert.equal(line, `Started comment-response on ${REPO}#7.`);
+  assert.equal(world.gh.workflowRuns.length, 1, "no second start");
+  assert.deepEqual(world.gh.working(7), ["(unclaimed) Thinking…"]);
 });

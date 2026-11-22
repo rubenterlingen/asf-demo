@@ -1002,12 +1002,34 @@ test("input waiting for a run whose working comment is gone still waits", async 
   assert.match(exit.output, /Waiting: implement is running/);
 });
 
-test("a re-run by hand owns the working comment its first attempt was handed, and deletes it", async () => {
+test("a re-run by hand, whose first attempt's end deleted the comment it was handed, posts and deletes its own", async () => {
   ticket();
   await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });
   const [run] = world.gh.workflowRuns;
   assert.ok(run);
-  run.status = "completed";
+  const options = { number: 7, runId: String(run.id), workingComment: Number(run.inputs["working-comment"]) };
+  await world.job(options).all();
+  const rerun = world.job({ ...options, attempt: 2 });
+
+  await rerun.begin();
+  const during = world.gh.working(7);
+  await rerun.run();
+  const end = await rerun.end();
+
+  assert.equal(end.code, 0, end.output);
+  assert.deepEqual(during, [`${String(run.id)} Building…`]);
+  assert.deepEqual(world.gh.working(7), []);
+  assert.deepEqual(world.gh.replies(7), [
+    "I've finished implementing this.",
+    "I've finished implementing this.",
+  ]);
+});
+
+test("a re-run by hand owns the working comment its first attempt was handed, when that's still there", async () => {
+  ticket();
+  await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });
+  const [run] = world.gh.workflowRuns;
+  assert.ok(run);
   const rerun = world.job({
     number: 7,
     runId: String(run.id),
@@ -1020,4 +1042,47 @@ test("a re-run by hand owns the working comment its first attempt was handed, an
   assert.equal(end.code, 0, end.output);
   assert.deepEqual(world.gh.working(7), []);
   assert.deepEqual(world.gh.replies(7), ["I've finished implementing this."]);
+});
+
+test("a retry that starts nothing leaves the working comment the router handed on meanwhile", async () => {
+  ticket().labels.push("agent");
+  await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Why?").id });
+  const job = await begin("comment-response", 7, { complete: false });
+  await job.run();
+  const subject = world.gh.subject(7);
+  // The end's own read, then the retry's: as the retry routes, the comment goes to a new run and
+  // the ticket closes, so the retry starts nothing.
+  world.gh.afterNextRead(() => {
+    world.gh.afterNextRead(() => {
+      const [comment] = subject.comments.filter((c) => c.body.includes("asf-working"));
+      if (comment) comment.body = "Thinking…\n\n<!-- asf-working 8001 -->";
+      world.gh.addRun(8001, "comment-response", 7, { status: "queued" });
+    });
+  });
+  subject.state = "CLOSED";
+  const end = await job.end();
+
+  assert.match(end.output, /Ignored: .*#7 is closed/);
+  assert.deepEqual(world.gh.working(7), ["8001 Thinking…"]);
+});
+
+test("a working comment no run claimed is swept once it's old and no run at work was handed it", async () => {
+  ticket();
+  const old = world.gh.comment(7, BOT_LOGIN, "Thinking…\n\n<!-- asf-working (unclaimed) -->");
+  old.createdAt = "2026-01-01T00:00:00Z";
+  const handed = world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working (unclaimed) -->");
+  handed.createdAt = "2026-01-01T00:00:00Z";
+  world.gh.addRun(8001, "implement", 7).title += ` · comment ${String(handed.id)}`;
+  const job = world.job({ number: 7, task: "plan", interruptible: true });
+  await job.begin();
+  // Posted moments before the end reads the subject: a run's start may still claim it.
+  const young = world.gh.comment(7, BOT_LOGIN, "Thinking…\n\n<!-- asf-working (unclaimed) -->");
+  await job.run();
+  await job.end();
+
+  const left = world.gh.subject(7).comments.filter((c) => c.body.includes("asf-working"));
+  assert.deepEqual(
+    left.map((c) => c.id),
+    [handed.id, young.id],
+  );
 });
