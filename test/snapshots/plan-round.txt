@@ -1,11 +1,14 @@
 ## ruben adds agent:plan
 
-Ticket #7 👀
+Ticket #7
 Labels: agent:plan
+
+asf-demo[bot]:
+  Thinking…
 
 ## while plan works
 
-Ticket #7 👀
+Ticket #7
 Labels: agent:plan
 
 asf-demo[bot]:
@@ -29,7 +32,9 @@ asf-demo[bot]:
 
 ruben:
   Blue.
-  👀
+
+asf-demo[bot]:
+  Thinking…
 
 ## while plan works
 
@@ -41,7 +46,6 @@ asf-demo[bot]:
 
 ruben:
   Blue.
-  👀
 
 asf-demo[bot]:
   Thinking…

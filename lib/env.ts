@@ -28,12 +28,13 @@ export function readRun(): Run {
     interruptible: interruptible === "true",
     runId: Number(required("GITHUB_RUN_ID")),
     attempt: Number(required("GITHUB_RUN_ATTEMPT")),
-    // A workflow passes an unset input as an empty string: a first try.
+    // A workflow passes an unset input as an empty string: a first try, or no working comment.
     try: Number(process.env.ASF_TRY) || 1,
+    workingComment: Number(process.env.ASF_WORKING_COMMENT) || undefined,
   };
 }
 
-/** ASF's own repo and a client for it, with the job's GITHUB_TOKEN: it reads the runs and dispatches. */
+/** ASF's own repo and a client for it, with the job's GITHUB_TOKEN: it reads, starts and cancels the runs. */
 export function connectAsf(): Asf {
   return {
     gh: connect({ apiUrl: apiUrl(), token: required("ASF_DISPATCH_TOKEN") }),

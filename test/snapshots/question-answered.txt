@@ -5,7 +5,9 @@ Labels: agent, agent:review
 
 ruben:
   Why is it called fetchAll?
-  👀
+
+asf-demo[bot]:
+  Thinking…
 
 ## while comment-response works
 
@@ -14,7 +16,6 @@ Labels: agent, agent:review
 
 ruben:
   Why is it called fetchAll?
-  👀
 
 asf-demo[bot]:
   Thinking…

@@ -1,5 +1,5 @@
-// The event the router receives: from the forwarder in a target repo, from the base's end of a
-// run (`input-pending`, `retry`), or from a hand-run of dispatch.yml.
+// The event the router receives: from the webhook receiver, made from GitHub's delivery, or from
+// the base's end of a run (`input-pending`, `retry`).
 import { parseRepo, type Kind, type SubjectRef } from "./subject.ts";
 
 export type Event = {
@@ -31,7 +31,7 @@ const INPUT_ACTIONS: Record<string, string[]> = {
 export const isInputEvent = (event: Event): boolean =>
   event.action !== null && (INPUT_ACTIONS[event.event]?.includes(event.action) ?? false);
 
-/** Reads a `client_payload` as JSON. A malformed one throws, naming what's wrong. */
+/** Reads an event's payload as JSON. A malformed one throws, naming what's wrong. */
 export function parseEvent(json: string): Event {
   const payload = JSON.parse(json) as Record<string, unknown>;
   const text = (name: string): string => {

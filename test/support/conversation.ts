@@ -1,6 +1,6 @@
 // A conversation on one ticket or PR, end to end: people comment, label and push through the
-// webhook receiver, the router starts runs, and each run's job runs its real workflow with a fake
-// agent. The conversation keeps what a person sees on the GitHub page after each thing that
+// webhook receiver, which routes in process and starts runs, and each run's job runs its real
+// workflow with a fake agent. The conversation keeps what a person sees on the GitHub page after each thing that
 // happens: matchSnapshot() compares that with test/snapshots/<name>.txt, and `npm run
 // test:snapshots` rewrites them.
 import assert from "node:assert/strict";
@@ -10,8 +10,8 @@ import { join, resolve } from "node:path";
 import { receive, type ReceiverConfig } from "../../lib/receiver.ts";
 import { readTag } from "../../lib/reply.ts";
 import type { Scenario } from "./fake-claude.ts";
-import { APP_KEYS, ASF_REPO, CLIENT_ID, INSTALLATION_ID, type Comment } from "./fake-github.ts";
-import { REPO, type Payload, type World } from "./world.ts";
+import { INSTALLATION_ID, type Comment } from "./fake-github.ts";
+import { REPO, type World } from "./world.ts";
 
 const SECRET = "conversation-secret";
 const SNAPSHOTS = resolve(import.meta.dirname, "../snapshots");
@@ -24,20 +24,13 @@ export class Conversation {
   private readonly number: number;
   private readonly config: ReceiverConfig;
   private readonly frames: string[] = [];
-  private dispatched = 0;
   private labeled = 0;
 
   /** A conversation on subject `number`, which the test has added to the fake. */
   constructor(world: World, number: number) {
     this.world = world;
     this.number = number;
-    this.config = {
-      secret: SECRET,
-      clientId: CLIENT_ID,
-      privateKey: APP_KEYS.privateKey,
-      asfRepo: ASF_REPO,
-      apiUrl: world.gh.url,
-    };
+    this.config = world.receiverConfig(SECRET);
   }
 
   /** `login` comments, and GitHub sends the webhook. */
@@ -78,7 +71,7 @@ export class Conversation {
 
   /**
    * Routes what is waiting for the router and runs what it started, until nothing is left: the
-   * App's own label events, the receiver's and the cleanups' dispatches, and the runs Actions queued.
+   * App's own label events, as GitHub would deliver them, and the runs Actions queued.
    * The page is kept while each run works, and once all is done.
    */
   async settle(agents: Agents = {}): Promise<void> {
@@ -96,12 +89,6 @@ export class Conversation {
         });
         continue;
       }
-      const dispatch = gh.dispatches[this.dispatched];
-      if (dispatch) {
-        this.dispatched++;
-        await this.world.route(dispatch.client_payload as unknown as Payload);
-        continue;
-      }
       const run = gh.workflowRuns.find((r) => r.status === "queued");
       if (!run) break;
       run.status = "in_progress";
@@ -112,6 +99,7 @@ export class Conversation {
         workflow: task,
         runId: String(run.id),
         try: tryNumber,
+        workingComment: Number(run.inputs["working-comment"]) || undefined,
         claude: agents[task]?.shift() ?? {},
       });
       await job.begin();
@@ -196,7 +184,9 @@ export class Conversation {
       headers: { "x-github-event": event, "x-hub-signature-256": signature },
       body,
     });
-    assert.equal((await receive(request, this.config)).status, 200);
+    const { response, routing } = await receive(request, this.config);
+    assert.ok(response.ok, await response.text());
+    await routing;
   }
 }
 

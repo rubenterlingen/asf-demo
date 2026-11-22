@@ -1,52 +1,54 @@
 ## ruben adds agent:implement
 
-Ticket #7 👀
+Ticket #7
 Labels: agent:implement
+
+asf-demo[bot]:
+  Building…
 
 ## ruben comments
 
-Ticket #7 👀
-Labels: agent:implement
+Ticket #7
+Labels: agent:implement, agent:input-pending
+
+asf-demo[bot]:
+  Building… Then I'll read your new comment.
 
 ruben:
   Please start with the header.
-  👀
 
 ## while implement works
 
-Ticket #7 👀
+Ticket #7
 Labels: agent:implement, agent:input-pending, agent:working
+
+asf-demo[bot]:
+  Building… Then I'll read your new comment.
 
 ruben:
   Please start with the header.
-  👀
-
-asf-demo[bot]:
-  Building…
 
 ## while implement works (try 2)
 
-Ticket #7 👀
+Ticket #7
 Labels: agent:implement, agent:input-pending, agent:working
-
-ruben:
-  Please start with the header.
-  👀
 
 asf-demo[bot]:
   Building…
+
+ruben:
+  Please start with the header.
 
 ## while implement works (try 3)
 
-Ticket #7 👀
+Ticket #7
 Labels: agent:implement, agent:input-pending, agent:working
-
-ruben:
-  Please start with the header.
-  👀
 
 asf-demo[bot]:
   Building…
+
+ruben:
+  Please start with the header.
 
 ## while comment-response works
 

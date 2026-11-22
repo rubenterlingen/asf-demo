@@ -1,5 +1,5 @@
 // The retro task: which closed PRs the router gives a retro, what its run collects for the agent,
-// and what the run is. Routed through runner/bin/route.ts, run through the real base.
+// and what the run is. Routed in process under the subject's lock, run through the real base.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -701,13 +701,14 @@ test("a failed retro tries again by its own count, whatever needs-human and the 
   const last = world.job({ number: 20, workflow: "retro", try: 3, claude: { complete: false } });
 
   await first.all();
-  const dispatched = world.gh.dispatches.map((d) => d.client_payload);
+  const retried = started();
   await last.all();
 
   assert.deepEqual(
-    dispatched.map((p) => [p.event, p.task, p.try]),
-    [["retry", "retro", 2]],
+    retried.slice(1),
+    [`retro · ${REPO}#20 · try 2 · queued`],
+    "after the first try's own run",
   );
-  assert.equal(world.gh.dispatches.length, 1, "its third try is its last");
+  assert.equal(started().filter((run) => / · try \d/.test(run)).length, 1, "its third try is its last");
   assert.match(world.gh.replies(20).at(-1) ?? "", /after 3 tries\. Add `agent:retro` to try again\./);
 });

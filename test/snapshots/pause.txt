@@ -3,6 +3,9 @@
 PR #8 from agent/7
 Labels: agent, agent:review
 
+asf-demo[bot]:
+  Reviewing…
+
 ## while review works
 
 PR #8 from agent/7
@@ -27,6 +30,9 @@ Labels: agent, agent:review
 asf-demo[bot] reviewed (COMMENT):
   No findings.
 
+asf-demo[bot]:
+  Reviewing…
+
 ## while review works
 
 PR #8 from agent/7
@@ -60,6 +66,9 @@ asf-demo[bot] reviewed (COMMENT):
 asf-demo[bot] reviewed (COMMENT):
   No findings.
 
+asf-demo[bot]:
+  Reviewing…
+
 ## while review works
 
 PR #8 from agent/7
@@ -91,7 +100,7 @@ asf-demo[bot] reviewed (COMMENT):
 ## asf-demo[bot] pushes
 
 PR #8 from agent/7
-Labels: agent, agent:review
+Labels: agent, agent:review, needs-human
 
 asf-demo[bot] reviewed (COMMENT):
   No findings.
@@ -101,6 +110,9 @@ asf-demo[bot] reviewed (COMMENT):
 
 asf-demo[bot] reviewed (COMMENT):
   No findings.
+
+asf-demo[bot]:
+  I've paused after 3 runs without your input. Reply or push to continue.
 
 ## when the runs are over
 
@@ -122,7 +134,7 @@ asf-demo[bot]:
 ## ruben pushes
 
 PR #8 from agent/7
-Labels: agent, agent:review, needs-human
+Labels: agent, agent:review
 
 asf-demo[bot] reviewed (COMMENT):
   No findings.
@@ -135,6 +147,9 @@ asf-demo[bot] reviewed (COMMENT):
 
 asf-demo[bot]:
   I've paused after 3 runs without your input. Reply or push to continue.
+
+asf-demo[bot]:
+  Reviewing…
 
 ## while review works
 

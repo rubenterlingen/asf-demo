@@ -1,11 +1,14 @@
 ## ruben adds agent
 
-Ticket #7 👀
+Ticket #7
 Labels: agent
+
+asf-demo[bot]:
+  Thinking…
 
 ## while triage works
 
-Ticket #7 👀
+Ticket #7
 Labels: agent
 
 asf-demo[bot]:

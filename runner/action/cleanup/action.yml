@@ -20,6 +20,10 @@ inputs:
     required: true
   dispatch_token:
     required: true
+  redis_url:
+    required: true
+  redis_token:
+    required: true
 
 runs:
   using: node24

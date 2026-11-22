@@ -106,5 +106,8 @@ export const ownerOfBranch = (branch: string | undefined): TaskName | undefined 
     return prefix !== undefined && branch?.startsWith(prefix) === true;
   });
 
+/** What a run's working comment adds when new input waits for the run to end. */
+export const WAITS_LINE = "Then I'll read your new comment.";
+
 /** The working comment's text; a task without its own says it's thinking. */
 export const workingText = (task: string): string => info(task).working ?? "Thinking…";

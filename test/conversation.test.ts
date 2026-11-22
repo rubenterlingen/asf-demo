@@ -174,7 +174,7 @@ test("a failing run tries again quietly, then says it couldn't finish after 3 tr
 
 test("a retry that can't be sent ends in the fallback reply", async () => {
   const talk = ticket();
-  world.gh.failDispatchOf = ["retry"];
+  world.gh.failStart = (_, inputs) => inputs.try !== "1";
 
   await talk.label("ruben", "agent:implement");
   await talk.settle({ implement: [fails] });

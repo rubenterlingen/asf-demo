@@ -1,6 +1,7 @@
-// The router end to end: runner/bin/route.ts on one event, against the fake GitHub, whose Actions side
-// starts ASF's real workflow files with their own run-name and concurrency. Task runs begin and
-// end through the real base, as their jobs would.
+// The router end to end: one event routed in process under its subject's lock, as the receiver and
+// a run's end do, against the fake GitHub, whose Actions side starts ASF's real workflow files
+// with their own run-name and concurrency, and the fake Redis. Task runs begin and end through the
+// real base, as their jobs would, and their ends route their own input-pending and retries.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, test } from "node:test";
@@ -40,6 +41,7 @@ async function begin(task: TaskName, number = 7, claude?: Scenario): Promise<Job
     interruptible: TASKS[task].interruptible,
     runId: String(run.id),
     try: Number(run.inputs.try ?? 1),
+    workingComment: Number(run.inputs["working-comment"]) || undefined,
     claude,
   });
   assert.equal((await job.begin()).code, 0);
@@ -54,7 +56,7 @@ async function finish(job: Job): Promise<void> {
   if (run) run.status = "completed";
 }
 
-test("agent:implement on a ticket starts implement at the router's own ref", async () => {
+test("agent:implement on a ticket starts implement at the router's ref, with its working comment", async () => {
   ticket();
 
   const exit = await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });
@@ -63,8 +65,10 @@ test("agent:implement on a ticket starts implement at the router's own ref", asy
   assert.deepEqual(started(), [`implement · ${REPO}#7 · queued`]);
   const [run] = world.gh.workflowRuns;
   assert.ok(run);
-  assert.equal(run.ref, "refs/heads/main");
-  assert.deepEqual(run.inputs, { repo: REPO, number: "7", try: "1" });
+  assert.equal(run.ref, "main");
+  const working = world.gh.subject(7).comments.at(-1);
+  assert.deepEqual(run.inputs, { repo: REPO, number: "7", try: "1", "working-comment": String(working?.id) });
+  assert.deepEqual(world.gh.working(7), [`${String(run.id)}-1 Building…`]);
   assert.match(exit.output, /Started implement on rubenterlingen\/portfolio#7/);
 });
 
@@ -202,24 +206,80 @@ test("input while a task that isn't interruptible runs waits for it, also before
   ]);
 });
 
-test("input-pending starts a comment response while the run that sent it is still finishing", async () => {
+test("input waiting for implement shows in its working comment, and implement's end starts its answer", async () => {
   ticket();
   await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });
   const job = await begin("implement");
-  world.gh.comment(7, "ruben", "While it runs.");
-  await world.route({ number: 7 });
+  const waits = await world.route({
+    number: 7,
+    comment_id: world.gh.comment(7, "ruben", "While it runs.").id,
+  });
+  const whileWaiting = world.gh.working(7).map((w) => w.replace(/^\S+ /, ""));
   await job.run();
-  await job.end();
-  const [dispatch] = world.gh.dispatches;
-  assert.ok(dispatch, "the base sent no input-pending");
+  const end = await job.end();
 
-  const exit = await world.route({ number: 7, ...dispatch.client_payload });
-
-  assert.match(exit.output, /Started comment-response/);
+  assert.match(waits.output, /Waiting: implement is running/);
+  assert.deepEqual(whileWaiting, ["Building… Then I'll read your new comment."]);
+  assert.equal(end.code, 0, end.output);
+  assert.match(end.output, /Started comment-response on .*#7\./, "the end routed it, in process");
   assert.deepEqual(started(), [
     `implement · ${REPO}#7 · in_progress`,
     `comment-response · ${REPO}#7 · queued`,
   ]);
+  const [, answer] = world.gh.workflowRuns;
+  assert.deepEqual(
+    world.gh.working(7),
+    [`${String(answer?.id)}-1 Thinking…`],
+    "implement's comment went with it",
+  );
+  assert.equal(world.gh.subject(7).labels.includes("agent:input-pending"), false);
+});
+
+test("new input on an interruptible run keeps its working comment: the new run takes it over and deletes it", async () => {
+  ticket();
+  await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "One.").id });
+  const first = await begin("comment-response");
+  const [comment] = world.gh.subject(7).comments.filter((c) => c.author === BOT_LOGIN);
+  assert.ok(comment);
+
+  await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Two.").id });
+  // The concurrency group cancelled the first run: its job is stopped, and its end runs.
+  await first.cancelRun();
+  await first.end();
+  const afterFirst = world.gh.working(7);
+  const second = await begin("comment-response");
+  const duringSecond = world.gh.working(7);
+  await finish(second);
+
+  const [, run] = world.gh.workflowRuns;
+  assert.ok(run);
+  assert.equal(run.inputs["working-comment"], String(comment.id), "the new run was handed the same comment");
+  assert.deepEqual(afterFirst, [`${String(run.id)}-1 Thinking…`], "the interrupted run left it alone");
+  assert.deepEqual(duringSecond, afterFirst);
+  assert.deepEqual(world.gh.working(7), [], "the new run deleted it at its end");
+  assert.equal(
+    world.gh.writes.filter((w) => w.startsWith("comment ")).length,
+    2,
+    "one working comment, one reply",
+  );
+});
+
+test("an event the chain guard stops posts no working comment", async () => {
+  ticket().labels.push("agent:smoke");
+  for (const run of [1, 2, 3])
+    world.gh.comment(7, BOT_LOGIN, `Done.\n\n<!-- asf-reply ${String(run)}-1 ${world.gh.now()} -->`);
+
+  const exit = await world.route({
+    number: 7,
+    event: "issues",
+    action: "labeled",
+    label: "agent:smoke",
+    actor: BOT_LOGIN,
+  });
+
+  assert.match(exit.output, /Stopped: smoke/);
+  assert.deepEqual(world.gh.working(7), []);
+  assert.deepEqual(started(), []);
 });
 
 test("input while comment response runs starts it again, and the new run cancels the old one", async () => {
@@ -698,13 +758,11 @@ test("triage on a PR starts a comment response and a review side by side", async
     label: "agent:review",
     actor: BOT_LOGIN,
   });
-  await finish(triage);
-  const [pending] = world.gh.dispatches;
-  assert.ok(pending, "the cleanup sent no input-pending");
-  const respond = await world.route({ number: 8, ...pending.client_payload });
+  await triage.run();
+  const end = await triage.end();
 
   assert.match(review.output, /Started review on .*#8\.$/m);
-  assert.match(respond.output, /Started comment-response on .*#8\.$/m);
+  assert.match(end.output, /Started comment-response on .*#8\.$/m, "the cleanup sent the input on");
   assert.deepEqual(started(), [
     `triage · ${REPO}#8 · completed`,
     `review · ${REPO}#8 · queued`,
@@ -714,21 +772,17 @@ test("triage on a PR starts a comment response and a review side by side", async
 
 test("a failing task tries again until the chain guard stops it, then says so once", async () => {
   ticket();
-  const input = world.gh.comment(7, "ruben", "Why?", { eyes: true });
+  const input = world.gh.comment(7, "ruben", "Why?");
   await world.route({ number: 7, comment_id: input.id });
   const working: string[][] = [];
+  const ends = [];
   for (let i = 0; i < 3; i++) {
     const job = await begin("comment-response", 7, { complete: false });
     working.push(world.gh.working(7));
-    await finish(job);
-    const retry = world.gh.dispatches.at(-1);
-    if (i < 2) {
-      assert.ok(retry, `try ${String(i + 1)} sent no retry`);
-      assert.match(
-        (await world.route({ number: 7, ...retry.client_payload })).output,
-        /Started comment-response/,
-      );
-    }
+    await job.run();
+    ends.push((await job.end()).output);
+    const run = world.gh.workflowRuns.find((r) => String(r.id) === job.runId);
+    if (run) run.status = "completed";
   }
 
   assert.deepEqual(
@@ -736,15 +790,21 @@ test("a failing task tries again until the chain guard stops it, then says so on
     ["1", "2", "3"],
   );
   assert.deepEqual(
-    working.map((comments) => comments.length),
-    [1, 1, 1],
-    "each try posts its own working comment",
+    working,
+    world.gh.workflowRuns.map((run) => [`${String(run.id)}-1 Thinking…`]),
+    "each try takes over the last one's working comment",
   );
-  assert.equal(world.gh.dispatches.length, 2, "the third try sends no retry");
+  assert.equal(new Set(world.gh.workflowRuns.map((run) => run.inputs["working-comment"])).size, 1);
+  assert.deepEqual(
+    ends.map((output) => output.includes("Started comment-response")),
+    [true, true, false],
+    "the third try sends no retry",
+  );
+  assert.deepEqual(world.gh.working(7), []);
   assert.deepEqual(world.gh.replies(7), [
     "I couldn't finish answering you after 3 tries. Reply to try again.",
   ]);
-  assert.deepEqual(input.reactions, [], "👀 stayed through the tries, and goes with the last");
+  assert.deepEqual(input.reactions, []);
 });
 
 test("a push by someone other than the App resets the chain guard's count, but isn't input", async () => {

@@ -16,6 +16,10 @@ on:
         description: Which try of the task this is; a failed run's cleanup starts the next.
         required: false
         default: "1"
+      working-comment:
+        description: The ID of the working comment the router posted for the run; empty when started by hand.
+        required: false
+        default: ""
 
 # The respond group, with triage; interruptible, as lib/tasks.ts says: new input cancels the run in progress.
 concurrency:
@@ -23,8 +27,8 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  actions: read # the cleanup looks for a newer run on the subject
-  contents: write # the input-pending and retry repository_dispatches
+  actions: write # the cleanup reads the runs on the subject, and routes its input-pending and retry
+  contents: read
 
 jobs:
   comment-response:
@@ -39,10 +43,13 @@ jobs:
           repo: ${{ inputs.repo }}
           number: ${{ inputs.number }}
           try: ${{ inputs.try }}
+          working-comment: ${{ inputs.working-comment }}
           agent-minutes: 12
           interruptible: true
           app-client-id: ${{ vars.ASF_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.ASF_APP_PRIVATE_KEY }}
+          redis-url: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          redis-token: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           agent: ${{ vars.ASF_AGENT || 'claude' }}
           copilot-model: ${{ vars.ASF_COPILOT_MODEL }}
