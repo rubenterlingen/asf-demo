@@ -22,6 +22,7 @@ import {
   afterCloseOf,
   isTask,
   ownerOfBranch,
+  guarded,
   takesInput,
   TASKS,
   workingText,
@@ -165,7 +166,8 @@ export async function route(event: Event, router: RouterContext, hold: Hold = NO
 
   // Pending input is a human's, waiting for its answer since before the runs it waited for: the
   // chain guard holds back only what the factory starts by itself.
-  const runs = await chainRuns(target, event.subject, view, router.appLogin, active);
+  // A task the guard doesn't count, it never holds back.
+  const runs = guarded(task) ? await chainRuns(target, event.subject, view, router.appLogin, active) : 0;
   if (runs >= CHAIN_LIMIT && event.event !== "input-pending") {
     // Paused once: needs-human holds back the App's events until a human writes.
     if (!waitsForHuman) {
@@ -341,8 +343,16 @@ async function rejection(
       return `Ignored: comment ${String(event.commentId)} on ${where} isn't human input.`;
     }
   }
-  // A retry is held back by nothing: its run's cleanup checked.
-  if (fromApp && !input && event.event !== "retry" && view.labels.includes(NEEDS_HUMAN)) {
+  // A retry is held back by nothing: its run's cleanup checked. Nor is a task the chain guard
+  // doesn't count.
+  const routed = ROUTES.find((r) => matches(r.when, event, view, input, fromApp))?.task;
+  if (
+    fromApp &&
+    !input &&
+    event.event !== "retry" &&
+    view.labels.includes(NEEDS_HUMAN) &&
+    guarded(routed ?? null)
+  ) {
     return `Ignored: ${where} waits for a human (${NEEDS_HUMAN}).`;
   }
   return undefined;

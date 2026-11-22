@@ -99,7 +99,7 @@ export type Subject = {
 };
 
 /** The fake's answer to one call: JSON, or `raw` bytes such as an artifact's zip. */
-type Answer = { status: number; body?: unknown; raw?: Buffer };
+type Answer = { status: number; body?: unknown; raw?: Buffer; contentType?: string };
 
 /** A run of one of ASF's workflows, started with workflow_dispatch. */
 export type WorkflowRun = {
@@ -117,6 +117,10 @@ export type WorkflowRun = {
   /** When the run was created, by the fake's clock. */
   createdAt: string;
   conclusion: "cancelled" | null;
+  /** When its job started, by the fake's clock; none while it waits. */
+  startedAt?: string;
+  /** Its job's log, as Actions serves it once the job is done. */
+  log?: string;
 };
 
 export class FakeGitHub {
@@ -165,6 +169,11 @@ export class FakeGitHub {
   private afterRead: (() => Promise<void> | void) | undefined;
   private firedRead: (() => Promise<void> | void) | undefined;
 
+  /** How far the fake's clock moves on each timestamp it hands out, in ms. */
+  tickMs = 60_000;
+  /** Runs before each call is answered, so a test can act as the rest of the factory. */
+  onRequest: (() => void) | undefined;
+
   private nextId = 1000;
   private clock = Date.parse("2026-11-20T10:00:00Z");
   private server = createServer((req, res) => {
@@ -191,8 +200,13 @@ export class FakeGitHub {
 
   /** A timestamp later than every earlier one. */
   now(): string {
-    this.clock += 60_000;
+    this.clock += this.tickMs;
     return new Date(this.clock).toISOString();
+  }
+
+  /** The fake's clock, in ms, without moving it. */
+  get time(): number {
+    return this.clock;
   }
 
   addSubject(number: number, kind: "ticket" | "pr", headRef?: string): Subject {
@@ -403,6 +417,7 @@ export class FakeGitHub {
     const { pathname: path, searchParams: query } = new URL(req.url ?? "/", this.url);
     const body = await readBody(req);
     const method = req.method ?? "GET";
+    this.onRequest?.();
     let reply: Answer;
     if (credential.split(".").length === 3) {
       reply = verifyJwt(credential)
@@ -419,7 +434,7 @@ export class FakeGitHub {
     this.firedRead = undefined;
     if (hook) await hook();
     if (reply.raw) {
-      res.writeHead(reply.status, { "content-type": "application/zip", date });
+      res.writeHead(reply.status, { "content-type": reply.contentType ?? "application/zip", date });
       res.end(reply.raw);
     } else {
       send(res, reply.status, reply.body, date);
@@ -499,6 +514,24 @@ export class FakeGitHub {
         this.writes.push(`edit ${String(comment.id)}`);
       }
       return { status: 200, body: { id: comment.id, body: comment.body } };
+    }
+    if (method === "GET" && (match = new RegExp(`^${repo}/issues/(\\d+)/comments$`).exec(path))) {
+      // Oldest first, those updated at or after `since`, one page.
+      const since = Date.parse(query.get("since") ?? "") || 0;
+      const comments = this.subjects.get(Number(match[1]))?.comments ?? [];
+      return {
+        status: 200,
+        body: comments
+          .filter((c) => Date.parse(c.updatedAt) >= since)
+          .slice(0, Number(query.get("per_page") ?? 30))
+          .map((c) => ({
+            id: c.id,
+            body: c.body,
+            user: { login: c.author },
+            created_at: c.createdAt,
+            updated_at: c.updatedAt,
+          })),
+      };
     }
     if (method === "POST" && (match = new RegExp(`^${repo}/issues/(\\d+)/comments$`).exec(path))) {
       if (this.failNewComments) return { status: 500, body: { message: "Boom" } };
@@ -598,6 +631,31 @@ export class FakeGitHub {
       const workflow_runs = runs.slice((page - 1) * perPage, page * perPage);
       return { status: 200, body: { total_count: runs.length, workflow_runs } };
     }
+    if (method === "GET" && (match = /^\/runs\/(\d+)$/.exec(path))) {
+      const run = this.workflowRuns.find((r) => r.id === Number(match?.[1]));
+      if (!run) return { status: 404, body: { message: "Not Found" } };
+      return {
+        status: 200,
+        body: {
+          id: run.id,
+          display_title: run.title,
+          status: run.status,
+          conclusion: run.conclusion,
+          run_started_at: run.startedAt ?? run.createdAt,
+        },
+      };
+    }
+    if (method === "GET" && (match = /^\/runs\/(\d+)\/jobs$/.exec(path))) {
+      const run = this.workflowRuns.find((r) => r.id === Number(match?.[1]));
+      if (!run) return { status: 404, body: { message: "Not Found" } };
+      // One job per run, with the run's ID.
+      return { status: 200, body: { total_count: 1, jobs: [{ id: run.id, status: run.status }] } };
+    }
+    if (method === "GET" && (match = /^\/jobs\/(\d+)\/logs$/.exec(path))) {
+      const run = this.workflowRuns.find((r) => r.id === Number(match?.[1]));
+      if (run?.log === undefined) return { status: 404, body: { message: "Not Found" } };
+      return { status: 200, raw: Buffer.from(run.log), contentType: "text/plain" };
+    }
     if (method === "GET" && path === "/artifacts") return this.listArtifacts(query.get("name") ?? "");
     if (method === "GET" && (match = /^\/artifacts\/(\d+)\/zip$/.exec(path))) {
       const name = this.artifactNames()[Number(match[1]) - 1];
@@ -696,6 +754,16 @@ export class FakeGitHub {
         this.afterRead = undefined;
         const subject = this.subjects.get(variables.number as number);
         return { data: { repository: { issueOrPullRequest: subject ? view.subject(subject) : null } } };
+      }
+      case "AsfLabeled": {
+        const subject = this.subjects.get(variables.number as number);
+        const nodes = (subject?.labelHistory ?? [])
+          .filter((change) => change.action === "labeled")
+          .slice(-Number(/timelineItems\(last: (\d+)/.exec(query)?.[1]))
+          .map((change) => ({ createdAt: change.createdAt, label: { name: change.label } }));
+        return {
+          data: { repository: { issueOrPullRequest: subject ? { timelineItems: { nodes } } : null } },
+        };
       }
       case "AsfRetroSources": {
         const subject = this.subjects.get(variables.number as number);

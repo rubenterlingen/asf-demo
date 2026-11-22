@@ -52,6 +52,15 @@ export function routeRetryDelays(): number[] | undefined {
   return value ? value.split(",").map(Number) : undefined;
 }
 
+/**
+ * The canary's wait between two reads, in ms, from ASF_CANARY_POLL_MS; undefined, for the
+ * default, when it isn't set. Tests set it short.
+ */
+export function canaryPollMs(): number | undefined {
+  const value = process.env.ASF_CANARY_POLL_MS;
+  return value ? Number(value) : undefined;
+}
+
 /** The agent the run uses (ASF_AGENT, Claude by default) and its model. */
 export function readAgent(): { agent: AgentName; model: string } {
   // A workflow passes an unset variable as an empty string.

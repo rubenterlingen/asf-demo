@@ -29,9 +29,10 @@ gets no retro: its words are untrusted, and the factory never ran on it. The lab
 repo: `gh pr create --label` fails on a missing one. A retro makes `retro` in the target repo
 itself, for its retro tickets there; asf-demo needs `retro` too, for the factory's.
 
-A retro files each proposal for the target repo as a retro ticket with `agent` and `retro`, and
-opens one retro PR that closes the tickets it could make itself. `agent` that the App adds starts
-no triage, so a retro ticket waits for a person's comment or task label.
+A retro files each proposal as a retro ticket with `agent` and `retro`: one for the target repo
+there, one for the factory in asf-demo. It opens one retro PR that closes the target repo's tickets
+it could make itself. `agent` that the App adds starts no triage, so a retro ticket waits for a
+person's comment or task label.
 
 A retro reads the Sandcastle logs of the runs on a PR from asf-demo's Actions artifacts, with
 the workflow's own token, so it needs no App permission for them.
@@ -55,3 +56,20 @@ To set it up:
 3. In asf-demo's Actions secrets, add the same two, `KV_REST_API_URL` and
    `KV_REST_API_TOKEN`, for the runs' end step.
 4. Give the App Actions: write on asf-demo.
+
+## Canary
+
+`.github/workflows/canary.yml` proves the whole path works with real GitHub, Vercel and Redis.
+It runs daily at 04:47 UTC, and by hand with `workflow_dispatch`. It adds `agent:smoke` to
+asf-demo #44 as the App, so GitHub sends the receiver a real signed webhook, and fails when:
+
+- the working comment didn't come within 10 s of the label;
+- the smoke run didn't reply within 3 minutes;
+- a working comment is still on #44 a minute after the reply;
+- the smoke run's end step logged a Redis error.
+
+It always takes `agent:smoke` off again and deletes the smoke run's comments, so #44 stays empty,
+and writes to the job's summary how long the working comment, the smoke run's start and the reply
+took after the label, by GitHub's clock, and each check's result. Smoke runs don't count for the
+chain guard, so the daily runs never pause #44. #44 must stay open, without other labels: another
+label would start another task.

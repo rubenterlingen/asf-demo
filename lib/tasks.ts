@@ -41,6 +41,12 @@ export type TaskInfo = {
    * gets no run of it.
    */
   afterClose?: { branchPrefix: string; gate: (gh: GitHub, subject: SubjectRef) => Promise<string[]> };
+  /**
+   * False for a task that checks the factory itself, as the canary's daily smoke run: its runs
+   * don't count for the chain guard, and neither the guard nor needs-human holds them back. A
+   * failed run tries again up to the guard's limit of tries.
+   */
+  chainGuard?: false;
 };
 
 export const TASKS = {
@@ -61,7 +67,13 @@ export const TASKS = {
     work: "reviewing this",
     working: "Reviewing…",
   },
-  smoke: { interruptible: false, group: "work", work: "the smoke test", working: "Thinking…" },
+  smoke: {
+    interruptible: false,
+    group: "work",
+    work: "the smoke test",
+    working: "Thinking…",
+    chainGuard: false,
+  },
   // On a closed PR, where a reply starts nothing: agent:retro tries again.
   retro: {
     interruptible: false,
@@ -98,6 +110,10 @@ export const tryAgainOf = (task: string): string => info(task).tryAgain ?? "Repl
 
 /** A task's after-close row, for a task that looks back on closed PRs. */
 export const afterCloseOf = (task: string): TaskInfo["afterClose"] => info(task).afterClose;
+
+/** Whether the chain guard counts a task's runs and holds them back; a task the table doesn't know, it does. */
+export const guarded = (task: string | null): boolean =>
+  task === null ? true : (info(task).chainGuard ?? true);
 
 /** The task whose own branches `branch` is one of: any branch under its prefix. */
 export const ownerOfBranch = (branch: string | undefined): TaskName | undefined =>
