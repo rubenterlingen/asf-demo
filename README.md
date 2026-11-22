@@ -68,6 +68,8 @@ asf-demo #44 as the App, so GitHub sends the receiver a real signed webhook, and
 - a working comment is still on #44 a minute after the reply;
 - the smoke run's end step logged a Redis error.
 
-It always takes `agent:smoke` off again, and writes to the job's summary how long the working
-comment, the smoke run's start and the reply took after the label, by GitHub's clock, and each
-check's result. #44 must stay open, without other labels: another label would start another task.
+It always takes `agent:smoke` off again and deletes the smoke run's comments, so #44 stays empty,
+and writes to the job's summary how long the working comment, the smoke run's start and the reply
+took after the label, by GitHub's clock, and each check's result. Smoke runs don't count for the
+chain guard, so the daily runs never pause #44. #44 must stay open, without other labels: another
+label would start another task.

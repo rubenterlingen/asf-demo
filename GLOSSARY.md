@@ -81,6 +81,9 @@ _Avoid_: reply task
 The endpoint where GitHub sends the App's events, which answers at once and then routes each event.
 _Avoid_: webhook server, listener
 
+**Canary**:
+The daily run that proves the factory works end to end, from a real webhook to its reply, on a ticket of its own.
+
 **Interruptible task**:
 A task whose newer run replaces the one in progress: new human input restarts it, or for a review a new push. Input for a task that isn't interruptible waits until its run ends.
 
