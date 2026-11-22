@@ -13,3 +13,6 @@ Measured 2026-11-21 on PR #34's branch (450411e), Smoke on portfolio#87, action 
 
 Measured 2026-11-21 after PR #34 merged (ba75bf4), real comment on portfolio#87 (plan task, Copilot, Sonnet):
 - Comment 10:46:56 → router run created +9 s (44895969915) → plan run created +20 s (44895984399) → status comment +33 s → reply +63 s. Was 97–101 s. Ruben: 👀 "felt a lot faster" (Vercel log line not yet read).
+
+Measured 2026-11-22 after #41 (5a56f23), first real event through the new receiver: `agent:smoke` added to asf-demo #44 by Ruben's token (run 45052750894):
+- Label 18:02:05 → working comment "Thinking…" 18:02:07 (**2 s**, was 33 s) → smoke run created 18:02:08 (3 s) → reply 18:02:40 (35 s). Run id claimed (run-name carries comment 7083291848). Working comment cleaned, agent:working removed, no Redis or lock errors in the end step. App Actions: write confirmed.
