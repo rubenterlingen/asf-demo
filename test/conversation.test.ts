@@ -219,7 +219,7 @@ test("a retro after a merge: what went wrong on the PR becomes a retro PR", asyn
     review: [reviewed("1 finding.", "**1 · Standards**: `data` says nothing; name it `pages`.")],
   });
   await talk.close("ruben");
-  await talk.settle({ retro: [{ reply: "I opened #12 with 2 proposals." }] });
+  await talk.settle({ retro: [{ reply: "I filed #12, #13 and #14, and opened #15 for #12 and #13." }] });
 
   matchSnapshot("retro", talk.timeline);
 });

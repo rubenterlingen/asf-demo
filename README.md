@@ -26,8 +26,12 @@ request review comment events; Pull request's `closed` starts the retros. A PR f
 gets no retro: its words are untrusted, and the factory never ran on it. The labels it uses
 (`agent`, `agent:plan`, `agent:implement`, `agent:review`, `agent:retro`,
 `agent:input-pending`, `agent:working`, `needs-human`, `planned`) must exist in the target
-repo: `gh pr create --label` fails on a missing one. asf-demo needs `retro`, for the retro
-tickets.
+repo: `gh pr create --label` fails on a missing one. A retro makes `retro` in the target repo
+itself, for its retro tickets there; asf-demo needs `retro` too, for the factory's.
+
+A retro files each proposal for the target repo as a retro ticket with `agent` and `retro`, and
+opens one retro PR that closes the tickets it could make itself. `agent` that the App adds starts
+no triage, so a retro ticket waits for a person's comment or task label.
 
 A retro reads the Sandcastle logs of the runs on a PR from asf-demo's Actions artifacts, with
 the workflow's own token, so it needs no App permission for them.

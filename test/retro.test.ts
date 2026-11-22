@@ -556,7 +556,10 @@ test("retro runs its own prompt on the closed PR, under a working comment, and i
   assert.match(prompt, /--label retro --state open/);
   assert.match(prompt, /the closed PR's URL inside backticks/);
   assert.match(prompt, /one line, about this repo only/);
-  assert.match(prompt, /"I opened #<number> with <count> proposals\."/);
+  assert.match(prompt, /`gh issue create --label agent --label retro /);
+  assert.match(prompt, /`gh label create retro --force/);
+  assert.match(prompt, /a `Closes #<ticket>` line for each ticket/);
+  assert.match(prompt, /"I filed #<a>, #<b> and #<c>, and opened #<pr> for #<a> and #<b>\."/);
   assert.match(prompt, /"Nothing to improve from this PR\."/);
   assert.doesNotMatch(prompt, /\{\{/);
   assert.doesNotMatch(prompt, /\bASF\b/, "the agent never names itself");
