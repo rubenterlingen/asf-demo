@@ -20,7 +20,8 @@ In asf-demo, Issues: write also files the retro tickets; a retro's agent gets a 
 that alone.
 
 It subscribes to the Issues, Issue comment, Pull request, Pull request review and Pull
-request review comment events; Pull request's `closed` starts the retros. The labels it uses
+request review comment events; Pull request's `closed` starts the retros. A PR from a fork
+gets no retro: its words are untrusted, and the factory never ran on it. The labels it uses
 (`agent`, `agent:plan`, `agent:implement`, `agent:review`, `agent:retro`,
 `agent:input-pending`, `agent:working`, `needs-human`, `planned`) must exist in the target
 repo: `gh pr create --label` fails on a missing one. asf-demo needs `retro`, for the retro
