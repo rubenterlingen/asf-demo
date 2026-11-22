@@ -14,14 +14,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { APP_KEYS, ASF_REPO, CLIENT_ID, DISPATCH_TOKEN, FakeGitHub } from "./fake-github.ts";
+import { APP_KEYS, ASF_REPO, CLIENT_ID, ACTIONS_TOKEN, FakeGitHub } from "./fake-github.ts";
 import { FakeRedis, REDIS_TOKEN } from "./fake-redis.ts";
 import type { AgentName } from "../../lib/agent.ts";
 import { parseEvent } from "../../lib/event.ts";
 import { connectAsApp } from "../../lib/github.ts";
-import type { LockOptions } from "../../lib/lock.ts";
 import type { ReceiverConfig } from "../../lib/receiver.ts";
-import { routeLocked } from "../../lib/router.ts";
+import { routeEvent } from "../../lib/router.ts";
 import { parseRepo } from "../../lib/subject.ts";
 import type { Scenario } from "./fake-claude.ts";
 
@@ -132,7 +131,7 @@ export class World {
   }
 
   /** The webhook receiver's config, against the fakes, with webhook secret `secret`. */
-  receiverConfig(secret: string, lock?: LockOptions): ReceiverConfig {
+  receiverConfig(secret: string): ReceiverConfig {
     return {
       secret,
       clientId: CLIENT_ID,
@@ -141,7 +140,6 @@ export class World {
       ref: "main",
       apiUrl: this.gh.url,
       redis: { url: this.redis.url, token: REDIS_TOKEN },
-      ...(lock ? { lock } : {}),
     };
   }
 
@@ -173,7 +171,7 @@ export class World {
         appLogin: target.login,
       };
       const config = this.receiverConfig("");
-      return { code: 0, output: `${(await routeLocked(parsed, router, config.redis)).line}\n` };
+      return { code: 0, output: `${(await routeEvent(parsed, router, config.redis, [])).line}\n` };
     } catch (error) {
       return { code: 1, output: `${String(error)}\n` };
     }
@@ -384,9 +382,10 @@ export class Job {
         this.options.workingComment === undefined ? "" : String(this.options.workingComment),
       UPSTASH_REDIS_REST_URL: this.world.redis.url,
       UPSTASH_REDIS_REST_TOKEN: REDIS_TOKEN,
+      ASF_ROUTE_RETRY_MS: "50,50",
       ASF_AGENT_MINUTES: this.options.agentMinutes === undefined ? "" : String(this.options.agentMinutes),
       ASF_JOB_STARTED: this.options.jobStartedAt === undefined ? "" : String(this.options.jobStartedAt),
-      ASF_DISPATCH_TOKEN: DISPATCH_TOKEN,
+      ASF_ACTIONS_TOKEN: ACTIONS_TOKEN,
       ASF_PROMPT_FILE: this.promptFile,
       ASF_PROMPT_ARGS: JSON.stringify(this.options.promptArgs ?? { EXTRA: "-" }),
       ASF_ARTIFACT_DIR: this.artifacts,

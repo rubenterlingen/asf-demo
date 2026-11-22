@@ -88,7 +88,7 @@ runs:
         try: ${{ inputs.try }}
         app_client_id: ${{ inputs.app-client-id }}
         app_private_key: ${{ inputs.app-private-key }}
-        dispatch_token: ${{ github.token }}
+        actions_token: ${{ github.token }}
         redis_url: ${{ inputs.redis-url }}
         redis_token: ${{ inputs.redis-token }}
 
@@ -110,7 +110,7 @@ runs:
         ASF_APP_CLIENT_ID: ${{ inputs.app-client-id }}
         ASF_APP_PRIVATE_KEY: ${{ inputs.app-private-key }}
         # Triage reads which runs are at work beside it.
-        ASF_DISPATCH_TOKEN: ${{ github.token }}
+        ASF_ACTIONS_TOKEN: ${{ github.token }}
       run: node "$GITHUB_WORKSPACE/runner/bin/begin.ts"
 
     # node_modules per lockfile, agent and this file's install recipe: most runs restore it and skip npm ci.

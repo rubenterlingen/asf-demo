@@ -3,8 +3,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { parseEvent, type Event } from "./event.ts";
 import { connectAsApp } from "./github.ts";
-import { LockTimeout, redisFromEnv, type LockOptions, type Redis } from "./lock.ts";
-import { routeLocked } from "./router.ts";
+import { LockTimeout, redisFromEnv, type Redis } from "./lock.ts";
+import { routeEvent } from "./router.ts";
 import { describeSubject, parseRepo } from "./subject.ts";
 
 export type ReceiverConfig = {
@@ -19,7 +19,6 @@ export type ReceiverConfig = {
   apiUrl: string;
   /** Where the subjects' locks are. */
   redis: Redis;
-  lock?: LockOptions;
 };
 
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ReceiverConfig {
@@ -69,7 +68,9 @@ export type Delivery = {
 
 /**
  * Handles one delivery. GitHub needs an answer within 10 seconds, and an event can wait up to a
- * minute for its subject's lock, so the answer only says the event was accepted.
+ * minute for its subject's lock, so the answer only says the event was accepted. The routing
+ * after it fits web/vercel.json's maxDuration of 180 s: a minute's wait for the lock and a
+ * route, then once more for a route that failed.
  */
 export async function receive(request: Request, config: ReceiverConfig): Promise<Delivery> {
   const body = await request.text();
@@ -114,7 +115,7 @@ async function routeDelivery(
       ref: config.ref,
       appLogin: target.login,
     };
-    ({ line } = await timer.time("route", () => routeLocked(event, router, config.redis, config.lock)));
+    ({ line } = await timer.time("route", () => routeEvent(event, router, config.redis, [1000])));
   } catch (error) {
     line =
       error instanceof LockTimeout

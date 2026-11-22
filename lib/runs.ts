@@ -10,6 +10,21 @@ export type TaskRun = { id: number; attempt: number; task: TaskName; try: number
 export const attemptName = (run: { id: number | string; attempt: number | string }): string =>
   `${String(run.id)}-${String(run.attempt)}`;
 
+/**
+ * The owner a working comment's tag names: a run, by its ID, so whichever attempt of it is at work
+ * owns the comment, a re-run by hand too.
+ */
+export const ownerName = (run: { id: number }): string => String(run.id);
+
+/**
+ * The run a working comment's owner names, or undefined when no run has claimed it. A tag from
+ * before owners were runs names an attempt, `<id>-<attempt>`: its run is the owner.
+ */
+export function ownerRunId(owner: string): number | undefined {
+  const match = /^(\d+)(?:-\d+)?$/.exec(owner);
+  return match ? Number(match[1]) : undefined;
+}
+
 /** Whether `a` began after `b`: a later run, or a later attempt of the same one. */
 export const isLater = (a: { id: number; attempt: number }, b: { id: number; attempt: number }): boolean =>
   a.id > b.id || (a.id === b.id && a.attempt > b.attempt);
@@ -19,7 +34,7 @@ export const groupOf = (task: string): string => (isTask(task) ? TASKS[task].gro
 
 /**
  * Reads them from the run-name every task workflow has: `<task> · <owner>/<name>#<number> · try
- * <n>`. A run from before the try was in it is a first try.
+ * <n> · comment <working comment>`. A run from before the try was in it is a first try.
  */
 export async function activeRuns(asf: Asf, subject: SubjectRef): Promise<TaskRun[]> {
   const where = describeSubject(subject);

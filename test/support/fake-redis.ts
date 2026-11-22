@@ -11,6 +11,8 @@ export class FakeRedis {
   /** The commands sent, in order, as their words joined by spaces. */
   readonly commands: string[] = [];
   url = "";
+  /** Makes every command fail with a 503 that isn't JSON, as an outage would. */
+  down = false;
 
   private server = createServer((req, res) => {
     let body = "";
@@ -22,6 +24,11 @@ export class FakeRedis {
       };
       if (req.headers.authorization !== `Bearer ${REDIS_TOKEN}`) {
         answer(401, { error: "Unauthorized" });
+        return;
+      }
+      if (this.down) {
+        res.writeHead(503, { "content-type": "text/plain" });
+        res.end("Service Unavailable");
         return;
       }
       const command = JSON.parse(body) as string[];
@@ -65,11 +72,17 @@ export class FakeRedis {
       case "GET":
         return this.get(args[0] ?? "");
       case "EVAL": {
-        // The one script ASF sends: delete KEYS[1] when it holds ARGV[1].
-        const [script = "", , key = "", owner = ""] = args;
+        // The scripts ASF sends: when ARGV[1] holds KEYS[1], delete it, or renew it for ARGV[2] ms.
+        const [script = "", , key = "", owner = "", ms = ""] = args;
         if (!script.includes('redis.call("get", KEYS[1]) == ARGV[1]')) throw new Error("Unknown script");
         if (this.get(key) !== owner) return 0;
-        this.keys.delete(key);
+        if (script.includes('redis.call("del", KEYS[1])')) {
+          this.keys.delete(key);
+        } else if (script.includes('redis.call("pexpire", KEYS[1], ARGV[2])')) {
+          this.keys.set(key, { value: owner, expiresAt: Date.now() + Number(ms) });
+        } else {
+          throw new Error("Unknown script");
+        }
         return 1;
       }
       default:

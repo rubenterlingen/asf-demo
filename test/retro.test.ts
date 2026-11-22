@@ -19,7 +19,9 @@ afterEach(async () => {
 
 /** The runs the router started, as `<run-name> · <status>`. */
 const started = () =>
-  world.gh.workflowRuns.map((run) => `${run.title.replace(/ · try 1$/, "")} · ${run.status}`);
+  world.gh.workflowRuns.map(
+    (run) => `${run.title.replace(/ · comment \d*$/, "").replace(/ · try 1$/, "")} · ${run.status}`,
+  );
 
 /** A human's PR #20 from `feature/x`, merged, with one commit whose CI passed. */
 const humanPr = (number = 20): Subject => {
@@ -542,7 +544,7 @@ test("retro runs its own prompt on the closed PR, under a working comment, and i
   await job.run();
   await job.end();
 
-  assert.deepEqual(working, [`${job.runId}-1 Thinking…`]);
+  assert.deepEqual(working, [`${job.runId} Thinking…`]);
   assert.deepEqual(world.gh.replies(20), ["Nothing to improve from this PR."]);
   const [tag] = world.gh.tags(20);
   assert.deepEqual([tag?.task, tag?.mark], ["retro", "answers-no-input"]);

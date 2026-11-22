@@ -72,7 +72,7 @@ test("a human's comment starts a comment response, with its working comment post
     "working-comment": String(working.id),
   });
   assert.equal(run.ref, "main");
-  assert.deepEqual(world.gh.working(7), [`${String(run.id)}-1 Thinking…`]);
+  assert.deepEqual(world.gh.working(7), [`${String(run.id)} Thinking…`]);
   assert.deepEqual(
     world.gh.writes,
     [`comment ${String(working.id)}`, "start comment-response.yml", `edit ${String(working.id)}`],
@@ -131,18 +131,25 @@ test("two events for one subject at once are routed one after the other, under i
   assert.equal(world.redis.get(key), null, "and both released it");
 });
 
-test("an event that finds its subject locked for the whole wait is logged and dropped", async () => {
+/** Resolves once `check` holds, looking every 10 ms. */
+async function until(check: () => boolean): Promise<void> {
+  while (!check()) await new Promise((resolve) => setTimeout(resolve, 10));
+}
+
+test("an event that finds its subject locked for the whole wait is logged and dropped", async (t) => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const comment = world.gh.comment(7, "ruben", "Hello.");
   const key = lockKey({ repo: parseRepo(REPO), number: 7 });
-  world.redis.keys.set(key, { value: "someone else", expiresAt: Date.now() + 60_000 });
+  world.redis.keys.set(key, { value: "someone else", expiresAt: Infinity });
+  // The clock jumps the minute the receiver waits; its tries go on at their own pace.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
 
-  const { line } = await deliver(
-    commented(7, comment.id),
-    world.receiverConfig(SECRET, { waitMs: 300, pollMs: 50 }),
-  );
+  const delivery = deliver(commented(7, comment.id));
+  await until(() => world.redis.commands.filter((c) => c.startsWith(`SET ${key} `)).length >= 2);
+  t.mock.timers.tick(60_000);
+  const { line } = await delivery;
 
-  assert.equal(line, `Dropped: issue_comment created on ${REPO}#7, as ${key} stayed locked for 0.3 s.`);
+  assert.equal(line, `Dropped: issue_comment created on ${REPO}#7, as ${key} stayed locked for 60 s.`);
   assert.deepEqual(starts(), []);
   assert.deepEqual(world.gh.working(7), []);
   assert.equal(world.redis.get(key), "someone else", "the lock stays its holder's");
@@ -371,4 +378,70 @@ test("any PR's close is routed, whoever closes it; a retro PR's ends there", asy
     `Ignored: ${REPO}#21 is retro's own PR, which gets no retro.`,
   ]);
   assert.deepEqual(world.gh.writes, []);
+});
+
+test("when GitHub starts a run without saying its ID, the run is found by its working comment", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const comment = world.gh.comment(7, "ruben", "Plan this.");
+  world.gh.startsWithoutRunId = true;
+  world.gh.unlistedRuns = 1;
+
+  const { line } = await deliver(commented(7, comment.id));
+
+  assert.equal(line, `Started comment-response on ${REPO}#7.`);
+  const [run] = world.gh.workflowRuns;
+  assert.ok(run);
+  assert.match(run.title, new RegExp(` · comment ${run.inputs["working-comment"] ?? ""}$`));
+  assert.deepEqual(world.gh.working(7), [`${String(run.id)} Thinking…`], "claimed once GitHub listed it");
+});
+
+test("with Redis down, the event is routed without the lock, and the log says why", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const comment = world.gh.comment(7, "ruben", "Plan this.");
+  world.redis.down = true;
+  const errors: string[] = [];
+  const error = console.error;
+  console.error = (...args: unknown[]) => errors.push(args.map(String).join(" "));
+  try {
+    const { line } = await deliver(commented(7, comment.id));
+    assert.equal(line, `Started comment-response on ${REPO}#7.`);
+  } finally {
+    console.error = error;
+  }
+
+  assert.deepEqual(errors, [`${REPO}#7 goes on without its lock: Redis SET: 503 Service Unavailable`]);
+});
+
+test("a route that fails is tried once more", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const comment = world.gh.comment(7, "ruben", "Plan this.");
+  let failures = 1;
+  world.gh.failStart = () => failures-- > 0;
+
+  const { line } = await deliver(commented(7, comment.id));
+
+  assert.equal(line, `Started comment-response on ${REPO}#7.`);
+  assert.equal(world.gh.working(7).length, 1, "the failed try left no working comment");
+});
+
+test("a route that holds the lock renews it every 10 s, and stops once it lets go", async (t) => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const comment = world.gh.comment(7, "ruben", "Plan this.");
+  const key = lockKey({ repo: parseRepo(REPO), number: 7 });
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const renewals = () => world.redis.commands.filter((c) => c.includes("pexpire")).length;
+  // The route is slow: its read of the subject waits for two renewals.
+  world.gh.afterNextRead(async () => {
+    t.mock.timers.tick(10_000);
+    await until(() => renewals() === 1);
+    t.mock.timers.tick(10_000);
+    await until(() => renewals() === 2);
+  });
+
+  const { line } = await deliver(commented(7, comment.id));
+  t.mock.timers.tick(30_000);
+
+  assert.equal(line, `Started comment-response on ${REPO}#7.`);
+  assert.equal(renewals(), 2);
+  assert.equal(world.redis.get(key), null);
 });

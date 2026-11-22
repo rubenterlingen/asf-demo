@@ -3,7 +3,7 @@ name: Triage
 # Started by the router (#3) on `agent`, on a ticket or PR without a task label, or by hand:
 # decides what it needs next (a plan or an implementation for a ticket; a comment response, a
 # review or nothing for a PR), and starts it.
-run-name: triage · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }}
+run-name: triage · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }} · comment ${{ inputs.working-comment }}
 
 on:
   workflow_dispatch:
@@ -38,7 +38,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # No token in .git/config: the agent runs in this workspace, and the job's token may start
+      # and cancel asf-demo's runs.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./runner/action
         with:
           task: triage

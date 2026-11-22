@@ -3,7 +3,7 @@ name: Retro
 # Started by the router (#7) when a PR closes after something went wrong on it, or on
 # `agent:retro` on a closed PR, or by hand: turns what went wrong into proposals, a retro PR in
 # the target repo and retro tickets here.
-run-name: retro · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }}
+run-name: retro · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }} · comment ${{ inputs.working-comment }}
 
 on:
   workflow_dispatch:
@@ -37,7 +37,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      # No token in .git/config: the agent runs in this workspace, and the job's token may start
+      # and cancel asf-demo's runs.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./runner/action
         with:
           task: retro

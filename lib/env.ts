@@ -37,9 +37,19 @@ export function readRun(): Run {
 /** ASF's own repo and a client for it, with the job's GITHUB_TOKEN: it reads, starts and cancels the runs. */
 export function connectAsf(): Asf {
   return {
-    gh: connect({ apiUrl: apiUrl(), token: required("ASF_DISPATCH_TOKEN") }),
+    gh: connect({ apiUrl: apiUrl(), token: required("ASF_ACTIONS_TOKEN") }),
     repo: required("GITHUB_REPOSITORY"),
   };
+}
+
+/**
+ * The end step's waits before each new try of routing that failed, in ms, from
+ * ASF_ROUTE_RETRY_MS (`5000,10000`); undefined, for the default, when it isn't set. Tests set
+ * it short.
+ */
+export function routeRetryDelays(): number[] | undefined {
+  const value = process.env.ASF_ROUTE_RETRY_MS;
+  return value ? value.split(",").map(Number) : undefined;
 }
 
 /** The agent the run uses (ASF_AGENT, Claude by default) and its model. */

@@ -200,8 +200,8 @@ test("a run started by hand posts a working comment as it begins, and its reply 
   await plan.run();
   await plan.end();
 
-  assert.deepEqual(building, [`${implement.runId}-1 Building…`]);
-  assert.deepEqual(thinking, [`${plan.runId}-1 Thinking…`]);
+  assert.deepEqual(building, [`${implement.runId} Building…`]);
+  assert.deepEqual(thinking, [`${plan.runId} Thinking…`]);
   assert.deepEqual(world.gh.working(7), []);
   assert.deepEqual(world.gh.replies(7), ["I opened #9.", "I've finished planning this."]);
 });
@@ -218,7 +218,7 @@ test("a failed run hands its working comment to its retry, and its last try's fa
   await world.job({ number: 7, maxIterations: 1, try: 3, claude: { complete: false } }).all();
 
   assert.deepEqual(retrying, [], "a try that will be retried says nothing");
-  assert.deepEqual(handedOver, [`${String(retry.id)}-1 Building…`]);
+  assert.deepEqual(handedOver, [`${String(retry.id)} Building…`]);
   assert.deepEqual(world.gh.working(7), [], "the last try's own, and the retry's that ended, are gone");
   assert.deepEqual(world.gh.replies(7), [
     "I couldn't finish implementing this after 3 tries. Reply to try again.",
@@ -235,7 +235,7 @@ test("a run that new input stopped posts nothing, and leaves its working comment
   const end = await job.end();
 
   assert.equal(end.code, 0, end.output);
-  assert.deepEqual(world.gh.working(7), [`${job.runId}-1 Thinking…`]);
+  assert.deepEqual(world.gh.working(7), [`${job.runId} Thinking…`]);
   assert.deepEqual(world.gh.replies(7), []);
 });
 
@@ -361,7 +361,7 @@ test("a run that ends after a newer one in its group started leaves the reply to
   assert.deepEqual(input.reactions, []);
   assert.deepEqual(
     world.gh.working(7),
-    [`${older.runId}-1 Thinking…`, `${newer.runId}-1 Thinking…`],
+    [`${older.runId} Thinking…`, `${newer.runId} Thinking…`],
     "the older one's is the newer one's to sweep once the older run ends",
   );
 });
@@ -375,7 +375,7 @@ test("a working comment from a run stopped during its begin, before its state, i
 
   await world.job({ number: 7 }).all();
 
-  assert.deepEqual(world.gh.working(7), [`${other.runId}-1 Thinking…`], "a run still at work keeps its own");
+  assert.deepEqual(world.gh.working(7), [`${other.runId} Thinking…`], "a run still at work keeps its own");
 });
 
 test("a working comment of an earlier attempt whose cleanup never ran is swept by the re-run", async () => {
@@ -838,7 +838,7 @@ test("review runs its own prompt on a PR, as an interruptible task, under a work
   await job.run();
   await job.end();
 
-  assert.deepEqual(working, [`${job.runId}-1 Reviewing…`]);
+  assert.deepEqual(working, [`${job.runId} Reviewing…`]);
   assert.deepEqual(labels, [], "interruptible: no agent:working");
   const prompt = readFileSync(log, "utf8");
   assert.match(prompt, /^You're reviewing PR #8 in rubenterlingen\/portfolio/);
@@ -1013,7 +1013,7 @@ test("a run that fails tries again: it posts nothing, and starts its next try wi
   assert.deepEqual(world.gh.replies(7), []);
   assert.deepEqual(routed(), ["implement try 2"]);
   const [retry] = world.gh.workflowRuns.filter((run) => "working-comment" in run.inputs);
-  assert.deepEqual(world.gh.working(7), [`${String(retry?.id)}-1 Building…`]);
+  assert.deepEqual(world.gh.working(7), [`${String(retry?.id)} Building…`]);
   assert.equal(input.author, "ruben");
 });
 
@@ -1106,4 +1106,21 @@ test("the agent's time limit counts from the job's start, so a slow setup still 
 
   assert.ok(Date.now() - started < 20_000, "the limit was already past");
   assert.deepEqual(routed(), ["plan try 2"]);
+});
+
+test("pending input whose route fails at first is routed again, and starts its answer", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const job = world.job({ number: 7 });
+
+  await job.begin();
+  world.gh.subject(7).labels.push("agent:input-pending");
+  await job.run();
+  let failures = 2;
+  world.gh.failStart = () => failures-- > 0;
+  const end = await job.end();
+
+  assert.equal(end.code, 0, end.output);
+  assert.match(end.output, /Routing input-pending on .*#7 failed, trying again/);
+  assert.deepEqual(routed(), ["comment-response try 1"]);
+  assert.deepEqual(world.gh.subject(7).labels, ["agent"]);
 });

@@ -1,7 +1,7 @@
 name: Smoke
 
 # Run by hand, or by the router on `agent:smoke`: proves a run works on one ticket or PR, end to end.
-run-name: smoke · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }}
+run-name: smoke · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }} · comment ${{ inputs.working-comment }}
 
 on:
   workflow_dispatch:
@@ -39,7 +39,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # No token in .git/config: the agent runs in this workspace, and the job's token may start
+      # and cancel asf-demo's runs.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./runner/action
         with:
           task: smoke

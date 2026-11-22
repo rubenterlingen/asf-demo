@@ -34,14 +34,14 @@ export const replyTag = ({ run, startedAt, mark, task, tries }: Tag): string =>
 export const PAUSE_TAG = "<!-- asf-paused -->";
 
 /**
- * The hidden line that ends a working comment, naming the run that owns it: it isn't a reply. A
- * subject has one per run at work, and a run that replaces another, or tries again, takes over its
- * comment.
+ * The hidden line that ends a working comment, naming the run that owns it (lib/runs.ts
+ * ownerName): it isn't a reply. A subject has one per run at work, and a run that replaces
+ * another, or tries again, takes over its comment.
  */
 export const workingTag = (run: string): string => `<!-- asf-working ${run} -->`;
 
-/** The owner of a working comment whose run Actions hasn't named yet. */
-export const UNCLAIMED = "starting";
+/** The owner of a working comment whose run Actions hasn't named yet: no run ID looks like it. */
+export const UNCLAIMED = "(unclaimed)";
 
 /** A working comment's body: what the factory is doing, and the run that owns it. */
 export const workingBody = (text: string, run: string): string => `${text}\n\n${workingTag(run)}`;

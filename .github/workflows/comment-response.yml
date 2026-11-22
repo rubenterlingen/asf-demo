@@ -1,7 +1,7 @@
 name: Comment response
 
 # Started by the router (#3) on human input, or by hand: answers it on the ticket or PR.
-run-name: comment-response · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }}
+run-name: comment-response · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }} · comment ${{ inputs.working-comment }}
 
 on:
   workflow_dispatch:
@@ -35,7 +35,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # No token in .git/config: the agent runs in this workspace, and the job's token may start
+      # and cancel asf-demo's runs.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./runner/action
         with:
           task: comment-response

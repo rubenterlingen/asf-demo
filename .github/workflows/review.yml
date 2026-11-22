@@ -2,7 +2,7 @@ name: Review
 
 # Started by the router (#3) on `agent:review`, and on every push to a PR that has it, or by hand:
 # reviews the PR against its base and posts the findings as one review.
-run-name: review · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }}
+run-name: review · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }} · comment ${{ inputs.working-comment }}
 
 on:
   workflow_dispatch:
@@ -37,7 +37,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      # No token in .git/config: the agent runs in this workspace, and the job's token may start
+      # and cancel asf-demo's runs.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./runner/action
         with:
           task: review

@@ -10,7 +10,7 @@ import { zip } from "./zip.ts";
 
 export const CLIENT_ID = "Iv23liFakeClientId";
 export const INSTALLATION_ID = 77;
-export const DISPATCH_TOKEN = "dispatch-token";
+export const ACTIONS_TOKEN = "actions-token";
 /** The repo ASF runs in, where its workflows run. */
 export const ASF_REPO = "rubenterlingen/asf-demo";
 const WORKFLOWS = resolve(import.meta.dirname, "../../.github/workflows");
@@ -114,6 +114,8 @@ export type WorkflowRun = {
   group: string;
   cancelInProgress: boolean;
   status: "queued" | "pending" | "in_progress" | "completed";
+  /** When the run was created, by the fake's clock. */
+  createdAt: string;
   conclusion: "cancelled" | null;
 };
 
@@ -151,6 +153,10 @@ export class FakeGitHub {
   failActions = false;
   /** Makes every new comment fail, as when GitHub's API errors. */
   failNewComments = false;
+  /** Answers every workflow_dispatch with a bare 204, as without the run's ID. */
+  startsWithoutRunId = false;
+  /** How many listings of a workflow's runs leave out its newest run, as one GitHub hasn't listed yet. */
+  unlistedRuns = 0;
   /** Makes the workflow_dispatches it returns true for fail, as when GitHub's API errors. */
   failStart: ((file: string, inputs: Record<string, string>) => boolean) | undefined;
   /** Runs once, after the next subject read was answered from the state before it. */
@@ -290,6 +296,7 @@ export class FakeGitHub {
       group: "",
       cancelInProgress: false,
       status,
+      createdAt: this.now(),
       conclusion: null,
     };
     this.workflowRuns.push(run);
@@ -399,8 +406,8 @@ export class FakeGitHub {
       reply = verifyJwt(credential)
         ? this.routeApp(method, path, body)
         : { status: 401, body: { message: "Bad JWT" } };
-    } else if (credential === DISPATCH_TOKEN || this.tokens.get(credential)) {
-      reply = this.route(method, path, credential, body, query);
+    } else if (credential === ACTIONS_TOKEN || this.tokens.get(credential)) {
+      reply = this.route(method, path, credential, body, query, String(req.headers["x-github-api-version"]));
     } else {
       reply = { status: 401, body: { message: "Bad credentials" } };
     }
@@ -444,8 +451,9 @@ export class FakeGitHub {
     token: string,
     body: unknown,
     query: URLSearchParams,
+    version: string,
   ): Answer {
-    const viewer = token === DISPATCH_TOKEN ? "github-actions[bot]" : BOT_LOGIN;
+    const viewer = token === ACTIONS_TOKEN ? "github-actions[bot]" : BOT_LOGIN;
     const path = decodeURIComponent(rawPath);
     const repo = `/repos/${this.repo}`;
     let match: RegExpExecArray | null;
@@ -469,9 +477,9 @@ export class FakeGitHub {
       if (this.failActions) return { status: 500, body: { message: "Boom" } };
       // The job's GITHUB_TOKEN, or an App token made for asf-demo, as the receiver's.
       const asfToken =
-        token === DISPATCH_TOKEN || this.tokenRepos.get(token)?.includes(ASF_REPO.split("/")[1] ?? "");
+        token === ACTIONS_TOKEN || this.tokenRepos.get(token)?.includes(ASF_REPO.split("/")[1] ?? "");
       return asfToken
-        ? this.actions(method, path.slice(`/repos/${ASF_REPO}/actions`.length), body, query)
+        ? this.actions(method, path.slice(`/repos/${ASF_REPO}/actions`.length), body, query, version)
         : { status: 403, body: { message: "Resource not accessible by integration" } };
     }
     if ((match = new RegExp(`^${repo}/issues/comments/(\\d+)$`).exec(path))) {
@@ -539,12 +547,34 @@ export class FakeGitHub {
   }
 
   /** The Actions API of ASF's own repo, as GITHUB_TOKEN sees it. */
-  private actions(method: string, path: string, body: unknown, query: URLSearchParams): Answer {
+  private actions(
+    method: string,
+    path: string,
+    body: unknown,
+    query: URLSearchParams,
+    version: string,
+  ): Answer {
     let match: RegExpExecArray | null;
     if (method === "POST" && (match = /^\/workflows\/([\w-]+\.yml)\/dispatches$/.exec(path))) {
       const { ref, inputs } = body as { ref: string; inputs: Record<string, string> };
       if (this.failStart?.(match[1] ?? "", inputs)) return { status: 500, body: { message: "Boom" } };
-      return this.startWorkflow(match[1] ?? "", ref, inputs);
+      const started = this.startWorkflow(match[1] ?? "", ref, inputs);
+      // Only API version 2026-03-10 says which run it started.
+      return started.status === 200 && (version !== "2026-03-10" || this.startsWithoutRunId)
+        ? { status: 204 }
+        : started;
+    }
+    if (method === "GET" && (match = /^\/workflows\/([\w-]+\.yml)\/runs$/.exec(path))) {
+      // Newest first, created at or after `created=>=<time>`; the newest are hidden for a while.
+      const since = Date.parse((query.get("created") ?? ">=").slice(2)) || 0;
+      const hidden = this.unlistedRuns > 0;
+      if (hidden) this.unlistedRuns--;
+      const workflow_runs = [...this.workflowRuns]
+        .reverse()
+        .filter((run) => run.workflow === match?.[1] && Date.parse(run.createdAt) >= since)
+        .slice(hidden ? 1 : 0)
+        .map((run) => ({ id: run.id, display_title: run.title }));
+      return { status: 200, body: { total_count: workflow_runs.length, workflow_runs } };
     }
     if (method === "GET" && path === "/runs") {
       // Newest first, filtered by `status`, `per_page` (30 by default, at most 100) to a page.
@@ -618,6 +648,7 @@ export class FakeGitHub {
       group,
       cancelInProgress: cancel,
       status: "queued",
+      createdAt: this.now(),
       conclusion: null,
     };
     const others = group

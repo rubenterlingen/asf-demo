@@ -1,7 +1,7 @@
 name: Implement
 
 # Started by the router (#3) on `agent:implement`, or by hand: turns a ticket into a PR.
-run-name: implement · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }}
+run-name: implement · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }} · comment ${{ inputs.working-comment }}
 
 on:
   workflow_dispatch:
@@ -35,7 +35,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      # No token in .git/config: the agent runs in this workspace, and the job's token may start
+      # and cancel asf-demo's runs.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./runner/action
         with:
           task: implement
