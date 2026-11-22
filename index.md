@@ -33,6 +33,7 @@ Memory of the chief-of-staff session for ASF (`rubenterlingen/asf-demo`). Every 
 - [decision-status-comment](decision-status-comment.md): the agent's voice, at the bottom, no run link. Superseded by [decision-intro-comment](decision-intro-comment.md).
 - [decision-intro-comment](decision-intro-comment.md): intro comment, 👀 while working, a reply per run.
 - [decision-retro-per-pr](decision-retro-per-pr.md): retro per closed PR (#7), no demos in ASF (#8 closed).
+- [decision-speed-routing](decision-speed-routing.md): route in the receiver, Redis lock, no 👀 (#39, #40).
 
 ## Traps
 - [traps-github](traps-github.md): GitHub behaviours that cost us time.
