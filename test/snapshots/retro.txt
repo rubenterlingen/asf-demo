@@ -57,4 +57,4 @@ asf-demo[bot] reviewed (COMMENT):
   > src/fetch.ts:10: **1 · Standards**: `data` says nothing; name it `pages`.
 
 asf-demo[bot]:
-  I opened #12 with 2 proposals.
+  I filed #12, #13 and #14, and opened #15 for #12 and #13.

@@ -432,6 +432,23 @@ test("a ticket created with only agent starts only triage", async () => {
   assert.deepEqual(started(), [`triage · ${REPO}#7 · queued`]);
 });
 
+test("agent the App adds starts no triage: a retro ticket waits for a person's comment or label", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent", "retro");
+
+  const byApp = await world.route({
+    number: 7,
+    event: "issues",
+    action: "labeled",
+    label: "agent",
+    actor: BOT_LOGIN,
+  });
+  const comment = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Go ahead.").id });
+
+  assert.match(byApp.output, /Ignored: no route for issues labeled on .*#7/);
+  assert.deepEqual(started(), [`comment-response · ${REPO}#7 · queued`]);
+  assert.match(comment.output, /Started comment-response/);
+});
+
 test("agent on a PR without agent:review starts triage", async () => {
   world.branch("agent/7");
   world.gh.addSubject(8, "pr", "agent/7").labels.push("agent");

@@ -88,11 +88,11 @@ A task whose newer run replaces the one in progress: new human input restarts it
 Looking back at agent sessions or PRs to turn recurring mistakes and review comments into coding rules, glossary terms or automated checks, so each comment is made only once. Done by hand, per closed PR by the retro task, or weekly.
 _Avoid_: retrospective, post-mortem
 
-**Retro PR**:
-The PR a retro opens in the target repo with its proposals for that repo, most important first. It never gets a retro of its own.
-
 **Retro ticket**:
-A ticket in ASF's own repo with a retro's proposal for the factory. Later retros that find the same thing add a link to it, so how often it comes up shows how much it matters.
+A ticket a retro files with one proposal: in the target repo for a change there, in ASF's own repo for the factory. Later retros that find the same thing add a link to it, so how often it comes up shows how much it matters.
+
+**Retro PR**:
+The PR a retro opens with the changes it could make itself; it closes their retro tickets. It never gets a retro of its own.
 
 ### People
 

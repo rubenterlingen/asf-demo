@@ -17,6 +17,8 @@ export type Route = {
     lacksLabels?: string[];
     /** Matches human input: a comment, review or edit by someone who directs the factory. */
     input?: true;
+    /** Matches an event a person caused, not the App. */
+    human?: true;
   };
   task: TaskName;
 };
@@ -41,11 +43,13 @@ export const ROUTES: Route[] = [
     task: "review",
   },
   // `agent` on a ticket or PR that has a task label starts nothing: that label's task is the one at work.
+  // Nor does `agent` the App adds, as on a retro ticket: the factory waits for a person there.
   {
     when: {
       action: "labeled",
       label: "agent",
       lacksLabels: ["agent:plan", "agent:implement", "agent:review"],
+      human: true,
     },
     task: "triage",
   },

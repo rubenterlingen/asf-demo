@@ -145,7 +145,7 @@ export async function route(event: Event, router: RouterContext, hold: Hold = NO
     }
     task = takers[0]?.task;
   }
-  task ??= ROUTES.find((r) => matches(r.when, event, view, input))?.task;
+  task ??= ROUTES.find((r) => matches(r.when, event, view, input, fromApp))?.task;
   if (!task) return ended(`Ignored: no route for ${event.event} ${event.action ?? ""} on ${where}.`);
   // A task that looks back on a closed PR runs once per PR, and only when something went wrong
   // there: the chain guard and needs-human never hold it back.
@@ -356,8 +356,11 @@ const isFactorySubject = (view: SubjectView): boolean =>
 
 /** The task that looks back on the closed PR the event is about, which it starts or retries. */
 function afterCloseTask(event: Event, view: SubjectView): TaskName | undefined {
+  // The after-close routes ask for no input and no person, so neither flag changes what matches.
   const task =
-    event.event === "retry" ? event.task : ROUTES.find((r) => matches(r.when, event, view, false))?.task;
+    event.event === "retry"
+      ? event.task
+      : ROUTES.find((r) => matches(r.when, event, view, false, false))?.task;
   return task && isTask(task) && afterCloseOf(task) ? task : undefined;
 }
 
@@ -366,6 +369,7 @@ function matches(
   event: Event,
   view: SubjectView,
   input: boolean,
+  fromApp: boolean,
 ): boolean {
   return (
     (when.event === undefined || when.event === event.event) &&
@@ -375,7 +379,8 @@ function matches(
     (when.open === undefined || when.open === view.open) &&
     (when.hasLabel === undefined || view.labels.includes(when.hasLabel)) &&
     !when.lacksLabels?.some((label) => view.labels.includes(label)) &&
-    (when.input === undefined || input)
+    (when.input === undefined || input) &&
+    (when.human === undefined || !fromApp)
   );
 }
 
