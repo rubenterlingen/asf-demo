@@ -20,3 +20,9 @@ Grilled with Ruben on 2026-11-21; the plan is in asf-demo#7's body.
 - Findings = changes requested or inline comments ("LGTM" isn't one); "Update branch" merges aren't a push after review.
 - **`needs-human` means stuck:** only the chain guard adds it, human input/push removes it; prompts stop adding it on questions and removing it in handoffs. Pause comment on PRs: "Reply or push to continue."
 - **Implement has no readiness check** (Ruben: `agent` triage decides; `agent:implement` alone is quick prototyping, good for demos). `planned` = information only.
+
+## Round 3 (2026-11-22): retro tickets in the target (#42, PR #43)
+- Every target proposal → a retro ticket with `agent` + `retro` (label created with `--force` if missing); one retro PR closes the tickets the retro could make itself; workflow changes go in their ticket.
+- `agent` added by the App starts no triage (route `human: true`): a retro ticket waits for a person's comment or task label. Ruben wanted `agent` so comments are picked up.
+- Reply: "I filed #a, #b and #c, and opened #N for #a and #b." Glossary: Retro ticket covers both places.
+- Upstash: kept our fetch client (Node-only rule for end step and receiver); added the SDK's retry defaults (5 × e^n·50 ms) in 802b034.
