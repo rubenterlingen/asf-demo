@@ -1,7 +1,7 @@
 name: Implement
 
 # Started by the router (#3) on `agent:implement`, or by hand: turns a ticket into a PR.
-run-name: implement · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }}
+run-name: implement · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }} · comment ${{ inputs.working-comment }}
 
 on:
   workflow_dispatch:
@@ -16,6 +16,10 @@ on:
         description: Which try of the task this is; a failed run's cleanup starts the next.
         required: false
         default: "1"
+      working-comment:
+        description: The ID of the working comment the router posted for the run; empty when started by hand.
+        required: false
+        default: ""
 
 # The work group; not interruptible, as lib/tasks.ts says.
 concurrency:
@@ -23,15 +27,19 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  actions: read # the cleanup looks for a newer run on the subject
-  contents: write # the input-pending and retry repository_dispatches
+  actions: write # the cleanup reads the runs on the subject, and routes its input-pending and retry
+  contents: read
 
 jobs:
   implement:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      # No token in .git/config: the agent runs in this workspace, and the job's token may start
+      # and cancel asf-demo's runs.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./runner/action
         with:
           task: implement
@@ -40,10 +48,13 @@ jobs:
           repo: ${{ inputs.repo }}
           number: ${{ inputs.number }}
           try: ${{ inputs.try }}
+          working-comment: ${{ inputs.working-comment }}
           agent-minutes: 27
           interruptible: false
           app-client-id: ${{ vars.ASF_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.ASF_APP_PRIVATE_KEY }}
+          redis-url: ${{ secrets.KV_REST_API_URL }}
+          redis-token: ${{ secrets.KV_REST_API_TOKEN }}
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           agent: ${{ vars.ASF_AGENT || 'claude' }}
           copilot-model: ${{ vars.ASF_COPILOT_MODEL }}

@@ -10,7 +10,7 @@ import { zip } from "./zip.ts";
 
 export const CLIENT_ID = "Iv23liFakeClientId";
 export const INSTALLATION_ID = 77;
-export const DISPATCH_TOKEN = "dispatch-token";
+export const ACTIONS_TOKEN = "actions-token";
 /** The repo ASF runs in, where its workflows run. */
 export const ASF_REPO = "rubenterlingen/asf-demo";
 const WORKFLOWS = resolve(import.meta.dirname, "../../.github/workflows");
@@ -101,8 +101,6 @@ export type Subject = {
 /** The fake's answer to one call: JSON, or `raw` bytes such as an artifact's zip. */
 type Answer = { status: number; body?: unknown; raw?: Buffer };
 
-export type Dispatch = { repo: string; event_type: string; client_payload: Record<string, unknown> };
-
 /** A run of one of ASF's workflows, started with workflow_dispatch. */
 export type WorkflowRun = {
   id: number;
@@ -116,6 +114,8 @@ export type WorkflowRun = {
   group: string;
   cancelInProgress: boolean;
   status: "queued" | "pending" | "in_progress" | "completed";
+  /** When the run was created, by the fake's clock. */
+  createdAt: string;
   conclusion: "cancelled" | null;
 };
 
@@ -125,8 +125,7 @@ export class FakeGitHub {
   readonly roles = new Map<string, string>();
   /** Author associations per login, as GraphQL's authorAssociation reports them: NONE by default. */
   readonly associations = new Map<string, string>();
-  readonly dispatches: Dispatch[] = [];
-  /** The writes made, in order, as `<what> <target>`: for checking what happened before what. */
+  /** The writes made, in order, as `<what> <target>`: comments, their edits and deletions, runs started. */
   readonly writes: string[] = [];
   /** The calls made as the App itself, with a JWT, as `<method> <path>`. */
   readonly appCalls: string[] = [];
@@ -150,14 +149,18 @@ export class FakeGitHub {
   /** Installation tokens the fake handed out; `false` once expired or revoked. */
   readonly tokens = new Map<string, boolean>();
   url = "";
-  /** Makes every 👀 fail, as when GitHub's API errors. */
-  failEyes = false;
   /** Makes every call to the Actions API fail, as when GitHub's API errors. */
   failActions = false;
   /** Makes every new comment fail, as when GitHub's API errors. */
   failNewComments = false;
-  /** Makes every dispatch of these router events fail, such as `retry` or `input-pending`. */
-  failDispatchOf: string[] = [];
+  /** Answers every workflow_dispatch with a bare 204, as without the run's ID. */
+  startsWithoutRunId = false;
+  /** Makes every listing of a workflow's runs fail. */
+  failRunListings = false;
+  /** How many listings of a workflow's runs leave out its newest run, as one GitHub hasn't listed yet. */
+  unlistedRuns = 0;
+  /** Makes the workflow_dispatches it returns true for fail, as when GitHub's API errors. */
+  failStart: ((file: string, inputs: Record<string, string>) => boolean) | undefined;
   /** Runs once, after the next subject read was answered from the state before it. */
   private afterRead: (() => Promise<void> | void) | undefined;
   private firedRead: (() => Promise<void> | void) | undefined;
@@ -230,32 +233,29 @@ export class FakeGitHub {
     return subject;
   }
 
-  comment(number: number, author: string, body: string, { eyes = false } = {}): Comment {
+  comment(number: number, author: string, body: string): Comment {
     const comment = this.newComment(
       author,
       body,
       (id) => `${this.subject(number).url}#issuecomment-${String(id)}`,
     );
-    if (eyes) comment.reactions.push({ content: "EYES", by: BOT_LOGIN });
     this.subject(number).comments.push(comment);
     return comment;
   }
 
-  review(number: number, author: string, body: string, { eyes = false } = {}): Review {
+  review(number: number, author: string, body: string): Review {
     const review: Review = {
       ...this.newComment(author, body, (id) => `${this.subject(number).url}#pullrequestreview-${String(id)}`),
       comments: [],
     };
-    if (eyes) review.reactions.push({ content: "EYES", by: BOT_LOGIN });
     this.subject(number).reviews.push(review);
     return review;
   }
 
-  editBody(number: number, editor: string, { eyes = false } = {}): void {
+  editBody(number: number, editor: string): void {
     const subject = this.subject(number);
     subject.lastEditedAt = this.now();
     subject.editor = editor;
-    if (eyes) subject.reactions.push({ content: "EYES", by: BOT_LOGIN });
   }
 
   /** `actor` adds `label` to a subject, as its timeline shows it. */
@@ -298,6 +298,7 @@ export class FakeGitHub {
       group: "",
       cancelInProgress: false,
       status,
+      createdAt: this.now(),
       conclusion: null,
     };
     this.workflowRuns.push(run);
@@ -407,8 +408,8 @@ export class FakeGitHub {
       reply = verifyJwt(credential)
         ? this.routeApp(method, path, body)
         : { status: 401, body: { message: "Bad JWT" } };
-    } else if (credential === DISPATCH_TOKEN || this.tokens.get(credential)) {
-      reply = this.route(method, path, credential, body, query);
+    } else if (credential === ACTIONS_TOKEN || this.tokens.get(credential)) {
+      reply = this.route(method, path, credential, body, query, String(req.headers["x-github-api-version"]));
     } else {
       reply = { status: 401, body: { message: "Bad credentials" } };
     }
@@ -452,8 +453,9 @@ export class FakeGitHub {
     token: string,
     body: unknown,
     query: URLSearchParams,
+    version: string,
   ): Answer {
-    const viewer = token === DISPATCH_TOKEN ? "github-actions[bot]" : BOT_LOGIN;
+    const viewer = token === ACTIONS_TOKEN ? "github-actions[bot]" : BOT_LOGIN;
     const path = decodeURIComponent(rawPath);
     const repo = `/repos/${this.repo}`;
     let match: RegExpExecArray | null;
@@ -473,22 +475,13 @@ export class FakeGitHub {
         ? { status: 200, body: { role_name: role } }
         : { status: 404, body: { message: "Not Found" } };
     }
-    if (method === "POST" && (match = /^\/repos\/([^/]+\/[^/]+)\/dispatches$/.exec(path))) {
-      const repo = match[1] ?? "";
-      const appToken = this.tokenRepos.get(token)?.includes(repo.split("/")[1] ?? "") ?? false;
-      if (token !== DISPATCH_TOKEN && !appToken) return { status: 403, body: { message: "Wrong token" } };
-      const dispatch = { repo, ...(body as Omit<Dispatch, "repo">) };
-      if (this.failDispatchOf.includes(String(dispatch.client_payload.event))) {
-        return { status: 500, body: { message: "Boom" } };
-      }
-      this.dispatches.push(dispatch);
-      this.writes.push(`dispatch ${repo}`);
-      return { status: 204 };
-    }
     if (path.startsWith(`/repos/${ASF_REPO}/actions/`)) {
       if (this.failActions) return { status: 500, body: { message: "Boom" } };
-      return token === DISPATCH_TOKEN
-        ? this.actions(method, path.slice(`/repos/${ASF_REPO}/actions`.length), body, query)
+      // The job's GITHUB_TOKEN, or an App token made for asf-demo, as the receiver's.
+      const asfToken =
+        token === ACTIONS_TOKEN || this.tokenRepos.get(token)?.includes(ASF_REPO.split("/")[1] ?? "");
+      return asfToken
+        ? this.actions(method, path.slice(`/repos/${ASF_REPO}/actions`.length), body, query, version)
         : { status: 403, body: { message: "Resource not accessible by integration" } };
     }
     if ((match = new RegExp(`^${repo}/issues/comments/(\\d+)$`).exec(path))) {
@@ -497,17 +490,20 @@ export class FakeGitHub {
       if (method === "DELETE") {
         for (const subject of this.subjects.values())
           subject.comments = subject.comments.filter((c) => c !== comment);
+        this.writes.push(`delete ${String(comment.id)}`);
         return { status: 204 };
       }
       if (method === "PATCH") {
         comment.body = (body as { body: string }).body;
         comment.updatedAt = this.now();
+        this.writes.push(`edit ${String(comment.id)}`);
       }
       return { status: 200, body: { id: comment.id, body: comment.body } };
     }
     if (method === "POST" && (match = new RegExp(`^${repo}/issues/(\\d+)/comments$`).exec(path))) {
       if (this.failNewComments) return { status: 500, body: { message: "Boom" } };
       const comment = this.comment(Number(match[1]), viewer, (body as { body: string }).body);
+      this.writes.push(`comment ${String(comment.id)}`);
       return { status: 201, body: { id: comment.id, body: comment.body } };
     }
     if (method === "GET" && path === `${repo}/activity`) {
@@ -553,11 +549,35 @@ export class FakeGitHub {
   }
 
   /** The Actions API of ASF's own repo, as GITHUB_TOKEN sees it. */
-  private actions(method: string, path: string, body: unknown, query: URLSearchParams): Answer {
+  private actions(
+    method: string,
+    path: string,
+    body: unknown,
+    query: URLSearchParams,
+    version: string,
+  ): Answer {
     let match: RegExpExecArray | null;
     if (method === "POST" && (match = /^\/workflows\/([\w-]+\.yml)\/dispatches$/.exec(path))) {
       const { ref, inputs } = body as { ref: string; inputs: Record<string, string> };
-      return this.startWorkflow(match[1] ?? "", ref, inputs);
+      if (this.failStart?.(match[1] ?? "", inputs)) return { status: 500, body: { message: "Boom" } };
+      const started = this.startWorkflow(match[1] ?? "", ref, inputs);
+      // Only API version 2026-03-10 says which run it started.
+      return started.status === 200 && (version !== "2026-03-10" || this.startsWithoutRunId)
+        ? { status: 204 }
+        : started;
+    }
+    if (method === "GET" && (match = /^\/workflows\/([\w-]+\.yml)\/runs$/.exec(path))) {
+      if (this.failRunListings) return { status: 500, body: { message: "Boom" } };
+      // Newest first, created at or after `created=>=<time>`; the newest are hidden for a while.
+      const since = Date.parse((query.get("created") ?? ">=").slice(2)) || 0;
+      const hidden = this.unlistedRuns > 0;
+      if (hidden) this.unlistedRuns--;
+      const workflow_runs = [...this.workflowRuns]
+        .reverse()
+        .filter((run) => run.workflow === match?.[1] && Date.parse(run.createdAt) >= since)
+        .slice(hidden ? 1 : 0)
+        .map((run) => ({ id: run.id, display_title: run.title }));
+      return { status: 200, body: { total_count: workflow_runs.length, workflow_runs } };
     }
     if (method === "GET" && path === "/runs") {
       // Newest first, filtered by `status`, `per_page` (30 by default, at most 100) to a page.
@@ -609,6 +629,12 @@ export class FakeGitHub {
     if (!/^ {2}workflow_dispatch:/m.test(yaml)) {
       return { status: 422, body: { message: "Workflow does not have 'workflow_dispatch' trigger" } };
     }
+    // GitHub refuses an input the workflow doesn't declare.
+    const declared = new Set([...yaml.matchAll(/^ {6}([\w-]+):$/gm)].map((m) => m[1]));
+    const unexpected = Object.keys(inputs).filter((name) => !declared.has(name));
+    if (unexpected.length) {
+      return { status: 422, body: { message: `Unexpected inputs provided: ${JSON.stringify(unexpected)}` } };
+    }
     const fill = (text: string) =>
       text.replace(/\$\{\{\s*inputs\.([\w-]+)\s*\}\}/g, (_, name: string) => inputs[name] ?? "");
     const title = fill(/^run-name: (.+)$/m.exec(yaml)?.[1] ?? file);
@@ -625,6 +651,7 @@ export class FakeGitHub {
       group,
       cancelInProgress: cancel,
       status: "queued",
+      createdAt: this.now(),
       conclusion: null,
     };
     const others = group
@@ -635,7 +662,9 @@ export class FakeGitHub {
       else run.status = "pending";
     }
     this.workflowRuns.push(run);
-    return { status: 204 };
+    this.writes.push(`start ${file}`);
+    const url = `https://api.github.com/repos/${ASF_REPO}/actions/runs/${String(run.id)}`;
+    return { status: 200, body: { workflow_run_id: run.id, run_url: url, html_url: url } };
   }
 
   /** The artifacts uploaded so far, by name; an artifact's ID is its place in this list, from 1. */
@@ -701,7 +730,6 @@ export class FakeGitHub {
         };
       }
       case "AsfAddEyes": {
-        if (this.failEyes) return { errors: [{ message: "Something went wrong" }] };
         const target = this.findReactable(variables.id as string);
         if (!target) return { errors: [{ message: `Could not resolve '${String(variables.id)}'` }] };
         if (!target.reactions.some((r) => r.content === "EYES" && r.by === viewer)) {

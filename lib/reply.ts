@@ -33,8 +33,25 @@ export const replyTag = ({ run, startedAt, mark, task, tries }: Tag): string =>
 /** The hidden line that ends the chain guard's pause: it isn't a run's reply. */
 export const PAUSE_TAG = "<!-- asf-paused -->";
 
-/** The hidden line that ends a run's working comment: it isn't a reply. */
+/**
+ * The hidden line that ends a working comment, naming the run that owns it (lib/runs.ts
+ * ownerName): it isn't a reply. A subject has one per run at work, and a run that replaces
+ * another, or tries again, takes over its comment.
+ */
 export const workingTag = (run: string): string => `<!-- asf-working ${run} -->`;
+
+/** The owner of a working comment whose run Actions hasn't named yet: no run ID looks like it. */
+export const UNCLAIMED = "(unclaimed)";
+
+/** What a run's working comment adds when new input waits for the run to end. */
+export const WAITS_LINE = "Then I'll read your new comment.";
+
+/**
+ * A working comment's body: what the factory is doing (lib/tasks.ts workingText), with WAITS_LINE
+ * when input `waits` for the run, and the run that owns it.
+ */
+export const workingBody = (text: string, run: string, { waits = false } = {}): string =>
+  `${text}${waits ? ` ${WAITS_LINE}` : ""}\n\n${workingTag(run)}`;
 
 /** Only the line at the very end of a body is its tag: one quoted or pasted above it isn't. */
 const TAIL = new RegExp(
@@ -93,11 +110,16 @@ export const hasDone = ({ replies }: History, task: string): boolean =>
 export const hasReplied = (history: History, run: string): boolean =>
   tagsIn(history).some((tag) => tag.run === run);
 
-/** The App's working comments: the comment's ID and the run that posted it. */
-export const workingComments = ({ replies }: History): { commentId: number; run: string }[] =>
-  replies.flatMap(({ body, commentId }) => {
+/** A working comment: its ID, the owner its tag names, and when it was posted. */
+export type WorkingComment = { commentId: number; run: string; createdAt: string };
+
+/** The App's working comments. */
+export const workingComments = ({ replies }: History): WorkingComment[] =>
+  replies.flatMap(({ body, commentId, createdAt }) => {
     const ending = readTag(body);
-    return ending.kind === "working" && commentId !== undefined ? [{ commentId, run: ending.run }] : [];
+    return ending.kind === "working" && commentId !== undefined
+      ? [{ commentId, run: ending.run, createdAt }]
+      : [];
   });
 
 /**

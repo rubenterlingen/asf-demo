@@ -18,7 +18,11 @@ inputs:
     required: true
   app_private_key:
     required: true
-  dispatch_token:
+  actions_token:
+    required: true
+  redis_url:
+    required: true
+  redis_token:
     required: true
 
 runs:

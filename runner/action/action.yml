@@ -1,7 +1,8 @@
 name: ASF run
 description: >
   Runs one ASF task on a ticket or PR in a target repo. The calling workflow checks out asf-demo
-  at the workspace root first, and grants `contents: write` for the input-pending dispatch.
+  at the workspace root first, and grants `actions: write`: the cleanup routes the run's
+  input-pending and retry, which starts and cancels runs.
   All logic lives in runner/bin/begin.ts, runner/run.ts and runner/bin/end.ts; this file only wires them up.
   runner/bin/begin.ts exports GH_TOKEN, the App's installation token, for the agent, and for a
   retro ASF_TICKETS_TOKEN, which can only write asf-demo's issues: its retro tickets.
@@ -46,6 +47,9 @@ inputs:
   try:
     description: Which try of the task this run is; the cleanup of a failed run starts the next.
     default: "1"
+  working-comment:
+    description: The ID of the working comment the router posted or handed over for the run; empty for one started by hand.
+    default: ""
   repo:
     description: The target repo, as owner/name.
     required: true
@@ -63,6 +67,12 @@ inputs:
     required: true
   claude-code-oauth-token:
     required: true
+  redis-url:
+    description: Upstash Redis's REST URL, where the cleanup takes the subject's lock to route.
+    required: true
+  redis-token:
+    description: Upstash Redis's REST token.
+    required: true
 
 runs:
   using: composite
@@ -78,7 +88,9 @@ runs:
         try: ${{ inputs.try }}
         app_client_id: ${{ inputs.app-client-id }}
         app_private_key: ${{ inputs.app-private-key }}
-        dispatch_token: ${{ github.token }}
+        actions_token: ${{ github.token }}
+        redis_url: ${{ inputs.redis-url }}
+        redis_token: ${{ inputs.redis-token }}
 
     # No npm cache here: the cache below holds node_modules itself.
     - uses: actions/setup-node@v4
@@ -94,10 +106,11 @@ runs:
         ASF_NUMBER: ${{ inputs.number }}
         ASF_INTERRUPTIBLE: ${{ inputs.interruptible }}
         ASF_TRY: ${{ inputs.try }}
+        ASF_WORKING_COMMENT: ${{ inputs.working-comment }}
         ASF_APP_CLIENT_ID: ${{ inputs.app-client-id }}
         ASF_APP_PRIVATE_KEY: ${{ inputs.app-private-key }}
         # Triage reads which runs are at work beside it.
-        ASF_DISPATCH_TOKEN: ${{ github.token }}
+        ASF_ACTIONS_TOKEN: ${{ github.token }}
       run: node "$GITHUB_WORKSPACE/runner/bin/begin.ts"
 
     # node_modules per lockfile, agent and this file's install recipe: most runs restore it and skip npm ci.

@@ -1,11 +1,14 @@
 ## ruben adds agent:review
 
-PR #8 from agent/7 👀
+PR #8 from agent/7
 Labels: agent, agent:review
+
+asf-demo[bot]:
+  Reviewing…
 
 ## while review works
 
-PR #8 from agent/7 👀
+PR #8 from agent/7
 Labels: agent, agent:review
 
 asf-demo[bot]:
@@ -28,6 +31,9 @@ Labels: agent, agent:review
 asf-demo[bot] reviewed (COMMENT):
   1 finding.
   > src/fetch.ts:10: **1 · Standards**: `data` says nothing; name it `pages`.
+
+asf-demo[bot]:
+  Thinking…
 
 ## while retro works
 

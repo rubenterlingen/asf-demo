@@ -8,13 +8,12 @@ export type Input = {
   url: string;
   createdAt: string;
   updatedAt: string;
-  eyes: boolean;
 };
 
 /** All human input on a subject as it is now. */
 export type Snapshot = {
   /** The subject itself; `humanEdit` is false when its last editor wasn't a human. */
-  subject: { nodeId: string; url: string; editedAt: string | null; humanEdit: boolean; eyes: boolean };
+  subject: { nodeId: string; url: string; editedAt: string | null; humanEdit: boolean };
   comments: Input[];
   reviews: Input[];
   reviewComments: Input[];
@@ -39,15 +38,14 @@ type Item = {
   /** Null for the body edit, which is always an edit. */
   createdAt: string | null;
   updatedAt: string;
-  eyes: boolean;
 };
 
 function items(now: Snapshot): Item[] {
   const list: Item[] = [];
   const { subject } = now;
   if (subject.humanEdit && subject.editedAt) {
-    const { nodeId, url, eyes } = subject;
-    list.push({ key: "body", kind: "body", nodeId, url, createdAt: null, updatedAt: subject.editedAt, eyes });
+    const { nodeId, url } = subject;
+    list.push({ key: "body", kind: "body", nodeId, url, createdAt: null, updatedAt: subject.editedAt });
   }
   for (const kind of INPUT_KINDS) {
     for (const input of now[kind])
@@ -60,34 +58,17 @@ function items(now: Snapshot): Item[] {
 const stamps = (seen: Snapshot): Map<string, string> =>
   new Map(items(seen).map((item) => [item.key, item.updatedAt]));
 
-/**
- * The human input last changed at or after `cutoff` (a time in ms; none means all of it), with the
- * node IDs of what has no 👀 of the App's yet. Only 👀 counts: a 🚀 from older runs is on input
- * they handled.
- */
-function changedAtOrAfter(
-  cutoff: number | undefined,
-  now: Snapshot,
-): { changes: Change[]; withoutEyes: string[] } {
-  const since = (time: string) => cutoff === undefined || Date.parse(time) >= cutoff;
-  const changed = items(now).filter((item) => since(item.updatedAt));
-  return {
-    changes: changed.map((item) => ({
+/** The input no reply has handled yet: changed at or after `handled` (in ms; none means all of it). */
+export function changesSince(handled: number | undefined, now: Snapshot): Change[] {
+  const since = (time: string) => handled === undefined || Date.parse(time) >= handled;
+  return items(now)
+    .filter((item) => since(item.updatedAt))
+    .map((item) => ({
       kind: item.kind,
       state: item.createdAt !== null && since(item.createdAt) ? "new" : "edited",
       where: item.url,
-    })),
-    withoutEyes: changed.filter((item) => !item.eyes).map((item) => item.nodeId),
-  };
+    }));
 }
-
-/** The input no reply has handled yet: changed at or after `handled`. */
-export const changesSince = (handled: number | undefined, now: Snapshot): Change[] =>
-  changedAtOrAfter(handled, now).changes;
-
-/** The node IDs of the input no reply has handled yet that has no 👀. */
-export const unacknowledged = (handled: number | undefined, now: Snapshot): string[] =>
-  changedAtOrAfter(handled, now).withoutEyes;
 
 /** When a human last gave input that is still there, in ms; undefined when there is none. */
 export function lastInputAt(now: Snapshot): number | undefined {
@@ -99,21 +80,6 @@ export function lastInputAt(now: Snapshot): number | undefined {
 export function hasNewInput(seen: Snapshot, now: Snapshot): boolean {
   const before = stamps(seen);
   return items(now).some((item) => before.get(item.key) !== item.updatedAt);
-}
-
-/**
- * The node IDs of what has the App's 👀 and hasn't changed since `seen`: the input a run saw at its
- * start, and the subject unless a human edited it since.
- */
-export function eyesOnSeen(seen: Snapshot, now: Snapshot): string[] {
-  const before = stamps(seen);
-  const unchanged = (item: Item) => before.get(item.key) === item.updatedAt;
-  const all = items(now);
-  const body = all.find((item) => item.key === "body");
-  const nodeIds: string[] = [];
-  if (now.subject.eyes && (!body || unchanged(body))) nodeIds.push(now.subject.nodeId);
-  for (const item of all) if (item !== body && item.eyes && unchanged(item)) nodeIds.push(item.nodeId);
-  return nodeIds;
 }
 
 /** The changes as a Markdown list, for a task's prompt. */

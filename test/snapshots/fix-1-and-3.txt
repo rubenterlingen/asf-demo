@@ -1,11 +1,14 @@
 ## ruben adds agent:review
 
-PR #8 from agent/7 👀
+PR #8 from agent/7
 Labels: agent, agent:review
+
+asf-demo[bot]:
+  Reviewing…
 
 ## while review works
 
-PR #8 from agent/7 👀
+PR #8 from agent/7
 Labels: agent, agent:review
 
 asf-demo[bot]:
@@ -35,7 +38,9 @@ asf-demo[bot] reviewed (COMMENT):
 
 ruben:
   Fix 1 and 3.
-  👀
+
+asf-demo[bot]:
+  Thinking…
 
 ## while comment-response works
 
@@ -50,7 +55,6 @@ asf-demo[bot] reviewed (COMMENT):
 
 ruben:
   Fix 1 and 3.
-  👀
 
 asf-demo[bot]:
   Thinking…

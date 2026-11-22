@@ -2,8 +2,9 @@
 // It creates its own token, because the run's may have expired by now.
 import { existsSync, readFileSync } from "node:fs";
 import { logArtifact, uploadLog } from "../../lib/artifacts.ts";
-import { connectAsf, connectFromEnv, readRun, stepFiles } from "../../lib/env.ts";
+import { connectAsf, connectFromEnv, readRun, required, routeRetryDelays, stepFiles } from "../../lib/env.ts";
 import { end, runName, type Result } from "../../lib/base.ts";
+import { redisFromEnv } from "../../lib/lock.ts";
 
 const run = readRun();
 const { stateFile, resultFile, logFile } = stepFiles();
@@ -17,13 +18,15 @@ try {
 
 try {
   const { gh, login } = await connectFromEnv(run);
-  // GITHUB_TOKEN: it reads asf-demo's runs, and a repository_dispatch it sends still starts workflows.
+  // GITHUB_TOKEN: it reads asf-demo's runs, and the runs it starts with workflow_dispatch still run.
   const asf = connectAsf();
   errors.push(
     ...(await end(run, {
       gh,
       asf,
-      dispatch: (payload) => asf.gh.dispatch(asf.repo, "asf", payload),
+      router: { target: gh, asf, ref: required("GITHUB_REF"), appLogin: login },
+      redis: redisFromEnv(),
+      routeRetryDelaysMs: routeRetryDelays(),
       appLogin: login,
       stateFile,
       result: existsSync(resultFile) ? (readFileSync(resultFile, "utf8") as Result) : undefined,

@@ -1,5 +1,6 @@
-// A world to run ASF jobs in: a fake GitHub, a target repo as a bare git repo on disk, a fake
-// Claude on PATH, and a fresh runner per job. A job runs the same three commands the action runs.
+// A world to run ASF jobs in: a fake GitHub, a fake Redis for the subjects' locks, a target repo
+// as a bare git repo on disk, a fake Claude on PATH, and a fresh runner per job. A job runs the
+// same three commands the action runs.
 import { execFileSync, spawn } from "node:child_process";
 import {
   chmodSync,
@@ -13,8 +14,14 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { APP_KEYS, ASF_REPO, CLIENT_ID, DISPATCH_TOKEN, FakeGitHub } from "./fake-github.ts";
+import { APP_KEYS, ASF_REPO, CLIENT_ID, ACTIONS_TOKEN, FakeGitHub } from "./fake-github.ts";
+import { FakeRedis, REDIS_TOKEN } from "./fake-redis.ts";
 import type { AgentName } from "../../lib/agent.ts";
+import { parseEvent } from "../../lib/event.ts";
+import { connectAsApp } from "../../lib/github.ts";
+import type { ReceiverConfig } from "../../lib/receiver.ts";
+import { routeEvent } from "../../lib/router.ts";
+import { parseRepo } from "../../lib/subject.ts";
 import type { Scenario } from "./fake-claude.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
@@ -22,7 +29,7 @@ export const REPO = "rubenterlingen/portfolio";
 
 export type Exit = { code: number | null; output: string };
 
-/** The client_payload the router receives. */
+/** The event the router receives, as JSON. */
 export type Payload = {
   repo: string;
   number: number;
@@ -57,6 +64,8 @@ export type JobOptions = {
   uninstalled?: boolean;
   /** Which try of its task the run is, as a retry's workflow input says (default 1). */
   try?: number;
+  /** The working comment the router handed the run, as its workflow input says; none by default. */
+  workingComment?: number;
   /** The agent's own time limit, in minutes: a fraction for a test. */
   agentMinutes?: number;
   /** When the job started, in ms, as its first step records it; by default when run.ts starts. */
@@ -80,6 +89,7 @@ function readWorkflow(name: string): Partial<JobOptions> & { promptFile: string 
 
 export class World {
   readonly gh = new FakeGitHub(REPO);
+  readonly redis = new FakeRedis();
   readonly dir = mkdtempSync(join(tmpdir(), "asf-test-"));
   readonly origin = join(this.dir, "git", `${REPO}.git`);
   private runs = 0;
@@ -87,6 +97,7 @@ export class World {
   static async create(): Promise<World> {
     const world = new World();
     await world.gh.start();
+    await world.redis.start();
     world.gh.artifactDir = world.artifacts;
     world.seedOrigin();
     world.installFakeClaude();
@@ -95,6 +106,7 @@ export class World {
 
   async dispose(): Promise<void> {
     await this.gh.stop();
+    await this.redis.stop();
     rmSync(this.dir, { recursive: true, force: true });
   }
 
@@ -118,8 +130,24 @@ export class World {
     }
   }
 
-  /** Runs the router on one event, as dispatch.yml does. `payload` overrides the defaults. */
-  route(payload: Partial<Payload> & { number: number }): Promise<Exit> {
+  /** The webhook receiver's config, against the fakes, with webhook secret `secret`. */
+  receiverConfig(secret: string): ReceiverConfig {
+    return {
+      secret,
+      clientId: CLIENT_ID,
+      privateKey: APP_KEYS.privateKey,
+      asfRepo: ASF_REPO,
+      ref: "main",
+      apiUrl: this.gh.url,
+      redis: { url: this.redis.url, token: REDIS_TOKEN },
+    };
+  }
+
+  /**
+   * Routes one event in process under its subject's lock, as the receiver and a run's end do.
+   * `payload` overrides the defaults. The exit is 1 when routing threw.
+   */
+  async route(payload: Partial<Payload> & { number: number }): Promise<Exit> {
     const event: Payload = {
       repo: REPO,
       kind: this.gh.subjects.get(payload.number)?.kind ?? "ticket",
@@ -131,17 +159,22 @@ export class World {
       review_id: null,
       ...payload,
     };
-    return spawnNode("runner/bin/route.ts", {
-      PATH: process.env.PATH,
-      NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE,
-      GITHUB_API_URL: this.gh.url,
-      GITHUB_REPOSITORY: ASF_REPO,
-      GITHUB_REF: "refs/heads/main",
-      ASF_EVENT: JSON.stringify(event),
-      ASF_APP_CLIENT_ID: CLIENT_ID,
-      ASF_APP_PRIVATE_KEY: APP_KEYS.privateKey,
-      ASF_DISPATCH_TOKEN: DISPATCH_TOKEN,
-    });
+    const credentials = { apiUrl: this.gh.url, clientId: CLIENT_ID, privateKey: APP_KEYS.privateKey };
+    try {
+      const parsed = parseEvent(JSON.stringify(event));
+      const target = await connectAsApp({ ...credentials, repo: parsed.subject.repo });
+      const asf = await connectAsApp({ ...credentials, repo: parseRepo(ASF_REPO) });
+      const router = {
+        target: target.gh,
+        asf: { gh: asf.gh, repo: ASF_REPO },
+        ref: "main",
+        appLogin: target.login,
+      };
+      const config = this.receiverConfig("");
+      return { code: 0, output: `${(await routeEvent(parsed, router, config.redis, [])).line}\n` };
+    } catch (error) {
+      return { code: 1, output: `${String(error)}\n` };
+    }
   }
 
   /** Starts a job on a fresh runner. Each command is run when the returned job asks for it. */
@@ -335,6 +368,7 @@ export class Job {
       GITHUB_REPOSITORY: "rubenterlingen/asf-demo",
       GITHUB_RUN_ID: this.runId,
       GITHUB_RUN_ATTEMPT: String(this.options.attempt ?? 1),
+      GITHUB_REF: "refs/heads/main",
       ASF_TASK: this.options.task ?? "implement",
       ASF_REPO: REPO,
       ASF_NUMBER: String(this.options.number),
@@ -344,9 +378,14 @@ export class Job {
       ASF_MODEL: "claude-opus-5-5",
       ASF_MAX_ITERATIONS: String(this.options.maxIterations ?? 3),
       ASF_TRY: this.options.try === undefined ? "" : String(this.options.try),
+      ASF_WORKING_COMMENT:
+        this.options.workingComment === undefined ? "" : String(this.options.workingComment),
+      KV_REST_API_URL: this.world.redis.url,
+      KV_REST_API_TOKEN: REDIS_TOKEN,
+      ASF_ROUTE_RETRY_MS: "50,50",
       ASF_AGENT_MINUTES: this.options.agentMinutes === undefined ? "" : String(this.options.agentMinutes),
       ASF_JOB_STARTED: this.options.jobStartedAt === undefined ? "" : String(this.options.jobStartedAt),
-      ASF_DISPATCH_TOKEN: DISPATCH_TOKEN,
+      ASF_ACTIONS_TOKEN: ACTIONS_TOKEN,
       ASF_PROMPT_FILE: this.promptFile,
       ASF_PROMPT_ARGS: JSON.stringify(this.options.promptArgs ?? { EXTRA: "-" }),
       ASF_ARTIFACT_DIR: this.artifacts,

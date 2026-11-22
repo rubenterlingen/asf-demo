@@ -3,7 +3,7 @@ name: Retro
 # Started by the router (#7) when a PR closes after something went wrong on it, or on
 # `agent:retro` on a closed PR, or by hand: turns what went wrong into proposals, a retro PR in
 # the target repo and retro tickets here.
-run-name: retro · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }}
+run-name: retro · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }} · comment ${{ inputs.working-comment }}
 
 on:
   workflow_dispatch:
@@ -18,6 +18,10 @@ on:
         description: Which try of the task this is; a failed run's cleanup starts the next.
         required: false
         default: "1"
+      working-comment:
+        description: The ID of the working comment the router posted for the run; empty when started by hand.
+        required: false
+        default: ""
 
 # The retro group; not interruptible, as lib/tasks.ts says.
 concurrency:
@@ -25,15 +29,19 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  actions: read # the Sandcastle logs of the runs on the PR, and the cleanup's look for a newer run
-  contents: write # the input-pending and retry repository_dispatches
+  actions: write # the Sandcastle logs of the runs on the PR; the cleanup reads the runs, and routes its retry
+  contents: read
 
 jobs:
   retro:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      # No token in .git/config: the agent runs in this workspace, and the job's token may start
+      # and cancel asf-demo's runs.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./runner/action
         with:
           task: retro
@@ -42,10 +50,13 @@ jobs:
           repo: ${{ inputs.repo }}
           number: ${{ inputs.number }}
           try: ${{ inputs.try }}
+          working-comment: ${{ inputs.working-comment }}
           agent-minutes: 27
           interruptible: false
           app-client-id: ${{ vars.ASF_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.ASF_APP_PRIVATE_KEY }}
+          redis-url: ${{ secrets.KV_REST_API_URL }}
+          redis-token: ${{ secrets.KV_REST_API_TOKEN }}
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           agent: ${{ vars.ASF_AGENT || 'claude' }}
           copilot-model: ${{ vars.ASF_COPILOT_MODEL }}

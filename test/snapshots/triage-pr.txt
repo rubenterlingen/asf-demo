@@ -1,14 +1,6 @@
 ## ruben adds agent
 
-PR #8 from agent/7 👀
-Labels: agent
-
-ruben:
-  Why a new module?
-
-## while triage works
-
-PR #8 from agent/7 👀
+PR #8 from agent/7
 Labels: agent
 
 ruben:
@@ -16,6 +8,34 @@ ruben:
 
 asf-demo[bot]:
   Thinking…
+
+## while triage works
+
+PR #8 from agent/7
+Labels: agent
+
+ruben:
+  Why a new module?
+
+asf-demo[bot]:
+  Thinking…
+
+## while comment-response works
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+ruben:
+  Why a new module?
+
+asf-demo[bot]:
+  I'll answer the open comments: one asks why. I'll review this PR: no review covers its commits.
+
+asf-demo[bot]:
+  Thinking…
+
+asf-demo[bot]:
+  Reviewing…
 
 ## while review works
 
@@ -31,23 +51,8 @@ asf-demo[bot]:
 asf-demo[bot]:
   Reviewing…
 
-## while comment-response works
-
-PR #8 from agent/7
-Labels: agent, agent:review
-
-ruben:
-  Why a new module?
-
 asf-demo[bot]:
-  I'll answer the open comments: one asks why. I'll review this PR: no review covers its commits.
-
-asf-demo[bot] reviewed (COMMENT):
-  1 Standards finding.
-  > src/fetch.ts:10: **1 · Standards**: `data` says nothing; name it `pages`.
-
-asf-demo[bot]:
-  Thinking…
+  It keeps the parser apart from the client.
 
 ## when the runs are over
 
@@ -60,9 +65,9 @@ ruben:
 asf-demo[bot]:
   I'll answer the open comments: one asks why. I'll review this PR: no review covers its commits.
 
+asf-demo[bot]:
+  It keeps the parser apart from the client.
+
 asf-demo[bot] reviewed (COMMENT):
   1 Standards finding.
   > src/fetch.ts:10: **1 · Standards**: `data` says nothing; name it `pages`.
-
-asf-demo[bot]:
-  It keeps the parser apart from the client.

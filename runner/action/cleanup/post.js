@@ -11,7 +11,9 @@ const env = {
   ASF_TRY: input("try"),
   ASF_APP_CLIENT_ID: input("app_client_id"),
   ASF_APP_PRIVATE_KEY: input("app_private_key"),
-  ASF_DISPATCH_TOKEN: input("dispatch_token"),
+  ASF_ACTIONS_TOKEN: input("actions_token"),
+  KV_REST_API_URL: input("redis_url"),
+  KV_REST_API_TOKEN: input("redis_token"),
 };
 const end = `${process.env.GITHUB_WORKSPACE}/runner/bin/end.ts`;
 const { status } = spawnSync(process.execPath, [end], { stdio: "inherit", env });

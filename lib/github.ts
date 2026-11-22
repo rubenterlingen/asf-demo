@@ -41,17 +41,29 @@ const ACTIVE_STATUSES = ["requested", "waiting", "pending", "queued", "in_progre
 /** The App's own account, as it appears on comments and commits. */
 export const appLogin = (slug: string): string => `${slug}[bot]`;
 
+/** How long one call may take before it counts as failed, so a hung call can't outlast the receiver. */
+const TIMEOUT_MS = 10_000;
+/** An artifact's zip, which a retro downloads on its runner, may take longer. */
+const DOWNLOAD_TIMEOUT_MS = 120_000;
+
 function api(apiUrl: string, credential: string) {
   /** One call's response, which failed with a GitHubError unless GitHub answered ok. */
-  async function send(method: string, path: string, body?: unknown): Promise<Response> {
+  async function send(
+    method: string,
+    path: string,
+    body?: unknown,
+    version = "2022-11-28",
+    timeoutMs = TIMEOUT_MS,
+  ): Promise<Response> {
     const response = await fetch(`${apiUrl}${path}`, {
       method,
       headers: {
         authorization: `Bearer ${credential}`,
         accept: "application/vnd.github+json",
-        "x-github-api-version": "2022-11-28",
+        "x-github-api-version": version,
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
       throw new GitHubError(
@@ -67,8 +79,9 @@ function api(apiUrl: string, credential: string) {
     method: string,
     path: string,
     body?: unknown,
+    version?: string,
   ): Promise<{ body: unknown; date: string }> {
-    const response = await send(method, path, body);
+    const response = await send(method, path, body, version);
     return {
       body: response.status === 204 ? undefined : await response.json(),
       date: new Date(response.headers.get("date") ?? Date.now()).toISOString(),
@@ -81,7 +94,9 @@ function api(apiUrl: string, credential: string) {
 
   /** A file GitHub serves, such as an artifact's zip: fetch follows its redirect to storage. */
   async function download(path: string): Promise<Buffer> {
-    return Buffer.from(await (await send("GET", path)).arrayBuffer());
+    return Buffer.from(
+      await (await send("GET", path, undefined, undefined, DOWNLOAD_TIMEOUT_MS)).arrayBuffer(),
+    );
   }
 
   /** A query's data, and GitHub's clock when it answered. */
@@ -99,7 +114,7 @@ function api(apiUrl: string, credential: string) {
     return (await graphqlAt(query, variables)).data as T;
   }
 
-  return { call, download, graphql, graphqlAt };
+  return { call, download, graphql, graphqlAt, request };
 }
 
 /** A JWT that proves the caller is the App, valid for 9 minutes. */
@@ -172,7 +187,7 @@ export type Permissions = Record<string, "read" | "write">;
 export type Asf = { gh: GitHub; repo: string };
 
 export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
-  const { call, download, graphql, graphqlAt } = api(apiUrl, token);
+  const { call, download, graphql, graphqlAt, request } = api(apiUrl, token);
   const issuePath = (subject: SubjectRef) =>
     `/repos/${repoPath(subject.repo)}/issues/${String(subject.number)}`;
 
@@ -267,7 +282,6 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
             url: node.url,
             createdAt: node.createdAt,
             updatedAt: node.updatedAt,
-            eyes: hasEyes(node),
           });
         }
         return inputs;
@@ -287,7 +301,6 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
             url: subject.url,
             editedAt: subject.lastEditedAt,
             humanEdit: await mayDirect(subject.editor?.login),
-            eyes: hasEyes(subject),
           },
           comments: await humanInput(comments),
           reviews: await humanInput(reviews),
@@ -413,6 +426,17 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       return (await call<{ id: number }>("POST", `${issuePath(subject)}/comments`, { body })).id;
     },
 
+    /** Replaces a comment's body; false when the comment is gone. */
+    async updateComment(repo: TargetRepo, id: number, body: string): Promise<boolean> {
+      try {
+        await call("PATCH", `/repos/${repoPath(repo)}/issues/comments/${String(id)}`, { body });
+        return true;
+      } catch (error) {
+        if (error instanceof GitHubError && error.status === 404) return false;
+        throw error;
+      }
+    },
+
     /** Deletes a comment; one that's gone already is fine. */
     async deleteComment(repo: TargetRepo, id: number): Promise<void> {
       try {
@@ -459,20 +483,6 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       return times.length ? Math.max(...times) : undefined;
     },
 
-    /** Puts the App's 👀 on a comment, review or subject. */
-    async addEyes(nodeId: string): Promise<void> {
-      await graphql(EYES_MUTATION, { id: nodeId });
-    },
-
-    /** Takes the App's 👀 off a comment, review or subject. */
-    async removeEyes(nodeId: string): Promise<void> {
-      await graphql(REMOVE_EYES_MUTATION, { id: nodeId });
-    },
-
-    async dispatch(repo: string, eventType: string, payload: Record<string, unknown>): Promise<void> {
-      await call("POST", `/repos/${repo}/dispatches`, { event_type: eventType, client_payload: payload });
-    },
-
     /** Revokes the installation token this client uses. */
     async revokeToken(): Promise<void> {
       await call("DELETE", "/installation/token");
@@ -504,14 +514,30 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       }));
     },
 
-    /** Starts `.github/workflows/<file>` in `repo` on `ref`. */
+    /**
+     * Starts `.github/workflows/<file>` in `repo` on `ref`: the new run's ID, which API version
+     * 2026-03-10 returns, or none when GitHub answers without it; and GitHub's clock then.
+     */
     async startWorkflow(
       repo: string,
       file: string,
       ref: string,
       inputs: Record<string, string>,
-    ): Promise<void> {
-      await call("POST", `/repos/${repo}/actions/workflows/${file}/dispatches`, { ref, inputs });
+    ): Promise<{ runId: number | undefined; at: string }> {
+      const path = `/repos/${repo}/actions/workflows/${file}/dispatches`;
+      const { body, date } = await request("POST", path, { ref, inputs }, "2026-03-10");
+      return { runId: (body as { workflow_run_id?: number } | undefined)?.workflow_run_id, at: date };
+    },
+
+    /** The runs of `.github/workflows/<file>` in `repo` created at or after `since`, newest first. */
+    async runsSince(repo: string, file: string, since: string): Promise<{ id: number; title: string }[]> {
+      type RunPage = { workflow_runs: { id: number; display_title: string }[] };
+      const query = `created=${encodeURIComponent(`>=${since}`)}&per_page=100`;
+      const { workflow_runs } = await call<RunPage>(
+        "GET",
+        `/repos/${repo}/actions/workflows/${file}/runs?${query}`,
+      );
+      return workflow_runs.map((run) => ({ id: run.id, title: run.display_title }));
     },
 
     /** The zip of `repo`'s artifact `name`; undefined when there is none, or it expired. */
@@ -538,8 +564,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
 }
 
 type Page<T> = { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: T[] };
-type Reactions = { reactionGroups: { content: string; viewerHasReacted: boolean }[] };
-type InputNode = Reactions & {
+type InputNode = {
   id: string;
   url: string;
   body: string;
@@ -550,7 +575,7 @@ type InputNode = Reactions & {
   author: { login: string } | null;
 };
 type ReviewNode = InputNode & { comments: Page<InputNode> };
-type SubjectNode = Reactions & {
+type SubjectNode = {
   __typename: "Issue" | "PullRequest";
   id: string;
   url: string;
@@ -641,16 +666,11 @@ const toEntry = (node: EntryNode): Entry => ({
   url: node.url,
 });
 
-const hasEyes = (node: Reactions) =>
-  node.reactionGroups.some((g) => g.content === "EYES" && g.viewerHasReacted);
-
 const PAGE = "pageInfo { hasNextPage endCursor }";
-const INPUT =
-  "id databaseId url body createdAt updatedAt viewerDidAuthor author { login } reactionGroups { content viewerHasReacted }";
+const INPUT = "id databaseId url body createdAt updatedAt viewerDidAuthor author { login }";
 const COMMENTS = `${PAGE} nodes { ${INPUT} }`;
 const REVIEWS = `${PAGE} nodes { ${INPUT} comments(first: 100) { ${PAGE} nodes { ${INPUT} } } }`;
-const SUBJECT =
-  "id url state labels(first: 100) { nodes { name } } lastEditedAt editor { login } reactionGroups { content viewerHasReacted }";
+const SUBJECT = "id url state labels(first: 100) { nodes { name } } lastEditedAt editor { login }";
 
 const SUBJECT_QUERY = `query AsfSubject($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -712,12 +732,4 @@ const MORE_RETRO_COMMENTS = `query AsfMoreRetroComments($id: ID!, $after: String
     ... on Issue { comments(first: 100, after: $after) { ${PAGE} nodes { ${ENTRY} } } }
     ... on PullRequest { comments(first: 100, after: $after) { ${PAGE} nodes { ${ENTRY} } } }
   }
-}`;
-
-const EYES_MUTATION = `mutation AsfAddEyes($id: ID!) {
-  addReaction(input: { subjectId: $id, content: EYES }) { clientMutationId }
-}`;
-
-const REMOVE_EYES_MUTATION = `mutation AsfRemoveEyes($id: ID!) {
-  removeReaction(input: { subjectId: $id, content: EYES }) { clientMutationId }
 }`;
