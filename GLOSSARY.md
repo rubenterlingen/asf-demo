@@ -95,7 +95,7 @@ _Avoid_: retrospective, post-mortem
 **Retro PR**:
 The PR a retro opens in the target repo with its proposals for that repo, most important first. It never gets a retro of its own.
 
-**Retro issue**:
+**Retro ticket**:
 A ticket in ASF's own repo with a retro's proposal for the factory. Later retros that find the same thing add a link to it, so how often it comes up shows how much it matters.
 
 ### People

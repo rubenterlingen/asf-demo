@@ -16,7 +16,7 @@ The App's repository permissions, on the target repo and on asf-demo:
 - Metadata: read: who may direct the factory, and who last pushed to a PR's branch.
 - Checks: read and Commit statuses: read, on the target repo: the CI results a retro reads.
 
-In asf-demo, Issues: write also files the retro issues; a retro's agent gets a token for
+In asf-demo, Issues: write also files the retro tickets; a retro's agent gets a token for
 that alone.
 
 It subscribes to the Issues, Issue comment, Pull request, Pull request review and Pull
@@ -24,7 +24,7 @@ request review comment events; Pull request's `closed` starts the retros. The la
 (`agent`, `agent:plan`, `agent:implement`, `agent:review`, `agent:retro`,
 `agent:input-pending`, `agent:working`, `needs-human`, `planned`) must exist in the target
 repo: `gh pr create --label` fails on a missing one. asf-demo needs `retro`, for the retro
-issues.
+tickets.
 
 A retro reads the Sandcastle logs of the runs on a PR from asf-demo's Actions artifacts, with
 the workflow's own token, so it needs no App permission for them.
