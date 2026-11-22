@@ -69,7 +69,7 @@ To set it up:
 ## Canary
 
 `.github/workflows/canary.yml` proves the whole path works with real GitHub, Vercel and Redis.
-It runs daily at 04:47 UTC, and by hand with `workflow_dispatch`. It adds `agent:smoke` to
+It runs daily at 04:47 UTC (the `cron` in that file), and by hand with `workflow_dispatch`. It adds `agent:smoke` to
 asf-demo #44 as the App, so GitHub sends the receiver a real signed webhook, and fails when:
 
 - the working comment didn't come within 10 s of the label;
