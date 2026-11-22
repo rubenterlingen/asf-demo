@@ -163,6 +163,11 @@ export class FakeGitHub {
   failRunListings = false;
   /** How many listings of a workflow's runs leave out its newest run, as one GitHub hasn't listed yet. */
   unlistedRuns = 0;
+  /**
+   * Leaves the queued runs out of the runs listed by status, as GitHub does for a while with a run
+   * it has just created. A run by ID still answers.
+   */
+  unlistsQueuedRuns = false;
   /** Makes the workflow_dispatches it returns true for fail, as when GitHub's API errors. */
   failStart: ((file: string, inputs: Record<string, string>) => boolean) | undefined;
   /** Runs once, after the next subject read was answered from the state before it. */
@@ -620,6 +625,7 @@ export class FakeGitHub {
       const runs = [...this.workflowRuns]
         .reverse()
         .filter((run) => !status || run.status === status)
+        .filter((run) => !this.unlistsQueuedRuns || run.status !== "queued")
         .map((run) => ({
           id: run.id,
           run_attempt: run.attempt,
@@ -638,6 +644,8 @@ export class FakeGitHub {
         status: 200,
         body: {
           id: run.id,
+          run_attempt: run.attempt,
+          path: `.github/workflows/${run.workflow}`,
           display_title: run.title,
           status: run.status,
           conclusion: run.conclusion,

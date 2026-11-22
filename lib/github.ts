@@ -38,6 +38,9 @@ const DIRECTING_ROLES = new Set(["admin", "maintain", "write", "triage"]);
 /** The statuses of a workflow run that hasn't completed, as the runs API filters on them. */
 const ACTIVE_STATUSES = ["requested", "waiting", "pending", "queued", "in_progress"];
 
+/** Whether a workflow run's status says Actions hasn't completed it. */
+export const isActiveStatus = (status: string): boolean => ACTIVE_STATUSES.includes(status);
+
 /** The App's own account, as it appears on comments and commits. */
 export const appLogin = (slug: string): string => `${slug}[bot]`;
 
@@ -591,15 +594,40 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       }
     },
 
-    /** One workflow run: its status, when its latest attempt started; and GitHub's clock then. */
+    /**
+     * One workflow run: its latest attempt, its run-name (`title`), its workflow file's `path`, its
+     * status, when its latest attempt started; and GitHub's clock then.
+     */
     async workflowRun(
       repo: string,
       id: number,
-    ): Promise<{ status: string; startedAt: string; readAt: string }> {
-      type Run = { status: string; run_started_at: string };
+    ): Promise<{
+      id: number;
+      attempt: number;
+      title: string;
+      path: string;
+      status: string;
+      startedAt: string;
+      readAt: string;
+    }> {
+      type Run = {
+        run_attempt: number;
+        display_title: string;
+        path: string;
+        status: string;
+        run_started_at: string;
+      };
       const { body, date } = await request("GET", `/repos/${repo}/actions/runs/${String(id)}`);
       const run = body as Run;
-      return { status: run.status, startedAt: run.run_started_at, readAt: date };
+      return {
+        id,
+        attempt: run.run_attempt,
+        title: run.display_title,
+        path: run.path,
+        status: run.status,
+        startedAt: run.run_started_at,
+        readAt: date,
+      };
     },
 
     /** The logs of a completed run's jobs, one after the other. */
