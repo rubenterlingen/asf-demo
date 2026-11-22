@@ -22,3 +22,10 @@ Live test on asf-demo, 2026-11-22 18:25–18:30 (main 76b500f):
 - #48 `agent:implement` (human): "Building…" ~1 s; implement run 45055131849 opened PR #49 at +35 s (no readiness check); review on #49 done ~+40 s (COMMENTED, 1 Standards finding).
 - Comments at +5 s and +6 s during the build: BUG — the first route (4 s after implement started) didn't see implement as running and started a comment response beside it; the second waited correctly (waits line, agent:input-pending). Likely cause: the Actions runs list by status lags for a just-created run (or its run-name isn't set yet). Result: the questions were answered 3 times (implement's reply, the early comment response, the pending one).
 - Closing #49 unmerged → retro replied "Nothing to improve from this PR." after 53 s, filing nothing, despite the triple answer.
+
+Live retest after #51 (213bace), 2026-11-22 19:54–19:58, asf-demo #52/#53:
+- Canary: pass.
+- `agent:implement` → "Building…" at once (tag now `task=implement`); comments at +3 s and +4 s both waited (agent:working + agent:input-pending, waits line). FIXED: no comment response beside implement.
+- Implement opened #53 at +48 s, but its reply still answered both questions despite the "answer only the listed input" line; the waiting comment response answered again → 2 answers (was 3).
+- Review on #53: COMMENTED, 1 Standards + 1 Spec (the sentence wasn't added; README already said it).
+- Close #53 unmerged → retro in 74 s: "Nothing to improve from this PR." and two factory retro tickets #54, #55 with `agent` + `retro`; no triage started on them (App-added agent); working comment cleaned.
