@@ -11,3 +11,12 @@ Grilled with Ruben on 2026-11-21; the plan is in asf-demo#7's body.
 - **ASF's skills are asf-demo's own** (`lib/workspace.ts` copies `.agents/skills`); agent-skills plays no part in runs. Ruben wants it kept that way.
 - **#10 ranks:** link comments on `retro` issues show how often a problem comes up.
 - Glossary: **Retro PR**, **Retro issue**; Retro's last sentence tightened.
+
+## Round 2 (2026-11-22), after the two-axis review
+- Reply: "I opened #N with N proposals." or "Nothing to improve from this PR."; never mentions the factory (target users needn't know). Retro tickets name the PR as a URL in backticks: no cross-reference on the target PR.
+- **Retro ticket**, not Retro issue (glossary avoids "issue").
+- Text and review signals only from OWNER/MEMBER/COLLABORATOR/CONTRIBUTOR or factory directors (covers POs); others counted, not quoted (prompt injection).
+- Dropped signal: plan edited after the PR opened (a human editing a plan is steering).
+- Findings = changes requested or inline comments ("LGTM" isn't one); "Update branch" merges aren't a push after review.
+- **`needs-human` means stuck:** only the chain guard adds it, human input/push removes it; prompts stop adding it on questions and removing it in handoffs. Pause comment on PRs: "Reply or push to continue."
+- **Implement has no readiness check** (Ruben: `agent` triage decides; `agent:implement` alone is quick prototyping, good for demos). `planned` = information only.
