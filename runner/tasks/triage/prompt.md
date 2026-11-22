@@ -24,8 +24,8 @@ End your reply with `{{REPLY_TAG}}`.
    - Plan: "I'll plan this ticket first: <reason>."
    - Running, with `agent:plan`: "Planning is already running on this ticket, so I'll leave it to that." Leave the labels as they are, and go on to step 6.
    - Running, with `agent:implement`: "Implementing is already running on this ticket, so I'll leave it to that." Leave the labels as they are, and go on to step 6.
-   - Question: first add `needs-human`: `gh issue edit {{NUMBER}} --add-label needs-human`. Then reply with the question, as the `grilling` skill writes one, and go on to step 6.
-5. Read the labels once more, right before the label: `gh issue view {{NUMBER}} --json labels`. With `agent:plan` or `agent:implement` on the ticket now, that task started after your reply: leave the labels as they are, and go on to step 6. Otherwise start the step with its label, as two commands: `gh issue edit {{NUMBER}} --remove-label needs-human,agent:plan,agent:implement`, then `gh issue edit {{NUMBER}} --add-label agent:plan` for a plan, or `--add-label agent:implement` for an implementation. The ticket ends with exactly one of the two.
+   - Question: reply with the question, as the `grilling` skill writes one, and go on to step 6.
+5. Read the labels once more, right before the label: `gh issue view {{NUMBER}} --json labels`. With `agent:plan` or `agent:implement` on the ticket now, that task started after your reply: leave the labels as they are, and go on to step 6. Otherwise start the step with its label, as two commands: `gh issue edit {{NUMBER}} --remove-label agent:plan,agent:implement`, then `gh issue edit {{NUMBER}} --add-label agent:plan` for a plan, or `--add-label agent:implement` for an implementation. The ticket ends with exactly one of the two.
 6. Print <promise>COMPLETE</promise> on a line of its own.
 
 ## On a PR
@@ -47,7 +47,7 @@ End your reply with `{{REPLY_TAG}}`.
 
    With a comment response in your pick, end the reply with `{{HANDOFF_TAG}}`, so the comment response still sees the input as unanswered. Otherwise end it with `{{REPLY_TAG}}`.
 
-5. Start your pick, one command per label, after `gh issue edit {{NUMBER}} --remove-label needs-human`. Nothing and Running add no label.
+5. Start your pick, one command per label. Nothing and Running add no label.
    - Comment response: `gh issue edit {{NUMBER}} --add-label agent:input-pending`. This run's end hands it on.
    - Review: `gh issue edit {{NUMBER}} --remove-label agent:review`, then `gh issue edit {{NUMBER}} --add-label agent:review`, because adding the label is what starts the review. A review that started since step 3 keeps going: the label starts one only while none is at work.
 6. Print <promise>COMPLETE</promise> on a line of its own.

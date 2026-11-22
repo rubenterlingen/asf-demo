@@ -25,7 +25,7 @@ asf-demo[bot]:
 ## when the runs are over
 
 Ticket #7
-Labels: agent, agent:plan, needs-human
+Labels: agent, agent:plan
 
 asf-demo[bot]:
   I'll plan this ticket first: the page's colour is still open.

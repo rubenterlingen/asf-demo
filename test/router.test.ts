@@ -510,17 +510,14 @@ test("a human's edit to the App's comment isn't input; an edit to their own hand
   assert.match(own.output, /Started plan/);
 });
 
-test("a hand-off clears needs-human and re-adds agent:implement on the ticket: the removals are ignored, the label starts implement", async () => {
+test("a hand-off re-adds agent:implement on the ticket: the removal is ignored, the label starts implement", async () => {
   const ticket = world.gh.addSubject(7, "ticket");
-  ticket.labels.push("agent", "planned", "needs-human", "agent:implement");
+  ticket.labels.push("agent", "planned", "agent:implement");
   const app = { number: 7, event: "issues", actor: BOT_LOGIN };
 
-  // gh issue edit 7 --remove-label needs-human,agent:implement
+  // gh issue edit 7 --remove-label agent:implement
   ticket.labels = ["agent", "planned"];
-  const unlabeled = [
-    await world.route({ ...app, action: "unlabeled", label: "needs-human" }),
-    await world.route({ ...app, action: "unlabeled", label: "agent:implement" }),
-  ];
+  const unlabeled = [await world.route({ ...app, action: "unlabeled", label: "agent:implement" })];
   // gh issue edit 7 --add-label agent:implement
   ticket.labels.push("agent:implement");
   const added = await world.route({ ...app, action: "labeled", label: "agent:implement" });
@@ -680,6 +677,11 @@ test("the chain guard stops a loop of the App's pushes and reviews, until a huma
 
   assert.match(stopped.output, /Stopped: review on .*#8 after 3 runs without human input/);
   assert.equal(world.gh.subject(8).labels.includes("needs-human"), true);
+  assert.equal(
+    world.gh.replies(8).at(-1),
+    "I've paused after 3 runs without your input. Reply or push to continue.",
+    "a human's push lifts the pause on a PR too",
+  );
   assert.match((await world.route(push)).output, /Ignored: .*#8 waits for a human/);
 });
 

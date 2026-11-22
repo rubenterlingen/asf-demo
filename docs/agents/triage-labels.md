@@ -14,4 +14,6 @@ When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the 
 
 Edit the "Label in our tracker" column to match whatever vocabulary you actually use.
 
-`planned`: a human sets it once grilling has settled a ticket's plan. Implement builds from that plan without checking it again.
+`needs-human`: the factory is stuck and waits for a human. Only the chain guard adds it; human input, or a human's push to a PR, takes it off.
+
+`planned`: marks a settled plan. The plan task adds it when its frontier is empty; it drives no task.

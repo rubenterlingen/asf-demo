@@ -117,7 +117,7 @@ asf-demo[bot] reviewed (COMMENT):
   No findings.
 
 asf-demo[bot]:
-  I've paused after 3 runs without your input. Reply to continue.
+  I've paused after 3 runs without your input. Reply or push to continue.
 
 ## ruben pushes
 
@@ -134,7 +134,7 @@ asf-demo[bot] reviewed (COMMENT):
   No findings.
 
 asf-demo[bot]:
-  I've paused after 3 runs without your input. Reply to continue.
+  I've paused after 3 runs without your input. Reply or push to continue.
 
 ## while review works
 
@@ -151,7 +151,7 @@ asf-demo[bot] reviewed (COMMENT):
   No findings.
 
 asf-demo[bot]:
-  I've paused after 3 runs without your input. Reply to continue.
+  I've paused after 3 runs without your input. Reply or push to continue.
 
 asf-demo[bot]:
   Reviewing…
@@ -171,7 +171,7 @@ asf-demo[bot] reviewed (COMMENT):
   No findings.
 
 asf-demo[bot]:
-  I've paused after 3 runs without your input. Reply to continue.
+  I've paused after 3 runs without your input. Reply or push to continue.
 
 asf-demo[bot] reviewed (COMMENT):
   No findings.

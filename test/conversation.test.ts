@@ -47,7 +47,7 @@ test("a plan round: a question, an answer, the plan", async () => {
   const talk = ticket();
 
   await talk.label("ruben", "agent:plan");
-  await talk.settle({ plan: [{ reply: QUESTION, labels: ["needs-human"] }] });
+  await talk.settle({ plan: [{ reply: QUESTION }] });
   await talk.comment("ruben", "Blue.");
   await talk.settle({ plan: [{ reply: "I wrote the plan in the ticket body." }] });
 
@@ -62,7 +62,7 @@ test("triage on a ticket hands it to plan", async () => {
     triage: [
       { reply: "I'll plan this ticket first: the page's colour is still open.", labels: ["agent:plan"] },
     ],
-    plan: [{ reply: QUESTION, labels: ["needs-human"] }],
+    plan: [{ reply: QUESTION }],
   });
 
   matchSnapshot("triage-ticket", talk.timeline);
@@ -116,7 +116,7 @@ test("agent added next to a task label starts nothing", async () => {
   const talk = ticket();
 
   await talk.label("ruben", "agent:plan");
-  await talk.settle({ plan: [{ reply: QUESTION, labels: ["needs-human"] }] });
+  await talk.settle({ plan: [{ reply: QUESTION }] });
   await talk.label("ruben", "agent");
   await talk.settle();
 

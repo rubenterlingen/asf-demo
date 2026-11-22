@@ -14,7 +14,7 @@ asf-demo[bot]:
 ## when the runs are over
 
 Ticket #7
-Labels: agent:plan, needs-human
+Labels: agent:plan
 
 asf-demo[bot]:
   ❓ Which colour should the page be? I recommend blue.
@@ -22,7 +22,7 @@ asf-demo[bot]:
 ## ruben comments
 
 Ticket #7
-Labels: agent:plan, needs-human
+Labels: agent:plan
 
 asf-demo[bot]:
   ❓ Which colour should the page be? I recommend blue.

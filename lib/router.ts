@@ -78,7 +78,7 @@ export async function route(event: Event, router: RouterContext): Promise<string
       await target.addLabel(event.subject, NEEDS_HUMAN);
       await target.createComment(
         event.subject,
-        `I've paused after ${String(runs)} runs without your input. Reply to continue.\n\n${PAUSE_TAG}`,
+        `I've paused after ${String(runs)} runs without your input. ${view.kind === "pr" ? "Reply or push" : "Reply"} to continue.\n\n${PAUSE_TAG}`,
       );
     }
     return `Stopped: ${task} on ${where} after ${String(runs)} runs without human input.`;
