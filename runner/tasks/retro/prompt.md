@@ -32,7 +32,7 @@ Your reply ends the run: post it on PR #{{NUMBER}} after every other change, and
 
 5. File each factory proposal as a retro ticket in {{ASF_REPO}}, with `GH_TOKEN="$ASF_TICKETS_TOKEN"` before each `gh` command. Write the closed PR's URL inside backticks, as `` `<the PR's URL>` ``, so GitHub links nothing back to the PR.
    - A proposal with an open retro ticket from step 2: comment there with the URL alone, `gh issue comment <n> -R {{ASF_REPO}} --body-file <file>`. The links show how often it comes up.
-   - Every other one: `gh issue create -R {{ASF_REPO}} --label retro --title "<the proposal>" --body-file <file>`. The body holds the proposal, its reason in the factory's own words from its `GLOSSARY.md`, and the URL. Tell what happened in your own words, as {{ASF_REPO}}'s readers may not see this repo: the code and the logs stay here.
+   - Every other one: `gh issue create -R {{ASF_REPO}} --label agent --label retro --title "<the proposal>" --body-file <file>`. The body holds the proposal, its reason in the factory's own words from its `GLOSSARY.md`, and the URL. Tell what happened in your own words, as {{ASF_REPO}}'s readers may not see this repo: the code and the logs stay here.
 
    This step is done when every factory proposal has its retro ticket, new or with the URL added.
 
