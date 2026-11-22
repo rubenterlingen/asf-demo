@@ -446,6 +446,42 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       }
     },
 
+    /**
+     * The comments on a subject updated at or after `since`, oldest first, up to 100; and GitHub's
+     * clock when it answered.
+     */
+    async commentsSince(
+      subject: SubjectRef,
+      since: string,
+    ): Promise<{ comments: CommentEntry[]; readAt: string }> {
+      type Rest = { id: number; body: string; user: { login: string } | null; created_at: string };
+      const query = `since=${encodeURIComponent(since)}&per_page=100`;
+      const { body, date } = await request("GET", `${issuePath(subject)}/comments?${query}`);
+      const comments = (body as Rest[]).map((c) => ({
+        id: c.id,
+        author: c.user?.login ?? "ghost",
+        body: c.body,
+        createdAt: c.created_at,
+      }));
+      return { comments, readAt: date };
+    },
+
+    /** When `label` was last added to a subject, by GitHub's clock; undefined when its last 20 additions of a label don't have it. */
+    async labeledAt(subject: SubjectRef, label: string): Promise<string | undefined> {
+      type Labeled = { createdAt: string; label: { name: string } };
+      const data = await graphql<{
+        repository: { issueOrPullRequest: { timelineItems: { nodes: Labeled[] } } | null };
+      }>(LABELED_QUERY, {
+        owner: subject.repo.owner,
+        name: subject.repo.name,
+        number: subject.number,
+        last: 20,
+      });
+      return data.repository.issueOrPullRequest?.timelineItems.nodes
+        .filter((node) => node.label.name === label)
+        .at(-1)?.createdAt;
+    },
+
     async labels(subject: SubjectRef): Promise<string[]> {
       const labels = await call<{ name: string }[]>("GET", `${issuePath(subject)}/labels`);
       return labels.map((label) => label.name);
@@ -556,12 +592,39 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       }
     },
 
+    /** One workflow run: its run-name, its status, when its job started; and GitHub's clock then. */
+    async workflowRun(
+      repo: string,
+      id: number,
+    ): Promise<{ title: string; status: string; startedAt: string; readAt: string }> {
+      type Run = { display_title: string; status: string; run_started_at: string };
+      const { body, date } = await request("GET", `/repos/${repo}/actions/runs/${String(id)}`);
+      const run = body as Run;
+      return { title: run.display_title, status: run.status, startedAt: run.run_started_at, readAt: date };
+    },
+
+    /** The logs of a completed run's jobs, one after the other. */
+    async runLog(repo: string, id: number): Promise<string> {
+      const { jobs } = await call<{ jobs: { id: number }[] }>(
+        "GET",
+        `/repos/${repo}/actions/runs/${String(id)}/jobs?per_page=100`,
+      );
+      const logs = [];
+      for (const job of jobs) {
+        logs.push((await download(`/repos/${repo}/actions/jobs/${String(job.id)}/logs`)).toString("utf8"));
+      }
+      return logs.join("\n");
+    },
+
     async cancelRun(repo: string, id: number): Promise<void> {
       await call("POST", `/repos/${repo}/actions/runs/${String(id)}/cancel`);
     },
   };
   return client;
 }
+
+/** A comment as the REST API lists it. */
+export type CommentEntry = { id: number; author: string; body: string; createdAt: string };
 
 type Page<T> = { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: T[] };
 type InputNode = {
@@ -679,6 +742,15 @@ const SUBJECT_QUERY = `query AsfSubject($owner: String!, $name: String!, $number
       ... on Issue { ${SUBJECT} comments(first: 100) { ${COMMENTS} } }
       ... on PullRequest { ${SUBJECT} headRefName isCrossRepository
         comments(first: 100) { ${COMMENTS} } reviews(first: 100) { ${REVIEWS} } }
+    }
+  }
+}`;
+
+const LABELED_QUERY = `query AsfLabeled($owner: String!, $name: String!, $number: Int!, $last: Int!) {
+  repository(owner: $owner, name: $name) {
+    issueOrPullRequest(number: $number) {
+      ... on Issue { timelineItems(last: $last, itemTypes: [LABELED_EVENT]) { nodes { ... on LabeledEvent { createdAt label { name } } } } }
+      ... on PullRequest { timelineItems(last: $last, itemTypes: [LABELED_EVENT]) { nodes { ... on LabeledEvent { createdAt label { name } } } } }
     }
   }
 }`;
