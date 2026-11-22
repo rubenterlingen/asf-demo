@@ -643,6 +643,11 @@ test("implement runs its own prompt on a ticket, with 5 iterations, as a task th
     /`gh pr create --head agent\/7 --title "<the ticket's title>" --body-file <file> --label agent --label agent:review`/,
     "one call opens the PR with both labels: agent alone would start triage",
   );
+  assert.match(
+    prompt,
+    /Human input no run has handled yet:\n\nNone\.\n\nAnswer only the input in this list\. Input newer than this list gets its own answer once this run ends\./,
+    "implement answers only its own input",
+  );
   assert.doesNotMatch(prompt, /planned|needs-human/, "implement builds the ticket in whatever state it is");
   assert.doesNotMatch(prompt, /\{\{/);
 });
@@ -689,6 +694,11 @@ test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptib
   const prompt = readFileSync(log, "utf8");
   assert.match(prompt, /^You're grilling ticket #7 in rubenterlingen\/portfolio in its comments/);
   assert.match(prompt, /--remove-label agent:plan --add-label planned/);
+  assert.match(
+    prompt,
+    /Human input no run has handled yet:\n\nNone\.\n\nAnswer only the input in this list\. Input newer than this list gets its own answer once this run ends\./,
+    "plan answers only its own input",
+  );
   assert.doesNotMatch(prompt, /needs-human/, "a question round leaves the ticket unstuck");
   assert.doesNotMatch(prompt, /\{\{/);
 });
