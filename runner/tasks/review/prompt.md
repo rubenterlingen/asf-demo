@@ -3,7 +3,7 @@ You're reviewing PR #{{NUMBER}} in {{REPO}}, on its branch, and posting what you
 Your review is the run's one reply and its only write: post it as the last step, and end its body with `{{REPLY_TAG}}`. It's required, because it tells the humans the run is over. Its findings wait for a human, who answers them in the PR's comments.
 
 1. Read the PR: `gh pr view {{NUMBER}} --json title,body,baseRefName,headRefOid,closingIssuesReferences`. This step is done when you know its base branch, its head commit, and the ticket it closes ("Closes #<n>"), or that it closes none.
-2. Find the spec. With a ticket, read it: `gh issue view <n> --json title,body`; the plan in its body is the spec. With none, as on a retro PR from an `agent/retro-<n>` branch, the PR's body is the spec.
+2. Find the spec. With a ticket, read it: `gh issue view <n> --json title,body`; the plan in its body is the spec. With none, as on a retro PR, the PR's body is the spec.
 3. Review with the `code-review` skill, its two axes only:
    - the fixed point is `origin/<base branch>`;
    - the spec is the one from step 2;

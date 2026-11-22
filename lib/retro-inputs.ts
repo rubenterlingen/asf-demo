@@ -6,15 +6,15 @@ import { join } from "node:path";
 import { downloadLog } from "./artifacts.ts";
 import type { Asf, GitHub } from "./github.ts";
 import type { Preparation } from "./prepare.ts";
-import { readTag } from "./reply.ts";
 import {
   factoryRuns,
   readRetro,
+  RETRO_BRANCH,
   retroSignals,
-  type ClosedTicket,
   type Entry,
-  type LeftOut,
-  type RetroSources,
+  type Sift,
+  type SiftedSources,
+  type SiftedTicket,
 } from "./retro.ts";
 import { describeSubject, type SubjectRef } from "./subject.ts";
 
@@ -30,17 +30,26 @@ const section = (title: string, items: string[], left = 0, what = "comment"): st
     ...(left ? [`${String(left)} ${what}${left === 1 ? "" : "s"} by others left out.\n`] : []),
   ].join("\n");
 
-function renderPr(pr: RetroSources): string {
+/** The title, or a note that the sift left it out. */
+const titleOf = (item: Sift & { title: string }): string => (item.textLeftOut ? "(left out)" : item.title);
+
+/** The body under its heading, or a line saying the sift left it out, as another's. */
+const bodyOf = (item: Sift & { body: string }, heading: string, whose: string): string =>
+  item.textLeftOut
+    ? `## ${heading}\n\n${whose} title and body, by someone outside the repo, are left out.\n`
+    : `## ${heading}\n\n${item.body.trim() || "(empty)"}\n`;
+
+function renderPr(pr: SiftedSources): string {
   const state = { OPEN: "open", CLOSED: "closed without merging", MERGED: "merged" }[pr.state];
   const threads = pr.threads.map(
     (t) =>
       `### ${t.path}:${String(t.line ?? "?")}${t.resolved ? " (resolved)" : ""}\n\n${t.comments.map((c) => renderEntry(c).replace(/^###/, "####")).join("\n")}`,
   );
   return [
-    `# PR #${String(pr.number)}: ${pr.title}\n`,
+    `# PR #${String(pr.number)}: ${titleOf(pr)}\n`,
     `${pr.url}, from \`${pr.headRef}\` by ${pr.author}, opened ${pr.createdAt}, ${state}.`,
     `Labels: ${pr.labels.join(", ") || "none"}.\n`,
-    `## Body\n\n${pr.body.trim() || "(empty)"}\n`,
+    bodyOf(pr, "Body", "The PR's"),
     section(
       "Comments",
       pr.comments.map((c) => renderEntry(c)),
@@ -56,7 +65,7 @@ function renderPr(pr: RetroSources): string {
   ].join("\n");
 }
 
-function renderCi(pr: RetroSources): string {
+function renderCi(pr: SiftedSources): string {
   const commits = pr.commits.map(
     (c) =>
       `## ${c.oid} ${c.message}${c.merge ? " (a merge)" : ""}: ${c.ci ?? "no CI"}\n\n${c.committedAt}\n${c.checks.map((check) => `\n- ${check.name}: ${check.result}${check.url ? ` ${check.url}` : ""}`).join("")}\n`,
@@ -64,12 +73,12 @@ function renderCi(pr: RetroSources): string {
   return [`# CI on PR #${String(pr.number)}, oldest commit first\n`, ...commits].join("\n");
 }
 
-function renderTicket(ticket: ClosedTicket): string {
+function renderTicket(ticket: SiftedTicket): string {
   const changes = ticket.labelHistory.map((c) => `- ${c.createdAt}: ${c.actor} ${c.action} \`${c.label}\``);
   return [
-    `# Ticket #${String(ticket.number)}: ${ticket.title}\n`,
+    `# Ticket #${String(ticket.number)}: ${titleOf(ticket)}\n`,
     `${ticket.url}. Labels: ${ticket.labels.join(", ") || "none"}.${ticket.lastEditedAt ? ` Body last edited ${ticket.lastEditedAt}.` : ""}\n`,
-    `## Body, with its plan\n\n${ticket.body.trim() || "(empty)"}\n`,
+    bodyOf(ticket, "Body, with its plan", "The ticket's"),
     section(
       "Comments",
       ticket.comments.map((c) => renderEntry(c)),
@@ -79,8 +88,9 @@ function renderTicket(ticket: ClosedTicket): string {
   ].join("\n");
 }
 
-/** Whether a sift left anything out. */
-const leftAny = (left: LeftOut): boolean => left.comments + left.reviews + left.reviewComments > 0;
+/** Whether the sift left anything out of a PR or ticket. */
+const leftAny = ({ left, textLeftOut }: Sift): boolean =>
+  textLeftOut || left.comments + left.reviews + left.reviewComments > 0;
 
 /**
  * Collects what the retro on PR `subject` looks back on into `dir`: the PR, its CI, the tickets it
@@ -90,11 +100,6 @@ const leftAny = (left: LeftOut): boolean => left.comments + left.reviews + left.
  */
 export async function gatherInputs(gh: GitHub, asf: Asf, subject: SubjectRef, dir: string): Promise<void> {
   const sources = await readRetro(gh, subject);
-  // This run's working comment is no input of its own.
-  const inputs = (entries: Entry[]) =>
-    entries.filter((e) => !(e.byApp && readTag(e.body).kind === "working"));
-  sources.comments = inputs(sources.comments);
-  for (const ticket of sources.tickets) ticket.comments = inputs(ticket.comments);
   await mkdir(join(dir, "logs"), { recursive: true });
   await writeFile(join(dir, "pr.md"), renderPr(sources));
   await writeFile(join(dir, "ci.md"), renderCi(sources));
@@ -115,7 +120,7 @@ export async function gatherInputs(gh: GitHub, asf: Asf, subject: SubjectRef, di
     (t) =>
       `- \`ticket-${String(t.number)}.md\`: ticket #${String(t.number)}, which the PR closes: its body and plan, comments and label history.`,
   );
-  const sifted = leftAny(sources.left) || sources.tickets.some((t) => leftAny(t.left));
+  const sifted = leftAny(sources) || sources.tickets.some(leftAny);
   const readme = [
     `# Retro on ${describeSubject(subject)}\n`,
     `What went wrong on it: ${retroSignals(sources).join(", ") || "nothing the factory checks for"}.\n`,
@@ -126,11 +131,11 @@ export async function gatherInputs(gh: GitHub, asf: Asf, subject: SubjectRef, di
     ...(sifted
       ? [
           "",
-          "Words by people outside the repo, who don't direct the factory, are left out: each file counts them.",
+          "Words by people outside the repo, who don't direct the factory, are left out of every file here: each file says where, and counts their comments.",
         ]
       : []),
-    ...(sources.cut.length
-      ? ["", "## Lists cut at the read's limit of 100\n", ...sources.cut.map((list) => `- ${list}`)]
+    ...(sources.truncated.length
+      ? ["", "## Lists cut at the read's limit of 100\n", ...sources.truncated.map((list) => `- ${list}`)]
       : []),
     "",
     "## Factory runs, by the tags of their replies\n",
@@ -148,7 +153,12 @@ export async function gatherInputs(gh: GitHub, asf: Asf, subject: SubjectRef, di
 export const prepareRetro: Preparation = async ({ gh, asf, subject, dir, mint }) => {
   await gatherInputs(gh, asf, subject, dir);
   return {
-    promptArgs: { INPUTS: dir, ASF_REPO: asf.repo },
+    promptArgs: {
+      INPUTS: dir,
+      ASF_REPO: asf.repo,
+      RETRO_BRANCH,
+      BRANCH: `${RETRO_BRANCH}${String(subject.number)}`,
+    },
     secrets: { ASF_TICKETS_TOKEN: await mint(asf.repo, { issues: "write" }) },
   };
 };

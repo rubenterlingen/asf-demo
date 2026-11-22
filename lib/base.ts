@@ -9,7 +9,17 @@ import { changesSince, eyesOnSeen, hasNewInput, type Change, type Snapshot } fro
 import { handledBefore, hasReplied, replyTag, workingComments, workingTag, type Mark } from "./reply.ts";
 import { activeRuns, attemptName, groupOf, isLater, type TaskRun } from "./runs.ts";
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
-import { handsOff, isTask, replyMark, takesInput, TASKS, tryAgainOf, workingText, workOf } from "./tasks.ts";
+import {
+  afterCloseOf,
+  handsOff,
+  isTask,
+  replyMark,
+  takesInput,
+  TASKS,
+  tryAgainOf,
+  workingText,
+  workOf,
+} from "./tasks.ts";
 
 export type Run = {
   task: string;
@@ -55,6 +65,10 @@ export async function readState(stateFile: string): Promise<State | undefined> {
   return existsSync(stateFile) ? (JSON.parse(await readFile(stateFile, "utf8")) as State) : undefined;
 }
 
+export async function writeState(stateFile: string, state: State): Promise<void> {
+  await writeFile(stateFile, JSON.stringify(state));
+}
+
 /** Starts a run on `view`, the subject as it was read first. */
 export async function begin(
   run: Run,
@@ -84,7 +98,7 @@ export async function begin(
   } catch (error) {
     console.error("The working comment failed:", error);
   }
-  await writeFile(stateFile, JSON.stringify(state));
+  await writeState(stateFile, state);
 
   if (!run.interruptible) await gh.addLabel(run.subject, WORKING);
 }
@@ -186,17 +200,24 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   // A run that failed or ran out of time before its agent replied tries again while the chain
   // guard allows: each try counts as a run. It posts nothing and keeps the 👀 for the next try.
   // Input that came in meanwhile starts the count of tries afresh, as a human was there.
+  // A task that looks back on a closed PR tries by its own count: needs-human and the PR's chain
+  // count never hold it back.
   const others = (active ?? []).filter((other) => !isSelf(other, self));
+  const chainAllows = async (subject: SubjectView) =>
+    afterCloseOf(run.task)
+      ? run.try < CHAIN_LIMIT
+      : !subject.labels.includes(NEEDS_HUMAN) &&
+        ((await attempt(() => chainRuns(gh, run.subject, subject, options.appLogin, others))) ??
+          CHAIN_LIMIT) +
+          run.try <
+          CHAIN_LIMIT;
   const retries =
     !replaced &&
     !replied &&
     view !== undefined &&
     isTask(run.task) &&
     (result === "failed" || result === "timeout") &&
-    !view.labels.includes(NEEDS_HUMAN) &&
-    ((await attempt(() => chainRuns(gh, run.subject, view, options.appLogin, others))) ?? CHAIN_LIMIT) +
-      run.try <
-      CHAIN_LIMIT;
+    (await chainAllows(view));
   const nextTry = view && hasNewInput(state.seen, view.snapshot) ? 1 : run.try + 1;
 
   /** The cleanup's reply when the run has none, and 👀 off what it took on: the run is over. */

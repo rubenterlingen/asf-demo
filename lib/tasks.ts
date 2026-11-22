@@ -35,8 +35,10 @@ export type TaskInfo = {
   /**
    * A task that looks back on a PR after it closed: any PR, whoever closed it, and one run per PR
    * that didn't fail, which the chain guard and needs-human never hold back. `gate` says what went
-   * wrong on the PR; when nothing did, the task doesn't start. The task works on its own branch,
-   * `<branchPrefix><number>`, from the default branch, and a PR from such a branch gets no run of it.
+   * wrong on the PR; when nothing did, the task doesn't start. A failed run tries again up to the
+   * chain guard's limit of tries, whatever the PR's chain count. The task works on its own branch,
+   * `<branchPrefix><number>`, from the default branch, and a PR from any branch under the prefix
+   * gets no run of it.
    */
   afterClose?: { branchPrefix: string; gate: (gh: GitHub, subject: SubjectRef) => Promise<string[]> };
 };
@@ -97,11 +99,11 @@ export const tryAgainOf = (task: string): string => info(task).tryAgain ?? "Repl
 /** A task's after-close row, for a task that looks back on closed PRs. */
 export const afterCloseOf = (task: string): TaskInfo["afterClose"] => info(task).afterClose;
 
-/** The task that works on `branch`, as its own branch, `<branchPrefix><number>`. */
+/** The task whose own branches `branch` is one of: any branch under its prefix. */
 export const ownerOfBranch = (branch: string | undefined): TaskName | undefined =>
   (Object.keys(TASKS) as TaskName[]).find((task) => {
     const prefix = afterCloseOf(task)?.branchPrefix;
-    return prefix !== undefined && branch?.startsWith(prefix) && /^\d+$/.test(branch.slice(prefix.length));
+    return prefix !== undefined && branch?.startsWith(prefix) === true;
   });
 
 /** The working comment's text; a task without its own says it's thinking. */

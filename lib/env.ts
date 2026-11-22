@@ -2,7 +2,7 @@
 import { appendFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { AgentName } from "./agent.ts";
-import { connect, connectAsApp, type Asf } from "./github.ts";
+import { connect, connectAsApp, type Asf, type Permissions } from "./github.ts";
 import type { Run } from "./base.ts";
 import { parseRepo } from "./subject.ts";
 
@@ -78,10 +78,7 @@ export function connectFromEnv(run: Run) {
 export { apiUrl };
 
 /** A fresh installation token for `repo` (owner/name), with only `permissions`. */
-export async function mintToken(
-  repo: string,
-  permissions: Record<string, "read" | "write">,
-): Promise<string> {
+export async function mintToken(repo: string, permissions: Permissions): Promise<string> {
   const { token } = await connectAsApp({
     apiUrl: apiUrl(),
     clientId: required("ASF_APP_CLIENT_ID"),

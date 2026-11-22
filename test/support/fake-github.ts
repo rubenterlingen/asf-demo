@@ -794,6 +794,7 @@ class GraphView {
       createdAt: pr.createdAt,
       headRefName: pr.headRef,
       author: { login: pr.author },
+      authorAssociation: this.associations.get(pr.author) ?? "NONE",
       labels: nodes(pr.labels.map((name) => ({ name }))),
       comments: this.page(pr.comments, undefined, this.entry),
       reviews: nodes(
@@ -845,6 +846,8 @@ class GraphView {
           number: t.number,
           title: t.title,
           body: t.body,
+          author: { login: t.author },
+          authorAssociation: this.associations.get(t.author) ?? "NONE",
           url: t.url,
           lastEditedAt: t.lastEditedAt,
           labels: nodes(t.labels.map((name) => ({ name }))),

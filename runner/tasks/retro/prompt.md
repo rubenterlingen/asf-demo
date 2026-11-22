@@ -11,7 +11,7 @@ Your reply ends the run: post it on PR #{{NUMBER}} after every other change, and
    This step is done when every proposal has its severity, its reason, and its home.
 
 2. Read the proposals already made, and drop each of yours they make:
-   - open retro PRs in this repo: `gh pr list --state open --json number,headRefName,body --jq 'map(select(.headRefName | startswith("agent/retro-")))'`;
+   - open retro PRs in this repo: `gh pr list --state open --json number,headRefName,body --jq 'map(select(.headRefName | startswith("{{RETRO_BRANCH}}")))'`;
    - open retro tickets in {{ASF_REPO}}: `GH_TOKEN="$ASF_TICKETS_TOKEN" gh issue list -R {{ASF_REPO}} --label retro --state open --json number,title,body`. A factory proposal that one of them already makes keeps that ticket's number, for step 4.
 
    This step is done when every proposal left is new, or names the open retro ticket that makes it.
@@ -19,7 +19,7 @@ Your reply ends the run: post it on PR #{{NUMBER}} after every other change, and
 3. With proposals for this repo, open the retro PR.
    - Make each change. Commit only files outside `.github/workflows/`, as the App can't push there, and keep the full YAML of each workflow change for the PR body. Push to this branch.
    - Write the body. Its first line is `Retro of #{{NUMBER}}.` Then the proposals, numbered 1, 2, 3… in order of severity, most important first: each one what it changes and what went wrong on #{{NUMBER}} that it prevents. Workflow YAML goes under a "Workflow changes" heading, with the number of its proposal. The review of this PR reads its body as the spec, as it closes no ticket.
-   - Open it: `gh pr create --head agent/retro-{{NUMBER}} --title "Retro of #{{NUMBER}}: <the first proposal>" --body-file <file> --label agent --label agent:review`. Both labels go on in this one command: `agent:review` starts the PR's review, and `agent` on its own would start triage.
+   - Open it: `gh pr create --head {{BRANCH}} --title "Retro of #{{NUMBER}}: <the first proposal>" --body-file <file> --label agent --label agent:review`. Both labels go on in this one command: `agent:review` starts the PR's review, and `agent` on its own would start triage.
 
    This step is done when the retro PR is open with every proposal for this repo, or there are none.
 

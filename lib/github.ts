@@ -136,7 +136,7 @@ export async function connectAsApp(options: {
   privateKey: string;
   repo: TargetRepo;
   installationId?: number;
-  permissions?: Record<string, "read" | "write">;
+  permissions?: Permissions;
 }): Promise<{ gh: GitHub; token: string; login: string }> {
   const app = api(options.apiUrl, appJwt(options.clientId, options.privateKey));
   const mint = async () => {
@@ -164,6 +164,9 @@ export async function connectAsApp(options: {
 }
 
 export type GitHub = ReturnType<typeof connect>;
+
+/** An installation token's permissions, as `{ issues: "write" }`. */
+export type Permissions = Record<string, "read" | "write">;
 
 /** ASF's own repo, as owner/name, where the task workflows run, and a client for it. */
 export type Asf = { gh: GitHub; repo: string };
@@ -304,7 +307,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
 
     /**
      * A PR and the tickets it closes, as a retro looks back on them. Their comments are read in
-     * full; the other lists up to 100 each (the newest 100 commits), and `cut` names those with more.
+     * full; the other lists up to 100 each (the newest 100 commits), and `truncated` names those with more.
      */
     async readRetroSources(ref: SubjectRef): Promise<RetroSources> {
       const data = await graphql<{ repository: { pullRequest: RetroNode | null } }>(RETRO_QUERY, {
@@ -324,21 +327,23 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
             return more.node.comments;
           })
         ).map(toEntry);
-      const cut: string[] = [];
-      const mark = (connection: { pageInfo: { hasNextPage: boolean } }, name: string) => {
-        if (connection.pageInfo.hasNextPage) cut.push(name);
+      const truncated: string[] = [];
+      const noteTruncated = (list: { pageInfo: { hasNextPage: boolean } }, name: string) => {
+        if (list.pageInfo.hasNextPage) truncated.push(name);
       };
-      mark(pr.reviews, "reviews");
-      mark(pr.reviewThreads, "review threads");
-      if (pr.commits.pageInfo.hasPreviousPage) cut.push("commits: only the newest 100 are in");
-      mark(pr.closingIssuesReferences, "tickets it closes");
+      noteTruncated(pr.reviews, "reviews");
+      noteTruncated(pr.reviewThreads, "review threads");
+      if (pr.commits.pageInfo.hasPreviousPage) truncated.push("commits: only the newest 100 are in");
+      noteTruncated(pr.closingIssuesReferences, "tickets it closes");
       const tickets = [];
       for (const ticket of pr.closingIssuesReferences.nodes) {
-        mark(ticket.timelineItems, `label history of ticket #${String(ticket.number)}`);
+        noteTruncated(ticket.timelineItems, `label history of ticket #${String(ticket.number)}`);
         tickets.push({
           number: ticket.number,
           title: ticket.title,
           body: ticket.body,
+          author: ticket.author?.login ?? "ghost",
+          association: ticket.authorAssociation,
           url: ticket.url,
           lastEditedAt: ticket.lastEditedAt,
           labels: ticket.labels.nodes.map((label) => label.name),
@@ -349,7 +354,6 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
             actor: item.actor?.login ?? "ghost",
             createdAt: item.createdAt,
           })),
-          left: { comments: 0, reviews: 0, reviewComments: 0 },
         });
       }
       return {
@@ -360,6 +364,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
         state: pr.state,
         createdAt: pr.createdAt,
         author: pr.author?.login ?? "ghost",
+        association: pr.authorAssociation,
         headRef: pr.headRefName,
         labels: pr.labels.nodes.map((label) => label.name),
         comments: await comments(pr),
@@ -370,7 +375,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
           comments: review.comments.totalCount,
         })),
         threads: pr.reviewThreads.nodes.map((thread) => {
-          mark(thread.comments, `comments of the thread on ${thread.path}`);
+          noteTruncated(thread.comments, `comments of the thread on ${thread.path}`);
           return {
             path: thread.path,
             line: thread.line,
@@ -379,7 +384,9 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
           };
         }),
         commits: pr.commits.nodes.map(({ commit }) => {
-          if (commit.statusCheckRollup) mark(commit.statusCheckRollup.contexts, `checks of ${commit.oid}`);
+          if (commit.statusCheckRollup) {
+            noteTruncated(commit.statusCheckRollup.contexts, `checks of ${commit.oid}`);
+          }
           return {
             oid: commit.oid,
             message: commit.messageHeadline,
@@ -394,8 +401,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
           };
         }),
         tickets,
-        left: { comments: 0, reviews: 0, reviewComments: 0 },
-        cut,
+        truncated,
       };
     },
 
@@ -576,6 +582,8 @@ type TicketNode = {
   number: number;
   title: string;
   body: string;
+  author: { login: string } | null;
+  authorAssociation: string;
   url: string;
   lastEditedAt: string | null;
   labels: { nodes: { name: string }[] };
@@ -596,6 +604,7 @@ type RetroNode = {
   state: "OPEN" | "CLOSED" | "MERGED";
   createdAt: string;
   author: { login: string } | null;
+  authorAssociation: string;
   headRefName: string;
   labels: { nodes: { name: string }[] };
   comments: Page<EntryNode>;
@@ -670,27 +679,28 @@ const MORE_REVIEW_COMMENTS = `query AsfMoreReviewComments($id: ID!, $after: Stri
 }`;
 
 const ENTRY = "author { login } authorAssociation viewerDidAuthor body createdAt url";
-const MORE = "pageInfo { hasNextPage }";
+/** Whether a list has more than a read returned, for one that isn't paged on. */
+const HAS_MORE = "pageInfo { hasNextPage }";
 const LABEL_CHANGE = "createdAt actor { login } label { name }";
 
 const RETRO_QUERY = `query AsfRetroSources($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      id number title body url state createdAt headRefName author { login }
+      id number title body url state createdAt headRefName author { login } authorAssociation
       labels(first: 100) { nodes { name } }
       comments(first: 100) { ${PAGE} nodes { ${ENTRY} } }
-      reviews(first: 100) { ${MORE} nodes { ${ENTRY} state commit { oid } comments { totalCount } } }
-      reviewThreads(first: 100) { ${MORE} nodes { path line isResolved
-        comments(first: 100) { ${MORE} nodes { ${ENTRY} } } } }
+      reviews(first: 100) { ${HAS_MORE} nodes { ${ENTRY} state commit { oid } comments { totalCount } } }
+      reviewThreads(first: 100) { ${HAS_MORE} nodes { path line isResolved
+        comments(first: 100) { ${HAS_MORE} nodes { ${ENTRY} } } } }
       commits(last: 100) { pageInfo { hasPreviousPage } nodes { commit { oid messageHeadline committedDate
         parents { totalCount }
-        statusCheckRollup { state contexts(first: 100) { ${MORE} nodes { __typename
+        statusCheckRollup { state contexts(first: 100) { ${HAS_MORE} nodes { __typename
           ... on CheckRun { name conclusion detailsUrl }
           ... on StatusContext { context state targetUrl } } } } } } }
-      closingIssuesReferences(first: 10) { ${MORE} nodes { id number title body url lastEditedAt
+      closingIssuesReferences(first: 10) { ${HAS_MORE} nodes { id number title body url lastEditedAt author { login } authorAssociation
         labels(first: 100) { nodes { name } }
         comments(first: 100) { ${PAGE} nodes { ${ENTRY} } }
-        timelineItems(first: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) { ${MORE} nodes { __typename
+        timelineItems(first: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) { ${HAS_MORE} nodes { __typename
           ... on LabeledEvent { ${LABEL_CHANGE} }
           ... on UnlabeledEvent { ${LABEL_CHANGE} } } } } }
     }

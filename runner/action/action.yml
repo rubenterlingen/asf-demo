@@ -20,7 +20,8 @@ inputs:
       line with the run's id, attempt and start time that ends each of its replies) are always
       set. Triage also gets HANDOFF_TAG (the same line for a reply that hands its input on
       unhandled) and RUNNING (the tasks at work beside it, from Actions). Retro also gets
-      INPUTS (the folder of what it looks back on, which begin collects) and ASF_REPO.
+      INPUTS (the folder of what it looks back on, which begin collects), ASF_REPO, BRANCH
+      (its retro PR's) and RETRO_BRANCH (that branch's prefix).
     default: "{}"
   model:
     description: The Claude model.
