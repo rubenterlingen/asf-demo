@@ -29,3 +29,4 @@ As of 2026-11-20 21:45 UTC:
 - 2026-11-22: PR #43 open (retro tickets in target, #42), built by me. Live tests of #41/#38 wait on Ruben's portfolio actions.
 - 2026-11-22: #43 merged (9002b2c). HTTP probe of production receiver: bad signature → 401 in 0.2–0.4 s, GET 405. Pulling prod env (webhook secret) to sign test webhooks was denied by the auto-mode classifier; full-path tests need Ruben (redeliver from App settings, or act in portfolio).
 - 2026-11-22 18:18 daily check: 12 asf-demo runs in 24 h, all success, none failed or cancelled. Waiting on Ruben: portfolio PR #97 (since 2026-11-20), portfolio#87 needs-human (old question-round label; a comment lifts it). No portfolio activity since the 11:58 smoke: full-path tests of #41/#43 not started.
+- 2026-11-22: dogfooding agreed (decision-dogfood). Canary ticket #44, guardrails #45 (later), canary build #46 in a subagent (worktree /home/user/asf-canary). Next: #40 to the factory after the canary passes.
