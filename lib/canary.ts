@@ -1,14 +1,15 @@
 // The canary: proves the factory works end to end with real GitHub, Vercel and Redis. It adds
-// agent:smoke to asf-demo#44 as the App, so GitHub sends its own signed webhook to the receiver,
-// which starts a smoke run; it times what follows by GitHub's clock, and takes the label off again.
+// agent:smoke to asf-demo's ticket #44 as the App, so GitHub sends its own signed webhook to the
+// receiver, which starts a smoke run; it times what follows by GitHub's clock, and then leaves #44
+// as it found it: no label, and none of the run's comments.
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Asf, CommentEntry, GitHub } from "./github.ts";
-import { readTag, type Tag } from "./reply.ts";
+import { readTag } from "./reply.ts";
 import { ownerRunId } from "./runs.ts";
 import { describeSubject, type SubjectRef } from "./subject.ts";
 
-/** The canary's ticket: open, and with no label but the one the canary adds. */
-export const CANARY_SUBJECT: SubjectRef = { repo: { owner: "rubenterlingen", name: "asf-demo" }, number: 44 };
+/** The canary's ticket in asf-demo: open, and with no label but the one the canary adds. */
+export const CANARY_TICKET = 44;
 export const SMOKE_LABEL = "agent:smoke";
 
 /** The limits, in seconds by GitHub's clock. */
@@ -18,8 +19,17 @@ const REPLY_WITHIN_S = 180;
 const CLEANUP_GRACE_S = 60;
 /** How long after the reply the smoke run may take to complete, so its log can be read. */
 const RUN_DONE_WITHIN_S = 180;
-/** How many polls the label may take to show in the subject's timeline. */
-const LABEL_POLLS = 10;
+/** How many reads the label may take to show in the ticket's timeline. */
+const LABEL_READS = 10;
+/** The wait between two reads. A smoke run's working comment lives 20 s or more: a read each second sees it. */
+const POLL_MS = 1000;
+
+export const CHECKS = {
+  working: `Working comment within ${String(WORKING_WITHIN_S)} s of the label`,
+  reply: `Reply within ${String(REPLY_WITHIN_S / 60)} minutes of the label`,
+  cleanup: "No working comment left after the reply",
+  redis: "No Redis error in the smoke run's log",
+} as const;
 
 /**
  * What the end step logs when Redis fails (lib/lock.ts, lib/router.ts). Only the end step uses
@@ -34,20 +44,21 @@ export type CanaryReport = {
   /** Seconds from the label, by GitHub's clock; undefined for what never came. */
   timings: { working?: number; runStart?: number; reply?: number };
   checks: Check[];
-  /** What stopped the canary, or failed as it took the label off. */
+  /** What stopped the canary, or failed as it tidied #44. */
   errors: unknown[];
 };
 
 export type CanaryOptions = {
-  /** The App's client for the subject's repo, which labels and reads its comments. */
+  /** The App's client for asf-demo, which labels the ticket and reads and deletes its comments. */
   gh: GitHub;
   appLogin: string;
   /** asf-demo, with a client that reads its runs and their logs. */
   asf: Asf;
-  subject?: SubjectRef;
-  /** The wait between two reads, in ms. */
+  /** The canary's ticket. */
+  subject: SubjectRef;
+  /** The wait between two reads, in ms; POLL_MS by default. */
   pollMs?: number;
-  /** Stops the canary, as a cancelled job does; the label still comes off. */
+  /** Stops the canary, as a cancelled job does; it still tidies #44. */
   signal?: AbortSignal;
 };
 
@@ -55,19 +66,29 @@ export type CanaryOptions = {
 export const passed = (report: CanaryReport): boolean =>
   !report.errors.length && report.checks.every((check) => check.result === "pass");
 
-/** Runs the canary once; the label comes off again whatever happens. */
+/** What the canary found on the ticket, for the tidy-up: the label's time and the smoke run's ID. */
+type Found = { labelAt?: string; runId?: number };
+
+/** Runs the canary once; #44 is tidied again whatever happens. */
 export async function canary(options: CanaryOptions): Promise<CanaryReport> {
-  const { gh, subject = CANARY_SUBJECT } = options;
   const report: CanaryReport = { timings: {}, checks: [], errors: [] };
+  const found: Found = {};
   try {
-    await watch(options, subject, report);
+    found.labelAt = await addLabel(options);
+    const replied = await waitForReply(options, found.labelAt, report, found);
+    if (replied) await checkLog(options, replied, report);
   } catch (error) {
     report.errors.push(error);
   } finally {
-    try {
-      await gh.removeLabel(subject, SMOKE_LABEL);
-    } catch (error) {
-      report.errors.push(error);
+    for (const tidy of [
+      () => options.gh.removeLabel(options.subject, SMOKE_LABEL),
+      () => tidyUp(options, found),
+    ]) {
+      try {
+        await tidy();
+      } catch (error) {
+        report.errors.push(error);
+      }
     }
   }
   return report;
@@ -75,27 +96,50 @@ export async function canary(options: CanaryOptions): Promise<CanaryReport> {
 
 const seconds = (from: string, to: string): number => (Date.parse(to) - Date.parse(from)) / 1000;
 
-async function watch(options: CanaryOptions, subject: SubjectRef, report: CanaryReport): Promise<void> {
-  const { gh, asf, appLogin, pollMs = 2000, signal } = options;
-  const wait = () => sleep(pollMs, undefined, { signal });
-  const check = (name: string, ok: boolean | undefined, detail?: string) => {
-    report.checks.push({ name, result: ok === undefined ? "skipped" : ok ? "pass" : "fail", detail });
-  };
+const waitFor = (options: CanaryOptions) =>
+  sleep(options.pollMs ?? POLL_MS, undefined, { signal: options.signal });
 
+const check = (report: CanaryReport, name: string, ok: boolean | undefined, detail?: string) => {
+  report.checks.push({ name, result: ok === undefined ? "skipped" : ok ? "pass" : "fail", detail });
+};
+
+/** Adds the label, and returns when it was added by the ticket's timeline. */
+async function addLabel(options: CanaryOptions): Promise<string> {
+  const { gh, subject } = options;
   // A label a cancelled canary left: adding it again would send no webhook.
   if ((await gh.labels(subject)).includes(SMOKE_LABEL)) await gh.removeLabel(subject, SMOKE_LABEL);
   const before = await gh.labeledAt(subject, SMOKE_LABEL);
   await gh.addLabel(subject, SMOKE_LABEL);
   let labelAt = await gh.labeledAt(subject, SMOKE_LABEL);
-  for (let i = 1; labelAt === before && i < LABEL_POLLS; i++) {
-    await wait();
+  for (let i = 1; labelAt === before && i < LABEL_READS; i++) {
+    await waitFor(options);
     labelAt = await gh.labeledAt(subject, SMOKE_LABEL);
   }
   if (labelAt === undefined || labelAt === before) {
     throw new Error(`${describeSubject(subject)}'s timeline doesn't show ${SMOKE_LABEL} added.`);
   }
+  return labelAt;
+}
 
-  /** The App's comments since the label: its working comments, and the smoke run's reply. */
+/** The smoke runs on the ticket created since the label, newest first, by their run-name. */
+async function smokeRuns({ asf, subject }: CanaryOptions, labelAt: string) {
+  return (await asf.gh.runsSince(asf.repo, "smoke.yml", labelAt)).filter((run) =>
+    run.title.startsWith(`smoke · ${describeSubject(subject)} · `),
+  );
+}
+
+/**
+ * Waits for the reply of the smoke run the label started, and checks the working comment before
+ * it and after it. Returns that run and its reply's time, or undefined without a reply.
+ */
+async function waitForReply(
+  options: CanaryOptions,
+  labelAt: string,
+  report: CanaryReport,
+  found: Found,
+): Promise<{ runId: number; replyAt: string } | undefined> {
+  const { gh, appLogin, asf, subject } = options;
+  let runs: { id: number }[] = [];
   let workingAt: string | undefined;
   const read = async () => {
     const { comments, readAt } = await gh.commentsSince(subject, labelAt);
@@ -106,84 +150,122 @@ async function watch(options: CanaryOptions, subject: SubjectRef, report: Canary
     for (const c of working) {
       if (!workingAt || Date.parse(c.createdAt) < Date.parse(workingAt)) workingAt = c.createdAt;
     }
-    let reply: { comment: CommentEntry; tag: Tag } | undefined;
-    for (const comment of own) {
+    // Only the reply of a run the label started: an older run's can land in the window too.
+    const replies = own.flatMap((comment) => {
       const ending = readTag(comment.body);
-      if (ending.kind === "reply" && ending.tag.task === "smoke") reply ??= { comment, tag: ending.tag };
-    }
+      const runId =
+        ending.kind === "reply" && ending.tag.task === "smoke" ? ownerRunId(ending.tag.run) : undefined;
+      return runId === undefined ? [] : [{ comment, runId }];
+    });
+    if (replies.some((r) => !runs.some((run) => run.id === r.runId)))
+      runs = await smokeRuns(options, labelAt);
+    const reply = replies.find((r) => runs.some((run) => run.id === r.runId));
     return { readAt, working, reply };
   };
 
   let state = await read();
   while (!state.reply && seconds(labelAt, state.readAt) <= REPLY_WITHIN_S) {
-    await wait();
+    await waitFor(options);
     state = await read();
   }
   const { reply } = state;
-
   report.timings.working = workingAt === undefined ? undefined : seconds(labelAt, workingAt);
   check(
-    `Working comment within ${String(WORKING_WITHIN_S)} s of the label`,
+    report,
+    CHECKS.working,
     report.timings.working !== undefined && report.timings.working <= WORKING_WITHIN_S,
     report.timings.working === undefined ? "none came" : undefined,
   );
   report.timings.reply = reply ? seconds(labelAt, reply.comment.createdAt) : undefined;
   check(
-    "Reply within 3 minutes of the label",
+    report,
+    CHECKS.reply,
     report.timings.reply !== undefined && report.timings.reply <= REPLY_WITHIN_S,
     reply ? undefined : "none came",
   );
 
-  // The smoke run, by its run-name: the one that replied, or else the first since the label.
-  const runs = (await asf.gh.runsSince(asf.repo, "smoke.yml", labelAt)).filter((run) =>
-    run.title.startsWith(`smoke · ${describeSubject(subject)} · `),
-  );
-  const runId = reply ? ownerRunId(reply.tag.run) : runs.at(-1)?.id;
-  const run = runs.find((r) => r.id === runId);
-  let smoke = run ? await asf.gh.workflowRun(asf.repo, run.id) : undefined;
-  if (smoke) report.timings.runStart = seconds(labelAt, smoke.startedAt);
-
-  if (!reply) {
-    check("No working comment left after the reply", undefined, "no reply");
-    check("No Redis error in the smoke run's log", undefined, "no reply");
-    return;
+  // Without a reply, the run the label started is the first since it.
+  if (!reply) runs = await smokeRuns(options, labelAt);
+  found.runId = reply?.runId ?? runs.at(-1)?.id;
+  if (found.runId !== undefined) {
+    report.timings.runStart = seconds(labelAt, (await asf.gh.workflowRun(asf.repo, found.runId)).startedAt);
   }
-  const replyAt = reply.comment.createdAt;
+  if (!reply) {
+    check(report, CHECKS.cleanup, undefined, "no reply");
+    if (found.runId === undefined) {
+      check(
+        report,
+        CHECKS.redis,
+        false,
+        `no smoke run of ${describeSubject(subject)} by its run-name since the label`,
+      );
+    } else {
+      check(report, CHECKS.redis, undefined, "no reply");
+    }
+    return undefined;
+  }
 
+  const replyAt = reply.comment.createdAt;
   while (state.working.length && seconds(replyAt, state.readAt) <= CLEANUP_GRACE_S) {
-    await wait();
+    await waitFor(options);
     state = await read();
   }
   check(
-    "No working comment left after the reply",
+    report,
+    CHECKS.cleanup,
     !state.working.length,
     state.working.length
       ? `left after ${String(CLEANUP_GRACE_S)} s: ${state.working.map((c) => String(c.id)).join(", ")}`
       : undefined,
   );
-
-  if (!run || !smoke) {
-    check("No Redis error in the smoke run's log", false, `no smoke run ${reply.tag.run} by its run-name`);
-    return;
-  }
-  while (smoke.status !== "completed" && seconds(replyAt, smoke.readAt) <= RUN_DONE_WITHIN_S) {
-    await wait();
-    smoke = await asf.gh.workflowRun(asf.repo, run.id);
-  }
-  if (smoke.status !== "completed") {
-    check("No Redis error in the smoke run's log", false, `run ${String(run.id)} didn't complete`);
-    return;
-  }
-  const errors = (await asf.gh.runLog(asf.repo, run.id)).split("\n").filter((line) => REDIS_ERROR.test(line));
-  check(
-    "No Redis error in the smoke run's log",
-    !errors.length,
-    errors.length ? errors.map((line) => `\`${line.trim()}\``).join("<br>") : undefined,
-  );
+  return { runId: reply.runId, replyAt };
 }
 
+/** Waits for the smoke run to complete, and checks its log for Redis errors. */
+async function checkLog(
+  options: CanaryOptions,
+  { runId, replyAt }: { runId: number; replyAt: string },
+  report: CanaryReport,
+): Promise<void> {
+  const { asf } = options;
+  let run = await asf.gh.workflowRun(asf.repo, runId);
+  while (run.status !== "completed" && seconds(replyAt, run.readAt) <= RUN_DONE_WITHIN_S) {
+    await waitFor(options);
+    run = await asf.gh.workflowRun(asf.repo, runId);
+  }
+  if (run.status !== "completed") {
+    const within = `${String(RUN_DONE_WITHIN_S / 60)} minutes`;
+    check(report, CHECKS.redis, false, `run ${String(runId)} didn't complete within ${within} of the reply`);
+    return;
+  }
+  const errors = (await asf.gh.runLog(asf.repo, runId)).split("\n").filter((line) => REDIS_ERROR.test(line));
+  check(report, CHECKS.redis, !errors.length, errors.length ? errors.map(cell).join("<br>") : undefined);
+}
+
+/** Deletes the smoke run's reply and its working comments, so the ticket stays empty. */
+async function tidyUp({ gh, appLogin, subject }: CanaryOptions, { labelAt, runId }: Found): Promise<void> {
+  if (labelAt === undefined || runId === undefined) return;
+  const { comments } = await gh.commentsSince(subject, labelAt);
+  const ofRun = (comment: CommentEntry) => {
+    const ending = readTag(comment.body);
+    const owner =
+      ending.kind === "reply" ? ending.tag.run : ending.kind === "working" ? ending.run : undefined;
+    return owner !== undefined && ownerRunId(owner) === runId;
+  };
+  for (const comment of comments) {
+    if (comment.author === appLogin && ofRun(comment)) await gh.deleteComment(subject.repo, comment.id);
+  }
+}
+
+/** A log line as a table cell's text: what Markdown would read as a cell's end, code or HTML, escaped. */
+const cell = (line: string): string =>
+  line
+    .trim()
+    .replace(/[\\|`]/g, (c) => `\\${c}`)
+    .replace(/</g, "&lt;");
+
 /** The report as Markdown, for the job's summary. */
-export function summary(report: CanaryReport, subject: SubjectRef = CANARY_SUBJECT): string {
+export function summary(report: CanaryReport, subject: SubjectRef): string {
   const time = (s: number | undefined) => (s === undefined ? "none" : `${String(Math.round(s))} s`);
   const lines = [
     `## Canary on ${describeSubject(subject)}`,

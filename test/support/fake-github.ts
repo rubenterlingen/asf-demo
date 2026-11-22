@@ -759,7 +759,7 @@ export class FakeGitHub {
         const subject = this.subjects.get(variables.number as number);
         const nodes = (subject?.labelHistory ?? [])
           .filter((change) => change.action === "labeled")
-          .slice(-(variables.last as number))
+          .slice(-Number(/timelineItems\(last: (\d+)/.exec(query)?.[1]))
           .map((change) => ({ createdAt: change.createdAt, label: { name: change.label } }));
         return {
           data: { repository: { issueOrPullRequest: subject ? { timelineItems: { nodes } } : null } },

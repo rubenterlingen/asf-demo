@@ -466,7 +466,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       return { comments, readAt: date };
     },
 
-    /** When `label` was last added to a subject, by GitHub's clock; undefined when its last 20 additions of a label don't have it. */
+    /** When `label` was last added to a subject, by GitHub's clock; undefined when the last 20 labels added to it don't have it. */
     async labeledAt(subject: SubjectRef, label: string): Promise<string | undefined> {
       type Labeled = { createdAt: string; label: { name: string } };
       const data = await graphql<{
@@ -475,7 +475,6 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
         owner: subject.repo.owner,
         name: subject.repo.name,
         number: subject.number,
-        last: 20,
       });
       return data.repository.issueOrPullRequest?.timelineItems.nodes
         .filter((node) => node.label.name === label)
@@ -592,15 +591,15 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       }
     },
 
-    /** One workflow run: its run-name, its status, when its job started; and GitHub's clock then. */
+    /** One workflow run: its status, when its latest attempt started; and GitHub's clock then. */
     async workflowRun(
       repo: string,
       id: number,
-    ): Promise<{ title: string; status: string; startedAt: string; readAt: string }> {
-      type Run = { display_title: string; status: string; run_started_at: string };
+    ): Promise<{ status: string; startedAt: string; readAt: string }> {
+      type Run = { status: string; run_started_at: string };
       const { body, date } = await request("GET", `/repos/${repo}/actions/runs/${String(id)}`);
       const run = body as Run;
-      return { title: run.display_title, status: run.status, startedAt: run.run_started_at, readAt: date };
+      return { status: run.status, startedAt: run.run_started_at, readAt: date };
     },
 
     /** The logs of a completed run's jobs, one after the other. */
@@ -623,8 +622,8 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
   return client;
 }
 
-/** A comment as the REST API lists it. */
-export type CommentEntry = { id: number; author: string; body: string; createdAt: string };
+/** A comment as the REST API lists it: a retro's entry's author, body and time, and its ID. */
+export type CommentEntry = Pick<Entry, "author" | "body" | "createdAt"> & { id: number };
 
 type Page<T> = { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: T[] };
 type InputNode = {
@@ -746,11 +745,12 @@ const SUBJECT_QUERY = `query AsfSubject($owner: String!, $name: String!, $number
   }
 }`;
 
-const LABELED_QUERY = `query AsfLabeled($owner: String!, $name: String!, $number: Int!, $last: Int!) {
+/** The last 20 labels added: the canary's label is the newest of them. */
+const LABELED_QUERY = `query AsfLabeled($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issueOrPullRequest(number: $number) {
-      ... on Issue { timelineItems(last: $last, itemTypes: [LABELED_EVENT]) { nodes { ... on LabeledEvent { createdAt label { name } } } } }
-      ... on PullRequest { timelineItems(last: $last, itemTypes: [LABELED_EVENT]) { nodes { ... on LabeledEvent { createdAt label { name } } } } }
+      ... on Issue { timelineItems(last: 20, itemTypes: [LABELED_EVENT]) { nodes { ... on LabeledEvent { createdAt label { name } } } } }
+      ... on PullRequest { timelineItems(last: 20, itemTypes: [LABELED_EVENT]) { nodes { ... on LabeledEvent { createdAt label { name } } } } }
     }
   }
 }`;

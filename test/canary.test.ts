@@ -49,7 +49,14 @@ type Factory = {
   cleanup?: number;
   done?: number;
   log?: string;
+  /** The smoke run's run-name, when it isn't the smoke workflow's. */
+  title?: string;
+  /** When a reply from an older smoke run on #44 lands, as one that ran late. */
+  stale?: number;
 };
+
+/** An older smoke run on #44, from before the canary's label. */
+const OLD_RUN = 6990;
 
 const WORKS: Factory = { working: 3, start: 20, reply: 60, cleanup: 65, done: 70 };
 
@@ -87,10 +94,21 @@ function factory(steps: Factory): void {
       return comment;
     };
     let when: string | undefined;
+    if ((when = due("stale"))) {
+      const tag = replyTag({
+        run: `${String(OLD_RUN)}-1`,
+        startedAt: when,
+        mark: null,
+        task: "smoke",
+        tries: 1,
+      });
+      post(`I finished the smoke test.\n\n${tag}`, when);
+    }
     if ((when = due("working"))) working = post(workingBody("Thinking…", "7001"), when);
     if ((when = due("start"))) {
       run = gh.addRun(7001, "smoke", TICKET);
-      run.title = `smoke · ${ASF_REPO}#${String(TICKET)} · try 1 · comment ${String(working?.id ?? "")}`;
+      run.title =
+        steps.title ?? `smoke · ${ASF_REPO}#${String(TICKET)} · try 1 · comment ${String(working?.id ?? "")}`;
       run.startedAt = when;
     }
     if ((when = due("reply")) && run) {
@@ -150,8 +168,15 @@ function canary(
   });
 }
 
-/** The App took `agent:smoke` off #44 again, after it added it. */
-function assertLabelRemoved(): void {
+/** The App took `agent:smoke` off #44 again, after it added it, and left none of the run's comments. */
+function assertTidy(): void {
+  assert.deepEqual(
+    gh
+      .subject(TICKET)
+      .comments.filter((c) => c.author === BOT_LOGIN && !c.body.includes(`asf-reply ${String(OLD_RUN)}-`)),
+    [],
+    "#44 is empty again",
+  );
   assert.equal(gh.subject(TICKET).labels.includes(SMOKE), false, "agent:smoke is off #44");
   const smoke = gh.labelEvents.filter((event) => event.number === TICKET && event.label === SMOKE);
   assert.deepEqual(
@@ -165,7 +190,7 @@ const row = (summary: string, check: string) =>
   summary
     .split("\n")
     .find((line) => line.startsWith(`| ${check} |`))
-    ?.split("|")
+    ?.split(/(?<!\\)\|/)
     .slice(2, -1)
     .map((cell) => cell.trim())
     .join(" | ");
@@ -176,7 +201,7 @@ test("a canary whose smoke run works end to end passes, and its summary has the 
   const { code, output, summary } = await canary();
 
   assert.equal(code, 0, output);
-  assertLabelRemoved();
+  assertTidy();
   assert.equal(row(summary, "the working comment"), "3 s");
   assert.equal(row(summary, "the smoke run's start"), "20 s");
   assert.equal(row(summary, "the reply"), "60 s");
@@ -197,7 +222,7 @@ test("a working comment later than 10 s after the label fails the canary", async
   const { code, summary } = await canary();
 
   assert.equal(code, 1);
-  assertLabelRemoved();
+  assertTidy();
   assert.equal(row(summary, "the working comment"), "15 s");
   assert.match(row(summary, "Working comment within 10 s of the label") ?? "", /^fail/);
   assert.equal(row(summary, "Reply within 3 minutes of the label"), "pass");
@@ -209,7 +234,7 @@ test("no reply within 3 minutes fails the canary", async () => {
   const { code, summary } = await canary();
 
   assert.equal(code, 1);
-  assertLabelRemoved();
+  assertTidy();
   assert.equal(row(summary, "the reply"), "none");
   assert.equal(row(summary, "the smoke run's start"), "20 s");
   assert.match(row(summary, "Reply within 3 minutes of the label") ?? "", /^fail/);
@@ -221,21 +246,24 @@ test("a working comment still on #44 after the reply's grace fails the canary", 
   const { code, summary } = await canary();
 
   assert.equal(code, 1);
-  assertLabelRemoved();
+  assertTidy();
   assert.match(row(summary, "No working comment left after the reply") ?? "", /^fail/);
   assert.equal(row(summary, "No Redis error in the smoke run's log"), "pass");
 });
 
 test("a Redis error in the smoke run's end step fails the canary, and the summary names it", async () => {
-  const error = "Releasing asf-route-rubenterlingen/asf-demo-44 failed: RedisError: Redis EVAL: fetch failed";
+  const error = "Releasing asf-route-rubenterlingen/asf-demo-44 failed: RedisError: Redis EVAL: 503 `a | b`";
   factory({ ...WORKS, log: jobLog([error]) });
 
   const { code, summary } = await canary();
 
   assert.equal(code, 1);
-  assertLabelRemoved();
-  assert.match(row(summary, "No Redis error in the smoke run's log") ?? "", /^fail/);
-  assert.ok(summary.includes(error), summary);
+  assertTidy();
+  assert.equal(
+    row(summary, "No Redis error in the smoke run's log"),
+    "fail: 2026-11-20T10:01:41.0000000Z Releasing asf-route-rubenterlingen/asf-demo-44 failed: RedisError: Redis EVAL: 503 \\`a \\| b\\`",
+    "the line, with what Markdown would read as table or code escaped",
+  );
 });
 
 test("agent:smoke left on #44 by a cancelled canary comes off first, so adding it sends a webhook", async () => {
@@ -245,7 +273,7 @@ test("agent:smoke left on #44 by a cancelled canary comes off first, so adding i
   const { code, output } = await canary();
 
   assert.equal(code, 0, output);
-  assertLabelRemoved();
+  assertTidy();
   assert.deepEqual(
     gh.labelEvents.map((event) => event.action),
     ["unlabeled", "labeled", "unlabeled"],
@@ -265,5 +293,55 @@ test("a cancelled canary still takes agent:smoke off #44", async () => {
   });
 
   assert.equal(code, 1);
-  assertLabelRemoved();
+  assertTidy();
+});
+
+test("a working comment that never comes fails the canary", async () => {
+  factory({ ...WORKS, working: undefined });
+
+  const { code, summary } = await canary();
+
+  assert.equal(code, 1);
+  assertTidy();
+  assert.equal(row(summary, "the working comment"), "none");
+  assert.equal(row(summary, "Working comment within 10 s of the label"), "fail: none came");
+});
+
+test("an older smoke run's reply in the window isn't this canary's: only the reply of the run the label started counts", async () => {
+  gh.addRun(OLD_RUN, "smoke", TICKET).status = "completed";
+  factory({ ...WORKS, stale: 10 });
+
+  const { code, output, summary } = await canary();
+
+  assert.equal(code, 0, output);
+  assertTidy();
+  assert.equal(row(summary, "the reply"), "60 s");
+  assert.equal(gh.replies(TICKET).length, 1, "the older run's reply stays: it isn't this canary's");
+});
+
+test("a smoke run that never completes fails the Redis check, as its log can't be read", async () => {
+  factory({ ...WORKS, done: undefined });
+
+  const { code, summary } = await canary();
+
+  assert.equal(code, 1);
+  assertTidy();
+  assert.equal(
+    row(summary, "No Redis error in the smoke run's log"),
+    "fail: run 7001 didn't complete within 3 minutes of the reply",
+  );
+});
+
+test("a smoke run without the smoke workflow's run-name fails the Redis check: its reply isn't this canary's", async () => {
+  factory({ ...WORKS, title: "Smoke" });
+
+  const { code, summary } = await canary();
+
+  assert.equal(code, 1);
+  assert.equal(gh.subject(TICKET).labels.includes(SMOKE), false);
+  assert.equal(row(summary, "Reply within 3 minutes of the label"), "fail: none came");
+  assert.equal(
+    row(summary, "No Redis error in the smoke run's log"),
+    "fail: no smoke run of rubenterlingen/asf-demo#44 by its run-name since the label",
+  );
 });
