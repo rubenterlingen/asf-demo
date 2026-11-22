@@ -32,6 +32,7 @@ import {
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
 import {
   afterCloseOf,
+  guarded,
   handsOff,
   isTask,
   replyMark,
@@ -283,11 +284,11 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
       // A run that failed or ran out of time before its agent replied tries again while the chain
       // guard allows: each try counts as a run. It posts nothing, and its next try takes over its
       // working comment. Input that came in meanwhile starts the count of tries afresh, as a
-      // human was there. A task that looks back on a closed PR tries by its own count:
-      // needs-human and the PR's chain count never hold it back.
+      // human was there. A task that looks back on a closed PR, or one the guard doesn't count,
+      // tries by its own count: needs-human and the chain count never hold it back.
       const others = (active ?? []).filter((other) => !isSelf(other, self));
       const chainAllows = async (subject: SubjectView) =>
-        afterCloseOf(run.task)
+        afterCloseOf(run.task) || !guarded(run.task)
           ? run.try < CHAIN_LIMIT
           : !subject.labels.includes(NEEDS_HUMAN) &&
             ((await attempt(() => chainRuns(gh, run.subject, subject, options.appLogin, others))) ??

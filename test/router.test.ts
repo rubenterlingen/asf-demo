@@ -269,9 +269,41 @@ test("new input on an interruptible run keeps its working comment: the new run t
 });
 
 test("an event the chain guard stops posts no working comment", async () => {
-  ticket().labels.push("agent:smoke");
+  ticket();
   for (const run of [1, 2, 3])
     world.gh.comment(7, BOT_LOGIN, `Done.\n\n<!-- asf-reply ${String(run)}-1 ${world.gh.now()} -->`);
+
+  const exit = await world.route({
+    number: 7,
+    event: "issues",
+    action: "labeled",
+    label: "agent:implement",
+    actor: BOT_LOGIN,
+  });
+
+  assert.match(exit.output, /Stopped: implement/);
+  assert.deepEqual(world.gh.working(7), []);
+  assert.deepEqual(started(), []);
+});
+
+test("smoke runs the App starts, as the daily canary's, never trip the chain guard nor count for it", async () => {
+  ticket().labels.push("agent:smoke");
+  const smoke = { number: 7, event: "issues", action: "labeled", label: "agent:smoke", actor: BOT_LOGIN };
+  const outputs = [];
+  for (let i = 0; i < 4; i++) {
+    outputs.push((await world.route(smoke)).output);
+    await finish(await begin("smoke"));
+  }
+  const implement = await world.route({ ...smoke, label: "agent:implement" });
+
+  for (const output of outputs) assert.match(output, /Started smoke/);
+  assert.equal(world.gh.subject(7).comments.filter((c) => c.body.startsWith("I've paused")).length, 0);
+  assert.equal(world.gh.subject(7).labels.includes("needs-human"), false);
+  assert.match(implement.output, /Started implement/, "the smoke runs don't count for other tasks");
+});
+
+test("needs-human never holds back a smoke run", async () => {
+  ticket().labels.push("agent:smoke", "needs-human");
 
   const exit = await world.route({
     number: 7,
@@ -281,9 +313,7 @@ test("an event the chain guard stops posts no working comment", async () => {
     actor: BOT_LOGIN,
   });
 
-  assert.match(exit.output, /Stopped: smoke/);
-  assert.deepEqual(world.gh.working(7), []);
-  assert.deepEqual(started(), []);
+  assert.match(exit.output, /Started smoke/);
 });
 
 test("input while comment response runs starts it again, and the new run cancels the old one", async () => {
@@ -325,23 +355,23 @@ test("starting a work task cancels the comment response on the same subject", as
 });
 
 test("the chain guard stops a 4th run without human input, until a human writes", async () => {
-  ticket().labels.push("agent:smoke");
+  ticket();
   for (let i = 0; i < 3; i++) {
     await world.route({
       number: 7,
       event: "issues",
       action: "labeled",
-      label: "agent:smoke",
+      label: "agent:implement",
       actor: BOT_LOGIN,
     });
-    await finish(await begin("smoke"));
+    await finish(await begin("implement"));
   }
 
   const stopped = await world.route({
     number: 7,
     event: "issues",
     action: "labeled",
-    label: "agent:smoke",
+    label: "agent:implement",
     actor: BOT_LOGIN,
   });
   const replies = () => world.gh.subject(7).comments.filter((c) => c.body.startsWith("I've paused"));
@@ -350,7 +380,7 @@ test("the chain guard stops a 4th run without human input, until a human writes"
     number: 7,
     event: "issues",
     action: "labeled",
-    label: "agent:smoke",
+    label: "agent:implement",
     actor: BOT_LOGIN,
   });
   const human = await world.route({
@@ -358,7 +388,7 @@ test("the chain guard stops a 4th run without human input, until a human writes"
     comment_id: world.gh.comment(7, "ruben", "Try once more.").id,
   });
 
-  assert.match(stopped.output, /Stopped: smoke on .*#7 after 3 runs without human input/);
+  assert.match(stopped.output, /Stopped: implement on .*#7 after 3 runs without human input/);
   assert.deepEqual(paused, [
     [BOT_LOGIN, "I've paused after 3 runs without your input. Reply to continue.\n\n<!-- asf-paused -->"],
   ]);
@@ -645,19 +675,19 @@ test("the chain guard counts the runs that started after the last human input, e
 });
 
 test("failed runs count for the chain guard, and their input stays unhandled past the pause", async () => {
-  ticket().labels.push("agent:smoke");
+  ticket();
   const input = world.gh.comment(7, "ruben", "Please do this.");
   // The last of three tries: its reply counts all three.
-  await world.job({ number: 7, task: "smoke", try: 3, claude: { complete: false } }).all();
+  await world.job({ number: 7, try: 3, claude: { complete: false } }).all();
 
-  const app = { number: 7, event: "issues", action: "labeled", label: "agent:smoke", actor: BOT_LOGIN };
+  const app = { number: 7, event: "issues", action: "labeled", label: "agent:implement", actor: BOT_LOGIN };
   const stopped = await world.route(app);
   const retry = world.gh.comment(7, "ruben", "Try again.");
   await world.route({ number: 7, comment_id: retry.id });
   const log = `${world.dir}/prompts.txt`;
   await world.job({ number: 7, claude: { promptLog: log } }).all();
 
-  assert.match(stopped.output, /Stopped: smoke on .*#7 after 3 runs without human input/);
+  assert.match(stopped.output, /Stopped: implement on .*#7 after 3 runs without human input/);
   assert.equal(
     readFileSync(log, "utf8").split("Changes:\n").at(-1),
     `- new comment: ${input.url}\n- new comment: ${retry.url}\n`,
@@ -665,7 +695,7 @@ test("failed runs count for the chain guard, and their input stays unhandled pas
 });
 
 test("working comments don't count for the chain guard", async () => {
-  ticket().labels.push("agent:smoke");
+  ticket();
   world.gh.comment(7, "ruben", "Go on.");
   for (const run of [1, 2, 3])
     world.gh.comment(7, BOT_LOGIN, `Thinking…\n\n<!-- asf-working ${String(run)}-1 -->`);
@@ -674,11 +704,11 @@ test("working comments don't count for the chain guard", async () => {
     number: 7,
     event: "issues",
     action: "labeled",
-    label: "agent:smoke",
+    label: "agent:implement",
     actor: BOT_LOGIN,
   });
 
-  assert.match(exit.output, /Started smoke/);
+  assert.match(exit.output, /Started implement/);
 });
 
 /** A factory PR, #8 from `agent/7`, with `labels`. */
@@ -883,28 +913,28 @@ test("a retry starts its task for every task, also past the chain guard and with
 });
 
 test("the quiet tries count for the chain guard: those still at work, and those before a reply", async () => {
-  ticket().labels.push("agent:smoke");
+  ticket();
   world.gh.comment(7, "ruben", "Go on.");
   world.gh.comment(7, BOT_LOGIN, `Done.\n\n<!-- asf-reply 1-1 ${world.gh.now()} -->`);
   world.gh.addRun(8001, "comment-response", 7, { try: 3 });
-  const smoke = { number: 7, event: "issues", action: "labeled", label: "agent:smoke", actor: BOT_LOGIN };
+  const app = { number: 7, event: "issues", action: "labeled", label: "agent:implement", actor: BOT_LOGIN };
 
-  const atWork = await world.route(smoke);
+  const atWork = await world.route(app);
   world.gh.workflowRuns.length = 0;
-  world.gh.subject(7).labels = ["agent:implement", "agent:smoke"];
+  world.gh.subject(7).labels = ["agent:implement"];
   world.gh.comment(
     7,
     BOT_LOGIN,
-    `Gave up.\n\n<!-- asf-reply 2-1 ${world.gh.now()} failed task=smoke tries=3 -->`,
+    `Gave up.\n\n<!-- asf-reply 2-1 ${world.gh.now()} failed task=implement tries=3 -->`,
   );
-  const replied = await world.route(smoke);
+  const replied = await world.route(app);
 
   assert.match(
     atWork.output,
-    /Stopped: smoke on .*#7 after 3 runs/,
+    /Stopped: implement on .*#7 after 3 runs/,
     "1 reply, and 2 quiet tries before the one at work",
   );
-  assert.match(replied.output, /Stopped: smoke on .*#7 after 4 runs/);
+  assert.match(replied.output, /Stopped: implement on .*#7 after 4 runs/);
 });
 
 test("a second input-pending for the same input replaces the first comment response it started", async () => {
