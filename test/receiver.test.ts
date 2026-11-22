@@ -406,6 +406,21 @@ test("with Redis down, the event is routed without the lock, and the log says wh
   assert.deepEqual(errors, [`${REPO}#7 goes on without its lock: Redis SET: 503 Service Unavailable`]);
 });
 
+test("a short Redis outage is retried, so the event is routed under its lock", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const comment = world.gh.comment(7, "ruben", "Plan this.");
+  world.redis.failNext = 2;
+
+  const { line } = await deliver(commented(7, comment.id));
+
+  assert.equal(line, `Started comment-response on ${REPO}#7.`);
+  assert.equal(world.redis.failNext, 0);
+  assert.ok(
+    world.redis.commands.some((c) => c.startsWith(`SET `)),
+    "the lock was taken after the retries",
+  );
+});
+
 test("a route that fails is tried once more", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const comment = world.gh.comment(7, "ruben", "Plan this.");

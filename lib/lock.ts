@@ -19,24 +19,36 @@ export class RedisError extends Error {}
 
 /** How long one command may take before it counts as failed. */
 const TIMEOUT_MS = 10_000;
+/** Retries after a request that didn't get through or got a 5xx, as @upstash/redis does by default. */
+const RETRIES = 5;
+const backoff = (retry: number): number => Math.exp(retry) * 50;
 
 async function command(redis: Redis, ...words: string[]): Promise<unknown> {
   const what = `Redis ${words[0] ?? ""}`;
-  let response: Response;
-  try {
-    response = await fetch(redis.url, {
-      method: "POST",
-      headers: { authorization: `Bearer ${redis.token}`, "content-type": "application/json" },
-      body: JSON.stringify(words),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-  } catch (error) {
-    throw new RedisError(`${what}: ${String(error)}`);
+  for (let retry = 0; ; retry++) {
+    let failure: string;
+    try {
+      const response = await fetch(redis.url, {
+        method: "POST",
+        headers: { authorization: `Bearer ${redis.token}`, "content-type": "application/json" },
+        body: JSON.stringify(words),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (response.ok) {
+        const answer = (await response.json()) as { result?: unknown; error?: string };
+        if (answer.error) throw new RedisError(`${what}: ${answer.error}`);
+        return answer.result;
+      }
+      failure = `${what}: ${String(response.status)} ${await response.text()}`;
+      // A 4xx is the request's own fault: trying it again gets the same answer.
+      if (response.status < 500) throw new RedisError(failure);
+    } catch (error) {
+      if (error instanceof RedisError) throw error;
+      failure = `${what}: ${String(error)}`;
+    }
+    if (retry >= RETRIES) throw new RedisError(failure);
+    await new Promise((resolve) => setTimeout(resolve, backoff(retry)));
   }
-  if (!response.ok) throw new RedisError(`${what}: ${String(response.status)} ${await response.text()}`);
-  const answer = (await response.json()) as { result?: unknown; error?: string };
-  if (answer.error) throw new RedisError(`${what}: ${answer.error}`);
-  return answer.result;
 }
 
 /** Scripts that act on KEYS[1] only while `owner`, ARGV[1], holds it: an expired lock taken since stays. */

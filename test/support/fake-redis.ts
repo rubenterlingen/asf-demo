@@ -13,6 +13,8 @@ export class FakeRedis {
   url = "";
   /** Makes every command fail with a 503 that isn't JSON, as an outage would. */
   down = false;
+  /** Makes this many commands fail with a 503 first, as a short outage would. */
+  failNext = 0;
 
   private server = createServer((req, res) => {
     let body = "";
@@ -26,7 +28,8 @@ export class FakeRedis {
         answer(401, { error: "Unauthorized" });
         return;
       }
-      if (this.down) {
+      if (this.down || this.failNext > 0) {
+        if (this.failNext > 0) this.failNext--;
         res.writeHead(503, { "content-type": "text/plain" });
         res.end("Service Unavailable");
         return;
