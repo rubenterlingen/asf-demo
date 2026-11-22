@@ -55,6 +55,8 @@ export type Commit = {
   oid: string;
   message: string;
   committedAt: string;
+  /** A merge commit, with two parents, as an "Update branch". */
+  merge?: boolean;
   /** The rolled-up state, as SUCCESS, FAILURE or PENDING; none without CI. */
   ci?: string;
   checks: { name: string; conclusion: string; url: string }[];
@@ -121,6 +123,8 @@ export class FakeGitHub {
   readonly subjects = new Map<number, Subject>();
   /** Roles per login, as GitHub's collaborator permission endpoint reports them. */
   readonly roles = new Map<string, string>();
+  /** Author associations per login, as GraphQL's authorAssociation reports them: NONE by default. */
+  readonly associations = new Map<string, string>();
   readonly dispatches: Dispatch[] = [];
   /** The writes made, in order, as `<what> <target>`: for checking what happened before what. */
   readonly writes: string[] = [];
@@ -208,7 +212,11 @@ export class FakeGitHub {
       reactions: [],
       comments: [],
       reviews: [],
-      commits: [],
+      // A PR has its head commit.
+      commits:
+        kind === "pr"
+          ? [{ oid: `head${String(number)}`, message: "Start", committedAt: this.now(), checks: [] }]
+          : [],
       closes: [],
       labelHistory: [],
     };
@@ -651,7 +659,7 @@ export class FakeGitHub {
     const { query, variables } = body as { query: string; variables: Record<string, unknown> };
     const operation = /(?:query|mutation) (\w+)/.exec(query)?.[1];
     const after = variables.after as string | undefined;
-    const view = new GraphView(viewer);
+    const view = new GraphView(viewer, this.associations);
 
     switch (operation) {
       case "AsfSubject": {
@@ -665,6 +673,12 @@ export class FakeGitHub {
         if (subject?.kind !== "pr") return { data: { repository: { pullRequest: null } } };
         const tickets = subject.closes.flatMap((n) => this.subjects.get(n) ?? []);
         return { data: { repository: { pullRequest: view.retro(subject, tickets) } } };
+      }
+      case "AsfMoreRetroComments": {
+        const subject = [...this.subjects.values()].find((s) => s.nodeId === variables.id);
+        return {
+          data: { node: subject ? { comments: view.page(subject.comments, after, view.entry) } : null },
+        };
       }
       case "AsfMoreComments": {
         const subject = [...this.subjects.values()].find((s) => s.nodeId === variables.id);
@@ -713,9 +727,11 @@ export class FakeGitHub {
 class GraphView {
   static readonly PAGE = 100;
   private readonly viewer: string;
+  private readonly associations: Map<string, string>;
 
-  constructor(viewer: string) {
+  constructor(viewer: string, associations: Map<string, string>) {
     this.viewer = viewer;
+    this.associations = associations;
   }
 
   page<T>(items: T[], after: string | undefined, render: (item: T) => unknown) {
@@ -757,6 +773,7 @@ class GraphView {
   /** One of the entries a retro reads: a comment, review or review comment. */
   entry = (c: Comment) => ({
     author: { login: c.author.replace(/\[bot\]$/, "") },
+    authorAssociation: this.associations.get(c.author) ?? "NONE",
     viewerDidAuthor: c.author === this.viewer,
     body: c.body,
     createdAt: c.createdAt,
@@ -765,8 +782,10 @@ class GraphView {
 
   /** A PR as the retro's query reads it, with the tickets it closes. */
   retro(pr: Subject, tickets: Subject[]) {
-    const nodes = <T>(items: T[]) => ({ nodes: items });
+    const nodes = (items: unknown[]) => this.page(items, undefined, (item) => item);
+    const newest = pr.commits.slice(-GraphView.PAGE);
     return {
+      id: pr.nodeId,
       number: pr.number,
       title: pr.title,
       body: pr.body,
@@ -774,10 +793,9 @@ class GraphView {
       state: pr.state,
       createdAt: pr.createdAt,
       headRefName: pr.headRef,
-      headRefOid: pr.headOid,
       author: { login: pr.author },
       labels: nodes(pr.labels.map((name) => ({ name }))),
-      comments: nodes(pr.comments.map(this.entry)),
+      comments: this.page(pr.comments, undefined, this.entry),
       reviews: nodes(
         pr.reviews.map((r) => ({
           ...this.entry(r),
@@ -797,12 +815,14 @@ class GraphView {
           })),
         ),
       ),
-      commits: nodes(
-        pr.commits.map((c) => ({
+      commits: {
+        pageInfo: { hasPreviousPage: pr.commits.length > newest.length },
+        nodes: newest.map((c) => ({
           commit: {
             oid: c.oid,
             messageHeadline: c.message,
             committedDate: c.committedAt,
+            parents: { totalCount: c.merge ? 2 : 1 },
             statusCheckRollup: c.ci
               ? {
                   state: c.ci,
@@ -818,16 +838,17 @@ class GraphView {
               : null,
           },
         })),
-      ),
+      },
       closingIssuesReferences: nodes(
         tickets.map((t) => ({
+          id: t.nodeId,
           number: t.number,
           title: t.title,
           body: t.body,
           url: t.url,
           lastEditedAt: t.lastEditedAt,
           labels: nodes(t.labels.map((name) => ({ name }))),
-          comments: nodes(t.comments.map(this.entry)),
+          comments: this.page(t.comments, undefined, this.entry),
           timelineItems: nodes(t.labelHistory.map(labelItem)),
         })),
       ),

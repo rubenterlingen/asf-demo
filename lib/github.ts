@@ -42,12 +42,8 @@ const ACTIVE_STATUSES = ["requested", "waiting", "pending", "queued", "in_progre
 export const appLogin = (slug: string): string => `${slug}[bot]`;
 
 function api(apiUrl: string, credential: string) {
-  /** One call, and GitHub's clock when it answered. */
-  async function request(
-    method: string,
-    path: string,
-    body?: unknown,
-  ): Promise<{ body: unknown; date: string }> {
+  /** One call's response, which failed with a GitHubError unless GitHub answered ok. */
+  async function send(method: string, path: string, body?: unknown): Promise<Response> {
     const response = await fetch(`${apiUrl}${path}`, {
       method,
       headers: {
@@ -63,6 +59,16 @@ function api(apiUrl: string, credential: string) {
         response.status,
       );
     }
+    return response;
+  }
+
+  /** One call, and GitHub's clock when it answered. */
+  async function request(
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<{ body: unknown; date: string }> {
+    const response = await send(method, path, body);
     return {
       body: response.status === 204 ? undefined : await response.json(),
       date: new Date(response.headers.get("date") ?? Date.now()).toISOString(),
@@ -75,14 +81,7 @@ function api(apiUrl: string, credential: string) {
 
   /** A file GitHub serves, such as an artifact's zip: fetch follows its redirect to storage. */
   async function download(path: string): Promise<Buffer> {
-    const response = await fetch(`${apiUrl}${path}`, { headers: { authorization: `Bearer ${credential}` } });
-    if (!response.ok) {
-      throw new GitHubError(
-        `GET ${path}: ${String(response.status)} ${await response.text()}`,
-        response.status,
-      );
-    }
-    return Buffer.from(await response.arrayBuffer());
+    return Buffer.from(await (await send("GET", path)).arrayBuffer());
   }
 
   /** A query's data, and GitHub's clock when it answered. */
@@ -303,7 +302,10 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       };
     },
 
-    /** A PR and the tickets it closes, as a retro looks back on them: 100 of each list at most. */
+    /**
+     * A PR and the tickets it closes, as a retro looks back on them. Their comments are read in
+     * full; the other lists up to 100 each (the newest 100 commits), and `cut` names those with more.
+     */
     async readRetroSources(ref: SubjectRef): Promise<RetroSources> {
       const data = await graphql<{ repository: { pullRequest: RetroNode | null } }>(RETRO_QUERY, {
         owner: ref.repo.owner,
@@ -312,6 +314,44 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       });
       const pr = data.repository.pullRequest;
       if (!pr) throw new GitHubError(`${repoPath(ref.repo)}#${String(ref.number)} isn't a PR`, 404);
+      const comments = async (node: { id: string; comments: Page<EntryNode> }) =>
+        (
+          await allPages(node.comments, async (after) => {
+            const more = await graphql<{ node: { comments: Page<EntryNode> } }>(MORE_RETRO_COMMENTS, {
+              id: node.id,
+              after,
+            });
+            return more.node.comments;
+          })
+        ).map(toEntry);
+      const cut: string[] = [];
+      const mark = (connection: { pageInfo: { hasNextPage: boolean } }, name: string) => {
+        if (connection.pageInfo.hasNextPage) cut.push(name);
+      };
+      mark(pr.reviews, "reviews");
+      mark(pr.reviewThreads, "review threads");
+      if (pr.commits.pageInfo.hasPreviousPage) cut.push("commits: only the newest 100 are in");
+      mark(pr.closingIssuesReferences, "tickets it closes");
+      const tickets = [];
+      for (const ticket of pr.closingIssuesReferences.nodes) {
+        mark(ticket.timelineItems, `label history of ticket #${String(ticket.number)}`);
+        tickets.push({
+          number: ticket.number,
+          title: ticket.title,
+          body: ticket.body,
+          url: ticket.url,
+          lastEditedAt: ticket.lastEditedAt,
+          labels: ticket.labels.nodes.map((label) => label.name),
+          comments: await comments(ticket),
+          labelHistory: ticket.timelineItems.nodes.map((item) => ({
+            action: item.__typename === "LabeledEvent" ? ("added" as const) : ("removed" as const),
+            label: item.label.name,
+            actor: item.actor?.login ?? "ghost",
+            createdAt: item.createdAt,
+          })),
+          left: { comments: 0, reviews: 0, reviewComments: 0 },
+        });
+      }
       return {
         number: pr.number,
         title: pr.title,
@@ -321,47 +361,41 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
         createdAt: pr.createdAt,
         author: pr.author?.login ?? "ghost",
         headRef: pr.headRefName,
-        headOid: pr.headRefOid,
         labels: pr.labels.nodes.map((label) => label.name),
-        comments: pr.comments.nodes.map(toEntry),
+        comments: await comments(pr),
         reviews: pr.reviews.nodes.map((review) => ({
           ...toEntry(review),
           state: review.state,
           commit: review.commit?.oid ?? null,
           comments: review.comments.totalCount,
         })),
-        threads: pr.reviewThreads.nodes.map((thread) => ({
-          path: thread.path,
-          line: thread.line,
-          resolved: thread.isResolved,
-          comments: thread.comments.nodes.map(toEntry),
-        })),
-        commits: pr.commits.nodes.map(({ commit }) => ({
-          oid: commit.oid,
-          message: commit.messageHeadline,
-          committedAt: commit.committedDate,
-          ci: commit.statusCheckRollup?.state ?? null,
-          checks: (commit.statusCheckRollup?.contexts.nodes ?? []).map((check) =>
-            check.__typename === "CheckRun"
-              ? { name: check.name, result: check.conclusion ?? "PENDING", url: check.detailsUrl }
-              : { name: check.context, result: check.state, url: check.targetUrl },
-          ),
-        })),
-        tickets: pr.closingIssuesReferences.nodes.map((ticket) => ({
-          number: ticket.number,
-          title: ticket.title,
-          body: ticket.body,
-          url: ticket.url,
-          lastEditedAt: ticket.lastEditedAt,
-          labels: ticket.labels.nodes.map((label) => label.name),
-          comments: ticket.comments.nodes.map(toEntry),
-          labelHistory: ticket.timelineItems.nodes.map((item) => ({
-            action: item.__typename === "LabeledEvent" ? "added" : "removed",
-            label: item.label.name,
-            actor: item.actor?.login ?? "ghost",
-            createdAt: item.createdAt,
-          })),
-        })),
+        threads: pr.reviewThreads.nodes.map((thread) => {
+          mark(thread.comments, `comments of the thread on ${thread.path}`);
+          return {
+            path: thread.path,
+            line: thread.line,
+            resolved: thread.isResolved,
+            comments: thread.comments.nodes.map(toEntry),
+          };
+        }),
+        commits: pr.commits.nodes.map(({ commit }) => {
+          if (commit.statusCheckRollup) mark(commit.statusCheckRollup.contexts, `checks of ${commit.oid}`);
+          return {
+            oid: commit.oid,
+            message: commit.messageHeadline,
+            committedAt: commit.committedDate,
+            merge: commit.parents.totalCount > 1,
+            ci: commit.statusCheckRollup?.state ?? null,
+            checks: (commit.statusCheckRollup?.contexts.nodes ?? []).map((check) =>
+              check.__typename === "CheckRun"
+                ? { name: check.name, result: check.conclusion ?? "PENDING", url: check.detailsUrl }
+                : { name: check.context, result: check.state, url: check.targetUrl },
+            ),
+          };
+        }),
+        tickets,
+        left: { comments: 0, reviews: 0, reviewComments: 0 },
+        cut,
       };
     },
 
@@ -526,23 +560,26 @@ type SubjectNode = Reactions & {
 
 type EntryNode = {
   author: { login: string } | null;
+  authorAssociation: string;
   viewerDidAuthor: boolean;
   body: string;
   createdAt: string;
   url: string;
 };
-type Nodes<T> = { nodes: T[] };
+/** A list as a read returned it: whether it had more than that. */
+type Nodes<T> = { pageInfo: { hasNextPage: boolean }; nodes: T[] };
 type CheckNode =
   | { __typename: "CheckRun"; name: string; conclusion: string | null; detailsUrl: string | null }
   | { __typename: "StatusContext"; context: string; state: string; targetUrl: string | null };
 type TicketNode = {
+  id: string;
   number: number;
   title: string;
   body: string;
   url: string;
   lastEditedAt: string | null;
-  labels: Nodes<{ name: string }>;
-  comments: Nodes<EntryNode>;
+  labels: { nodes: { name: string }[] };
+  comments: Page<EntryNode>;
   timelineItems: Nodes<{
     __typename: "LabeledEvent" | "UnlabeledEvent";
     createdAt: string;
@@ -551,6 +588,7 @@ type TicketNode = {
   }>;
 };
 type RetroNode = {
+  id: string;
   number: number;
   title: string;
   body: string;
@@ -559,9 +597,8 @@ type RetroNode = {
   createdAt: string;
   author: { login: string } | null;
   headRefName: string;
-  headRefOid: string;
-  labels: Nodes<{ name: string }>;
-  comments: Nodes<EntryNode>;
+  labels: { nodes: { name: string }[] };
+  comments: Page<EntryNode>;
   reviews: Nodes<
     EntryNode & { state: string; commit: { oid: string } | null; comments: { totalCount: number } }
   >;
@@ -571,19 +608,24 @@ type RetroNode = {
     isResolved: boolean;
     comments: Nodes<EntryNode>;
   }>;
-  commits: Nodes<{
-    commit: {
-      oid: string;
-      messageHeadline: string;
-      committedDate: string;
-      statusCheckRollup: { state: string; contexts: Nodes<CheckNode> } | null;
-    };
-  }>;
+  commits: {
+    pageInfo: { hasPreviousPage: boolean };
+    nodes: {
+      commit: {
+        oid: string;
+        messageHeadline: string;
+        committedDate: string;
+        parents: { totalCount: number };
+        statusCheckRollup: { state: string; contexts: Nodes<CheckNode> } | null;
+      };
+    }[];
+  };
   closingIssuesReferences: Nodes<TicketNode>;
 };
 
 const toEntry = (node: EntryNode): Entry => ({
   author: node.author?.login ?? "ghost",
+  association: node.authorAssociation,
   byApp: node.viewerDidAuthor,
   body: node.body,
   createdAt: node.createdAt,
@@ -627,28 +669,38 @@ const MORE_REVIEW_COMMENTS = `query AsfMoreReviewComments($id: ID!, $after: Stri
   node(id: $id) { ... on PullRequestReview { comments(first: 100, after: $after) { ${PAGE} nodes { ${INPUT} } } } }
 }`;
 
-const ENTRY = "author { login } viewerDidAuthor body createdAt url";
+const ENTRY = "author { login } authorAssociation viewerDidAuthor body createdAt url";
+const MORE = "pageInfo { hasNextPage }";
 const LABEL_CHANGE = "createdAt actor { login } label { name }";
 
 const RETRO_QUERY = `query AsfRetroSources($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      number title body url state createdAt headRefName headRefOid author { login }
+      id number title body url state createdAt headRefName author { login }
       labels(first: 100) { nodes { name } }
-      comments(first: 100) { nodes { ${ENTRY} } }
-      reviews(first: 100) { nodes { ${ENTRY} state commit { oid } comments { totalCount } } }
-      reviewThreads(first: 100) { nodes { path line isResolved comments(first: 100) { nodes { ${ENTRY} } } } }
-      commits(first: 100) { nodes { commit { oid messageHeadline committedDate
-        statusCheckRollup { state contexts(first: 100) { nodes { __typename
+      comments(first: 100) { ${PAGE} nodes { ${ENTRY} } }
+      reviews(first: 100) { ${MORE} nodes { ${ENTRY} state commit { oid } comments { totalCount } } }
+      reviewThreads(first: 100) { ${MORE} nodes { path line isResolved
+        comments(first: 100) { ${MORE} nodes { ${ENTRY} } } } }
+      commits(last: 100) { pageInfo { hasPreviousPage } nodes { commit { oid messageHeadline committedDate
+        parents { totalCount }
+        statusCheckRollup { state contexts(first: 100) { ${MORE} nodes { __typename
           ... on CheckRun { name conclusion detailsUrl }
           ... on StatusContext { context state targetUrl } } } } } } }
-      closingIssuesReferences(first: 10) { nodes { number title body url lastEditedAt
+      closingIssuesReferences(first: 10) { ${MORE} nodes { id number title body url lastEditedAt
         labels(first: 100) { nodes { name } }
-        comments(first: 100) { nodes { ${ENTRY} } }
-        timelineItems(first: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) { nodes { __typename
+        comments(first: 100) { ${PAGE} nodes { ${ENTRY} } }
+        timelineItems(first: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) { ${MORE} nodes { __typename
           ... on LabeledEvent { ${LABEL_CHANGE} }
           ... on UnlabeledEvent { ${LABEL_CHANGE} } } } } }
     }
+  }
+}`;
+
+const MORE_RETRO_COMMENTS = `query AsfMoreRetroComments($id: ID!, $after: String!) {
+  node(id: $id) {
+    ... on Issue { comments(first: 100, after: $after) { ${PAGE} nodes { ${ENTRY} } } }
+    ... on PullRequest { comments(first: 100, after: $after) { ${PAGE} nodes { ${ENTRY} } } }
   }
 }`;
 

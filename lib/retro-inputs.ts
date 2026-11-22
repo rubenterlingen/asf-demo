@@ -1,22 +1,41 @@
-// The folder of inputs a retro's run collects for its agent, before the agent starts. Apart from
-// lib/retro.ts, as the router and the webhook receiver have no use for it.
+// The folder of inputs a retro's run collects for its agent, before the agent starts, and the
+// token it files retro tickets with. Apart from lib/retro.ts, as the router and the webhook
+// receiver have no use for it.
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { downloadLog } from "./artifacts.ts";
 import type { Asf, GitHub } from "./github.ts";
+import type { Preparation } from "./prepare.ts";
 import { readTag } from "./reply.ts";
-import { factoryRuns, retroSignals, type ClosedTicket, type Entry, type RetroSources } from "./retro.ts";
+import {
+  factoryRuns,
+  readRetro,
+  retroSignals,
+  type ClosedTicket,
+  type Entry,
+  type LeftOut,
+  type RetroSources,
+} from "./retro.ts";
 import { describeSubject, type SubjectRef } from "./subject.ts";
 
 /** One comment, review or review comment, under a heading of its author and time. */
 const renderEntry = (entry: Entry, extra = ""): string =>
   `### ${entry.author}${entry.byApp ? " (the factory)" : ""}${extra} · ${entry.createdAt}\n\n${entry.url}\n\n${entry.body.trim() || "(no text)"}\n`;
 
-const section = (title: string, items: string[]): string =>
-  `## ${title}\n\n${items.length ? items.join("\n") : "None.\n"}`;
+/** A list of entries under its heading, with the count of those by others it left out. */
+const section = (title: string, items: string[], left = 0, what = "comment"): string =>
+  [
+    `## ${title}\n`,
+    ...(items.length ? items : ["None.\n"]),
+    ...(left ? [`${String(left)} ${what}${left === 1 ? "" : "s"} by others left out.\n`] : []),
+  ].join("\n");
 
 function renderPr(pr: RetroSources): string {
   const state = { OPEN: "open", CLOSED: "closed without merging", MERGED: "merged" }[pr.state];
+  const threads = pr.threads.map(
+    (t) =>
+      `### ${t.path}:${String(t.line ?? "?")}${t.resolved ? " (resolved)" : ""}\n\n${t.comments.map((c) => renderEntry(c).replace(/^###/, "####")).join("\n")}`,
+  );
   return [
     `# PR #${String(pr.number)}: ${pr.title}\n`,
     `${pr.url}, from \`${pr.headRef}\` by ${pr.author}, opened ${pr.createdAt}, ${state}.`,
@@ -25,25 +44,22 @@ function renderPr(pr: RetroSources): string {
     section(
       "Comments",
       pr.comments.map((c) => renderEntry(c)),
+      pr.left.comments,
     ),
     section(
       "Reviews",
       pr.reviews.map((r) => renderEntry(r, ` · ${r.state} on ${r.commit ?? "an unknown commit"}`)),
+      pr.left.reviews,
+      "review",
     ),
-    section(
-      "Review threads",
-      pr.threads.map(
-        (t) =>
-          `### ${t.path}:${String(t.line ?? "?")}${t.resolved ? " (resolved)" : ""}\n\n${t.comments.map((c) => renderEntry(c).replace(/^###/, "####")).join("\n")}`,
-      ),
-    ),
+    section("Review threads", threads, pr.left.reviewComments, "review comment"),
   ].join("\n");
 }
 
 function renderCi(pr: RetroSources): string {
   const commits = pr.commits.map(
     (c) =>
-      `## ${c.oid} ${c.message}: ${c.ci ?? "no CI"}\n\n${c.committedAt}\n${c.checks.map((check) => `\n- ${check.name}: ${check.result}${check.url ? ` ${check.url}` : ""}`).join("")}\n`,
+      `## ${c.oid} ${c.message}${c.merge ? " (a merge)" : ""}: ${c.ci ?? "no CI"}\n\n${c.committedAt}\n${c.checks.map((check) => `\n- ${check.name}: ${check.result}${check.url ? ` ${check.url}` : ""}`).join("")}\n`,
   );
   return [`# CI on PR #${String(pr.number)}, oldest commit first\n`, ...commits].join("\n");
 }
@@ -57,18 +73,23 @@ function renderTicket(ticket: ClosedTicket): string {
     section(
       "Comments",
       ticket.comments.map((c) => renderEntry(c)),
+      ticket.left.comments,
     ),
     `## Label history\n\n${changes.length ? changes.join("\n") : "None."}\n`,
   ].join("\n");
 }
 
+/** Whether a sift left anything out. */
+const leftAny = (left: LeftOut): boolean => left.comments + left.reviews + left.reviewComments > 0;
+
 /**
- * Collects what the retro on PR `subject` looks back on into `dir`, before its agent starts: the
- * PR, its CI, the tickets it closes, and the Sandcastle log of each run whose reply is on them.
- * A log Actions no longer has, past its retention, is listed in the README as missing.
+ * Collects what the retro on PR `subject` looks back on into `dir`: the PR, its CI, the tickets it
+ * closes, and the Sandcastle log of each run whose reply is on them. Only the words a retro sees
+ * go in (lib/retro.ts); a log Actions no longer has, and a list cut at the read's limit, are
+ * listed in the README.
  */
 export async function gatherInputs(gh: GitHub, asf: Asf, subject: SubjectRef, dir: string): Promise<void> {
-  const sources = await gh.readRetroSources(subject);
+  const sources = await readRetro(gh, subject);
   // This run's working comment is no input of its own.
   const inputs = (entries: Entry[]) =>
     entries.filter((e) => !(e.byApp && readTag(e.body).kind === "working"));
@@ -94,6 +115,7 @@ export async function gatherInputs(gh: GitHub, asf: Asf, subject: SubjectRef, di
     (t) =>
       `- \`ticket-${String(t.number)}.md\`: ticket #${String(t.number)}, which the PR closes: its body and plan, comments and label history.`,
   );
+  const sifted = leftAny(sources.left) || sources.tickets.some((t) => leftAny(t.left));
   const readme = [
     `# Retro on ${describeSubject(subject)}\n`,
     `What went wrong on it: ${retroSignals(sources).join(", ") || "nothing the factory checks for"}.\n`,
@@ -101,6 +123,15 @@ export async function gatherInputs(gh: GitHub, asf: Asf, subject: SubjectRef, di
     "- `pr.md`: the PR's body, comments, reviews and review threads.",
     "- `ci.md`: the CI results of each of its commits.",
     ...(tickets.length ? tickets : ["- It closes no ticket."]),
+    ...(sifted
+      ? [
+          "",
+          "Words by people outside the repo, who don't direct the factory, are left out: each file counts them.",
+        ]
+      : []),
+    ...(sources.cut.length
+      ? ["", "## Lists cut at the read's limit of 100\n", ...sources.cut.map((list) => `- ${list}`)]
+      : []),
     "",
     "## Factory runs, by the tags of their replies\n",
     ...(logs.length ? logs : ["None with a log."]),
@@ -109,3 +140,15 @@ export async function gatherInputs(gh: GitHub, asf: Asf, subject: SubjectRef, di
   ].join("\n");
   await writeFile(join(dir, "README.md"), readme);
 }
+
+/**
+ * The retro's preparation: the inputs, and a token that can only write asf-demo's issues, for the
+ * retro tickets.
+ */
+export const prepareRetro: Preparation = async ({ gh, asf, subject, dir, mint }) => {
+  await gatherInputs(gh, asf, subject, dir);
+  return {
+    promptArgs: { INPUTS: dir, ASF_REPO: asf.repo },
+    secrets: { ASF_TICKETS_TOKEN: await mint(asf.repo, { issues: "write" }) },
+  };
+};

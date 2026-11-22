@@ -9,7 +9,7 @@ import { repoPath } from "../lib/subject.ts";
 import { handsOff, replyMark } from "../lib/tasks.ts";
 
 const run = readRun();
-const { checkout, logFile, resultFile, stateFile, retroInputs } = stepFiles();
+const { checkout, logFile, resultFile, stateFile } = stepFiles();
 const state = await readState(stateFile);
 if (!state) throw new Error("No state from begin: run runner/bin/begin.ts first.");
 
@@ -64,8 +64,8 @@ const { result, message } = await runTask({
                 : "None.",
         }
       : {}),
-    // Retro's own: the folder begin collected, and asf-demo, where its retro issues go.
-    ...(run.task === "retro" ? { INPUTS: retroInputs, ASF_REPO: required("GITHUB_REPOSITORY") } : {}),
+    // The task's own preparation's (lib/prepare.ts).
+    ...state.promptArgs,
   },
   model,
   maxIterations: Number(required("ASF_MAX_ITERATIONS")),

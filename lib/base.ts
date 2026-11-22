@@ -40,6 +40,8 @@ export type State = {
   workingCommentId?: number;
   /** For a task that hands off: the other tasks at work on the subject; undefined when Actions couldn't say. */
   running?: string[];
+  /** The prompt arguments of the task's own preparation (lib/prepare.ts). */
+  promptArgs?: Record<string, string>;
 };
 
 /**

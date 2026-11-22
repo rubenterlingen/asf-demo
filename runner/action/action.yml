@@ -4,7 +4,7 @@ description: >
   at the workspace root first, and grants `contents: write` for the input-pending dispatch.
   All logic lives in runner/bin/begin.ts, runner/run.ts and runner/bin/end.ts; this file only wires them up.
   runner/bin/begin.ts exports GH_TOKEN, the App's installation token, for the agent, and for a
-  retro ASF_ISSUES_TOKEN, which can only write asf-demo's issues.
+  retro ASF_TICKETS_TOKEN, which can only write asf-demo's issues: its retro tickets.
 
 inputs:
   task:

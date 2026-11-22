@@ -1,6 +1,10 @@
 // The tasks the router can start. Each runs as .github/workflows/<name>.yml, whose concurrency
-// group and cancel-in-progress repeat what this table says.
+// group and cancel-in-progress repeat what this table says. What a task collects for its agent
+// before the agent starts is in lib/prepare.ts.
+import type { GitHub } from "./github.ts";
 import type { Mark } from "./reply.ts";
+import { RETRO_BRANCH, retroGate } from "./retro.ts";
+import type { SubjectRef } from "./subject.ts";
 
 export type Group = "work" | "respond" | "review" | "retro";
 
@@ -28,6 +32,13 @@ export type TaskInfo = {
   working: string;
   /** How the fallback for a failed run says to try again; by default, a reply. */
   tryAgain?: string;
+  /**
+   * A task that looks back on a PR after it closed: any PR, whoever closed it, and one run per PR
+   * that didn't fail, which the chain guard and needs-human never hold back. `gate` says what went
+   * wrong on the PR; when nothing did, the task doesn't start. The task works on its own branch,
+   * `<branchPrefix><number>`, from the default branch, and a PR from such a branch gets no run of it.
+   */
+  afterClose?: { branchPrefix: string; gate: (gh: GitHub, subject: SubjectRef) => Promise<string[]> };
 };
 
 export const TASKS = {
@@ -57,6 +68,7 @@ export const TASKS = {
     work: "looking back at this PR",
     working: "Thinking…",
     tryAgain: "Add `agent:retro` to try again.",
+    afterClose: { branchPrefix: RETRO_BRANCH, gate: retroGate },
   },
 } as const satisfies Record<string, TaskInfo>;
 
@@ -81,6 +93,16 @@ export const replyMark = (task: string): Mark | null => (takesInput(task) ? null
 
 /** How the fallback for a task's failed run says to try again. */
 export const tryAgainOf = (task: string): string => info(task).tryAgain ?? "Reply to try again.";
+
+/** A task's after-close row, for a task that looks back on closed PRs. */
+export const afterCloseOf = (task: string): TaskInfo["afterClose"] => info(task).afterClose;
+
+/** The task that works on `branch`, as its own branch, `<branchPrefix><number>`. */
+export const ownerOfBranch = (branch: string | undefined): TaskName | undefined =>
+  (Object.keys(TASKS) as TaskName[]).find((task) => {
+    const prefix = afterCloseOf(task)?.branchPrefix;
+    return prefix !== undefined && branch?.startsWith(prefix) && /^\d+$/.test(branch.slice(prefix.length));
+  });
 
 /** The working comment's text; a task without its own says it's thinking. */
 export const workingText = (task: string): string => info(task).working ?? "Thinking…";

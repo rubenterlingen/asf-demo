@@ -2,7 +2,7 @@ name: Retro
 
 # Started by the router (#7) when a PR closes after something went wrong on it, or on
 # `agent:retro` on a closed PR, or by hand: turns what went wrong into proposals, a retro PR in
-# the target repo and retro issues here.
+# the target repo and retro tickets here.
 run-name: retro · ${{ inputs.repo }}#${{ inputs.number }} · try ${{ inputs.try }}
 
 on:

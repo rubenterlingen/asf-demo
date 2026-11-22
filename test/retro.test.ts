@@ -99,6 +99,48 @@ test("a factory PR whose runs all went well starts no run", async () => {
   assert.deepEqual(started(), []);
 });
 
+/** A review by `author` on PR #8 with one inline comment on a.ts. */
+const inline = (author: string) => {
+  const review = world.gh.review(8, author, "");
+  review.comments.push({ ...world.gh.comment(8, author, "A long name."), path: "a.ts", line: 1 });
+  world.gh.subject(8).comments.pop();
+};
+
+/** What happened on a factory PR that is no signal, and how it happens. */
+const NO_SIGNALS: [string, () => void][] = [
+  ["a commented review with only text, as LGTM", () => world.gh.review(8, "ruben", "LGTM")],
+  [
+    "a merge from the base branch after the review",
+    () => (world.gh.addCommit(8, "m1", "SUCCESS").merge = true),
+  ],
+  [
+    "changes requested by someone outside the repo, who doesn't direct the factory",
+    () => {
+      world.gh.roles.set("visitor", "read");
+      world.gh.review(8, "visitor", "").state = "CHANGES_REQUESTED";
+      inline("visitor");
+    },
+  ],
+  [
+    "an edit to the plan after the PR opened",
+    () => {
+      world.gh.editBody(7, "ruben");
+    },
+  ],
+];
+
+for (const [what, happen] of NO_SIGNALS) {
+  test(`${what} starts no retro`, async () => {
+    factoryPr();
+    happen();
+
+    const exit = await closed(8);
+
+    assert.match(exit.output, /Ignored: nothing went wrong on .*#8, so it gets no retro/);
+    assert.deepEqual(started(), []);
+  });
+}
+
 /** Each signal: what happened, the one signal the router names for it, and how it happens. */
 const SIGNALS: [string, string, () => void][] = [
   ["agent:retro on the PR", "agent:retro", () => world.gh.subject(8).labels.push("agent:retro")],
@@ -108,9 +150,19 @@ const SIGNALS: [string, string, () => void][] = [
     () => (world.gh.review(8, "ruben", "").state = "CHANGES_REQUESTED"),
   ],
   [
-    "a person's review with a comment",
+    "a person's review with an inline comment",
     "a review with findings",
-    () => world.gh.review(8, "ruben", "Why a new module?"),
+    () => {
+      inline("ruben");
+    },
+  ],
+  [
+    "a contributor's review that requests changes",
+    "a review with findings",
+    () => {
+      world.gh.associations.set("visitor", "CONTRIBUTOR");
+      world.gh.review(8, "visitor", "").state = "CHANGES_REQUESTED";
+    },
   ],
   [
     "a review of ASF's with an inline finding",
@@ -157,13 +209,6 @@ const SIGNALS: [string, string, () => void][] = [
     },
   ],
   ["a third plan run", "more than two plan runs", () => reply(7, "plan")],
-  [
-    "an edit to the plan after the PR opened",
-    "the plan edited after the PR opened",
-    () => {
-      world.gh.editBody(7, "ruben");
-    },
-  ],
 ];
 
 for (const [what, signal, fire] of SIGNALS) {
@@ -248,7 +293,8 @@ test("a retro PR never gets a retro, whatever went wrong on it", async () => {
     await world.route({ number: 21, event: "pull_request", action: "labeled", label: "agent:retro" }),
   ];
 
-  for (const exit of exits) assert.match(exit.output, /Ignored: .*#21 is a retro PR, which gets no retro/);
+  for (const exit of exits)
+    assert.match(exit.output, /Ignored: .*#21 is retro's own PR, which gets no retro/);
   assert.deepEqual(started(), []);
 });
 
@@ -375,7 +421,7 @@ test("a retro's run collects the PR, the tickets it closes and their runs' logs 
 
   assert.equal(begin.code, 0, begin.output);
   assert.equal(run.code, 0, run.output);
-  const inputs = join(job.runner, "temp", "retro");
+  const inputs = join(job.runner, "temp", "inputs");
   const read = (file: string) => readFileSync(join(inputs, file), "utf8");
   assert.deepEqual(readdirSync(inputs).sort(), ["README.md", "ci.md", "logs", "pr.md", "ticket-7.md"]);
   assert.match(
@@ -431,14 +477,14 @@ test("a retro's run collects the PR, the tickets it closes and their runs' logs 
   assert.equal(world.filesOn("agent/7")?.includes("AGENTS.md"), false);
 });
 
-test("a retro's agent gets a token for asf-demo's issues, and nothing else of asf-demo's", async () => {
+test("a retro's agent gets a token for asf-demo's retro tickets, and nothing else of asf-demo's", async () => {
   humanPr().labels.push("agent:retro");
   const log = join(world.dir, "prompts.txt");
   const job = world.job({ number: 20, workflow: "retro", claude: { promptLog: log } });
 
   await job.all();
 
-  const token = /^ASF_ISSUES_TOKEN=(.+)$/m.exec(job.exported)?.[1];
+  const token = /^ASF_TICKETS_TOKEN=(.+)$/m.exec(job.exported)?.[1];
   assert.ok(token, job.exported);
   assert.deepEqual(world.gh.tokenPermissions.get(token), { issues: "write" });
   assert.match(readFileSync(log, "utf8"), new RegExp(ASF_REPO));
@@ -464,10 +510,11 @@ test("retro runs its own prompt on the closed PR, under a working comment, and i
   assert.deepEqual([tag?.task, tag?.mark], ["retro", "answers-no-input"]);
   const prompt = readFileSync(log, "utf8");
   assert.match(prompt, /^You're looking back at PR #20 in rubenterlingen\/portfolio/);
-  assert.match(prompt, /`agent\/retro-20`/);
   assert.match(prompt, /skills\/retro\/SKILL\.md/);
   assert.match(prompt, /--label agent --label agent:review/);
   assert.match(prompt, /--label retro --state open/);
+  assert.match(prompt, /the closed PR's URL inside backticks/);
+  assert.match(prompt, /one line, about this repo only/);
   assert.match(prompt, /"I opened #<number> with <count> proposals\."/);
   assert.match(prompt, /"Nothing to improve from this PR\."/);
   assert.doesNotMatch(prompt, /\{\{/);
@@ -503,4 +550,42 @@ test("the review of a retro PR, which closes no ticket, takes the PR's body as i
   await world.job({ number: 21, workflow: "review", claude: { promptLog: log } }).all();
 
   assert.match(readFileSync(log, "utf8"), /With none, as on a retro PR .*, the PR's body is the spec\./);
+});
+
+test("only the words of the factory, people associated with the repo, and those who direct the factory go in; the rest are counted", async () => {
+  humanPr().labels.push("agent:retro");
+  world.gh.roles.set("visitor", "read");
+  world.gh.associations.set("kim", "CONTRIBUTOR");
+  world.gh.comment(20, "visitor", "Buy my course.");
+  world.gh.comment(20, "visitor", "Really, buy it.");
+  world.gh.review(20, "visitor", "Bad.").state = "CHANGES_REQUESTED";
+  world.gh.comment(20, "kim", "Kim's point.");
+  world.gh.comment(20, "ruben", "Ruben's point.");
+  const job = world.job({ number: 20, workflow: "retro" });
+
+  await job.begin();
+
+  const inputs = join(job.runner, "temp", "inputs");
+  const pr = readFileSync(join(inputs, "pr.md"), "utf8");
+  assert.match(pr, /Kim's point\./);
+  assert.match(pr, /Ruben's point\./);
+  assert.doesNotMatch(pr, /course|Bad\./);
+  assert.match(pr, /2 comments by others left out\./);
+  assert.match(pr, /1 review by others left out\./);
+  assert.match(readFileSync(join(inputs, "README.md"), "utf8"), /What went wrong on it: agent:retro\./);
+});
+
+test("the inputs hold every comment past 100, and name the other lists cut at 100", async () => {
+  humanPr().labels.push("agent:retro");
+  for (let i = 1; i <= 150; i++) world.gh.comment(20, "ruben", `Comment ${String(i)}.`);
+  for (let i = 1; i <= 101; i++) world.gh.review(20, "ruben", "").state = "APPROVED";
+  const job = world.job({ number: 20, workflow: "retro" });
+
+  await job.begin();
+
+  const inputs = join(job.runner, "temp", "inputs");
+  assert.match(readFileSync(join(inputs, "pr.md"), "utf8"), /Comment 150\./);
+  const readme = readFileSync(join(inputs, "README.md"), "utf8");
+  assert.match(readme, /## Lists cut at the read's limit of 100\n\n- reviews\n/);
+  assert.doesNotMatch(readme, /- comments/);
 });

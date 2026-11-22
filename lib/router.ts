@@ -3,13 +3,12 @@ import { isInputEvent, type Event } from "./event.ts";
 import type { Asf, GitHub, SubjectView } from "./github.ts";
 import { unacknowledged } from "./input.ts";
 import { INPUT_PENDING, NEEDS_HUMAN } from "./labels.ts";
-import { handledBefore, hasReplied, PAUSE_TAG } from "./reply.ts";
-import { checkRetro, isRetroBranch } from "./retro.ts";
+import { handledBefore, hasDone, hasReplied, PAUSE_TAG } from "./reply.ts";
 import { ROUTES } from "./routes.ts";
 import { CHAIN_LIMIT, chainRuns } from "./chain.ts";
 import { activeRuns, attemptName, type TaskRun } from "./runs.ts";
 import { describeSubject, repoPath } from "./subject.ts";
-import { isTask, takesInput, TASKS, type TaskName } from "./tasks.ts";
+import { afterCloseOf, isTask, ownerOfBranch, takesInput, TASKS, type TaskName } from "./tasks.ts";
 
 export type RouterContext = {
   /** The App's client for the event's target repo. */
@@ -57,11 +56,15 @@ export async function route(event: Event, router: RouterContext): Promise<string
   }
   task ??= ROUTES.find((r) => matches(r.when, event, view, input))?.task;
   if (!task) return `Ignored: no route for ${event.event} ${event.action ?? ""} on ${where}.`;
-  // A retro runs once per PR, after its close, where no chain guard or needs-human holds it back.
-  if (task === "retro") {
-    const check = await checkRetro(event.subject, view, target, active);
-    if ("held" in check) return check.held;
-    return start(task, event, router, running, ` (${check.signals.join(", ")})`);
+  // A task that looks back on a closed PR runs once per PR, and only when something went wrong
+  // there: the chain guard and needs-human never hold it back.
+  const afterClose = afterCloseOf(task);
+  if (afterClose) {
+    if (hasDone(view, task)) return `Ignored: ${where} has had its ${task}.`;
+    if (active.some((run) => run.task === task)) return `Ignored: a ${task} is at work on ${where}.`;
+    const signals = await afterClose.gate(target, event.subject);
+    if (!signals.length) return `Ignored: nothing went wrong on ${where}, so it gets no ${task}.`;
+    return start(task, event, router, running, ` (${signals.join(", ")})`);
   }
   // A review at work goes on: only a push replaces it. So taking agent:review off and on again
   // restarts only a review that isn't at work, however late the label lands.
@@ -126,13 +129,15 @@ export async function rejection(
   appLogin: string,
 ): Promise<string | undefined> {
   const where = describeSubject(event.subject);
-  const retro = startsRetro(event, view);
-  if (!view.open && !retro) return `Ignored: ${where} is closed.`;
+  const afterClose = afterCloseTask(event, view);
+  if (!view.open && !afterClose) return `Ignored: ${where} is closed.`;
   if (view.fromFork) return `Ignored: ${where} is a PR from a fork.`;
   const fromApp = event.actor === appLogin;
-  // Any PR gets a retro, factory PR or not, whoever closed it; agent:retro is a director's label.
-  if (retro) {
-    if (isRetroBranch(view.headRef)) return `Ignored: ${where} is a retro PR, which gets no retro.`;
+  // Any closed PR, factory PR or not, whoever closed it; the task's label is a director's.
+  if (afterClose) {
+    if (ownerOfBranch(view.headRef) === afterClose) {
+      return `Ignored: ${where} is ${afterClose}'s own PR, which gets no ${afterClose}.`;
+    }
     if (
       event.action === "labeled" &&
       !fromApp &&
@@ -185,17 +190,18 @@ export async function acknowledge(
   }
 }
 
-/** A ticket with an `agent` or `agent:` label, or a PR from an `agent/<n>` or `agent/retro-<n>` branch. */
+/** A ticket with an `agent` or `agent:` label, or a PR from an `agent/<n>` branch or a task's own. */
 const isFactorySubject = (view: SubjectView): boolean =>
   view.kind === "ticket"
     ? view.labels.some((label) => label === "agent" || label.startsWith("agent:"))
-    : /^agent\/\d+$/.test(view.headRef ?? "") || isRetroBranch(view.headRef);
+    : /^agent\/\d+$/.test(view.headRef ?? "") || ownerOfBranch(view.headRef) !== undefined;
 
-/** Whether the event starts a retro on a closed PR, or is a retry of one. */
-const startsRetro = (event: Event, view: SubjectView): boolean =>
-  event.event === "retry"
-    ? event.task === "retro"
-    : ROUTES.find((r) => matches(r.when, event, view, false))?.task === "retro";
+/** The task that looks back on the closed PR the event is about, which it starts or retries. */
+function afterCloseTask(event: Event, view: SubjectView): TaskName | undefined {
+  const task =
+    event.event === "retry" ? event.task : ROUTES.find((r) => matches(r.when, event, view, false))?.task;
+  return task && isTask(task) && afterCloseOf(task) ? task : undefined;
+}
 
 function matches(
   when: (typeof ROUTES)[number]["when"],

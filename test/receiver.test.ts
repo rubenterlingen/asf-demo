@@ -522,7 +522,7 @@ test("any PR's close goes to the router, whoever closes it, without 👀; a retr
 
   assert.deepEqual(await Promise.all(replies.map(async (r) => `${String(r.status)} ${await r.text()}`)), [
     `200 Forwarded: pull_request closed on ${REPO}#20.`,
-    `200 Ignored: ${REPO}#21 is a retro PR, which gets no retro.`,
+    `200 Ignored: ${REPO}#21 is retro's own PR, which gets no retro.`,
   ]);
   assert.deepEqual(world.gh.writes, [`dispatch ${ASF_REPO}`]);
 });

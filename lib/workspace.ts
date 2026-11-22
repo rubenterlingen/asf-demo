@@ -4,9 +4,9 @@ import { execFile } from "node:child_process";
 import { appendFile, cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { retroBranch } from "./retro.ts";
 import type { Kind, SubjectRef } from "./subject.ts";
 import { repoPath } from "./subject.ts";
+import { afterCloseOf } from "./tasks.ts";
 
 const exec = promisify(execFile);
 
@@ -27,11 +27,12 @@ export type Workspace = {
 };
 
 /**
- * The branch a run works on: the PR's own, or `agent/<n>` for a ticket. A retro works on its retro
- * PR's, from the default branch, as its PR's own may be gone.
+ * The branch a run works on: the PR's own, or `agent/<n>` for a ticket. A task that looks back on
+ * a closed PR works on a branch of its own, from the default branch, as the PR's may be gone.
  */
 function branchFor(workspace: Workspace): string {
-  if (workspace.task === "retro") return retroBranch(workspace.subject.number);
+  const own = afterCloseOf(workspace.task)?.branchPrefix;
+  if (own) return `${own}${String(workspace.subject.number)}`;
   if (workspace.kind === "ticket") return `agent/${String(workspace.subject.number)}`;
   if (!workspace.headRef) throw new Error(`PR #${String(workspace.subject.number)} has no head branch`);
   return workspace.headRef;

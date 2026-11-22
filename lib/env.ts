@@ -59,8 +59,8 @@ export function stepFiles() {
     checkout: join(temp, "target"),
     stateFile: join(temp, "asf-state.json"),
     resultFile: join(temp, "asf-result"),
-    /** A retro's inputs, which begin collects for the agent. */
-    retroInputs: join(temp, "retro"),
+    /** What a task's preparation collects for its agent (lib/prepare.ts). */
+    inputs: join(temp, "inputs"),
     logFile: join(required("GITHUB_WORKSPACE"), ".sandcastle/logs/run.log"),
   };
 }
@@ -76,6 +76,21 @@ export function connectFromEnv(run: Run) {
 }
 
 export { apiUrl };
+
+/** A fresh installation token for `repo` (owner/name), with only `permissions`. */
+export async function mintToken(
+  repo: string,
+  permissions: Record<string, "read" | "write">,
+): Promise<string> {
+  const { token } = await connectAsApp({
+    apiUrl: apiUrl(),
+    clientId: required("ASF_APP_CLIENT_ID"),
+    privateKey: required("ASF_APP_PRIVATE_KEY"),
+    repo: parseRepo(repo),
+    permissions,
+  });
+  return token;
+}
 
 /** Makes a value available to the job's later steps as an environment variable, masked in logs. */
 export async function exportSecret(name: string, value: string): Promise<void> {
