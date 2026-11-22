@@ -7,11 +7,13 @@ The skills speak in terms of five canonical triage roles. This file maps those r
 | `needs-triage`             | `needs-triage`       | Maintainer needs to evaluate this issue  |
 | `needs-info`               | `needs-info`         | Waiting on reporter for more information |
 | `ready-for-agent`          | `ready-for-agent`    | Fully specified, ready for an AFK agent  |
-| `ready-for-human`          | `needs-human`        | Requires human implementation            |
+| `ready-for-human`          | `ready-for-human`    | Requires human implementation            |
 | `wontfix`                  | `wontfix`            | Will not be actioned                     |
 
 When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
 
 Edit the "Label in our tracker" column to match whatever vocabulary you actually use.
 
-`planned`: a human sets it once grilling has settled a ticket's plan. Implement builds from that plan without checking it again.
+`needs-human`: the factory is stuck and waits for a human. Only the chain guard adds it; human input, or a human's push to a PR, takes it off.
+
+`planned`: marks a settled plan. The plan task adds it when its frontier is empty; it drives no task.

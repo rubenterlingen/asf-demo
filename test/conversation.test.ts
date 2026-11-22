@@ -47,7 +47,7 @@ test("a plan round: a question, an answer, the plan", async () => {
   const talk = ticket();
 
   await talk.label("ruben", "agent:plan");
-  await talk.settle({ plan: [{ reply: QUESTION, labels: ["needs-human"] }] });
+  await talk.settle({ plan: [{ reply: QUESTION }] });
   await talk.comment("ruben", "Blue.");
   await talk.settle({ plan: [{ reply: "I wrote the plan in the ticket body." }] });
 
@@ -62,7 +62,7 @@ test("triage on a ticket hands it to plan", async () => {
     triage: [
       { reply: "I'll plan this ticket first: the page's colour is still open.", labels: ["agent:plan"] },
     ],
-    plan: [{ reply: QUESTION, labels: ["needs-human"] }],
+    plan: [{ reply: QUESTION }],
   });
 
   matchSnapshot("triage-ticket", talk.timeline);
@@ -116,7 +116,7 @@ test("agent added next to a task label starts nothing", async () => {
   const talk = ticket();
 
   await talk.label("ruben", "agent:plan");
-  await talk.settle({ plan: [{ reply: QUESTION, labels: ["needs-human"] }] });
+  await talk.settle({ plan: [{ reply: QUESTION }] });
   await talk.label("ruben", "agent");
   await talk.settle();
 
@@ -209,4 +209,28 @@ test("the chain guard pauses after 3 runs without a human, and a human's push li
   await talk.settle({ review: [reviewed("No findings.")] });
 
   matchSnapshot("pause", talk.timeline);
+});
+
+test("a retro after a merge: what went wrong on the PR becomes a retro PR", async () => {
+  const talk = pr("agent");
+
+  await talk.label("ruben", "agent:review");
+  await talk.settle({
+    review: [reviewed("1 finding.", "**1 · Standards**: `data` says nothing; name it `pages`.")],
+  });
+  await talk.close("ruben");
+  await talk.settle({ retro: [{ reply: "I opened #12 with 2 proposals." }] });
+
+  matchSnapshot("retro", talk.timeline);
+});
+
+test("a PR that closes with nothing gone wrong gets no retro", async () => {
+  const talk = pr("agent");
+
+  await talk.label("ruben", "agent:review");
+  await talk.settle({ review: [reviewed("No findings.")] });
+  await talk.close("ruben");
+  await talk.settle();
+
+  matchSnapshot("no-retro", talk.timeline);
 });

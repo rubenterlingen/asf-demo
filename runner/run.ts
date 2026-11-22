@@ -64,6 +64,8 @@ const { result, message } = await runTask({
                 : "None.",
         }
       : {}),
+    // The task's own preparation's (lib/prepare.ts).
+    ...state.promptArgs,
   },
   model,
   maxIterations: Number(required("ASF_MAX_ITERATIONS")),

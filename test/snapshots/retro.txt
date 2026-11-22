@@ -1,0 +1,54 @@
+## ruben adds agent:review
+
+PR #8 from agent/7 👀
+Labels: agent, agent:review
+
+## while review works
+
+PR #8 from agent/7 👀
+Labels: agent, agent:review
+
+asf-demo[bot]:
+  Reviewing…
+
+## when the runs are over
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot] reviewed (COMMENT):
+  1 finding.
+  > src/fetch.ts:10: **1 · Standards**: `data` says nothing; name it `pages`.
+
+## ruben merges the PR
+
+PR #8 from agent/7 (merged)
+Labels: agent, agent:review
+
+asf-demo[bot] reviewed (COMMENT):
+  1 finding.
+  > src/fetch.ts:10: **1 · Standards**: `data` says nothing; name it `pages`.
+
+## while retro works
+
+PR #8 from agent/7 (merged)
+Labels: agent, agent:review, agent:working
+
+asf-demo[bot] reviewed (COMMENT):
+  1 finding.
+  > src/fetch.ts:10: **1 · Standards**: `data` says nothing; name it `pages`.
+
+asf-demo[bot]:
+  Thinking…
+
+## when the runs are over
+
+PR #8 from agent/7 (merged)
+Labels: agent, agent:review
+
+asf-demo[bot] reviewed (COMMENT):
+  1 finding.
+  > src/fetch.ts:10: **1 · Standards**: `data` says nothing; name it `pages`.
+
+asf-demo[bot]:
+  I opened #12 with 2 proposals.

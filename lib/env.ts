@@ -2,7 +2,7 @@
 import { appendFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { AgentName } from "./agent.ts";
-import { connect, connectAsApp, type Asf } from "./github.ts";
+import { connect, connectAsApp, type Asf, type Permissions } from "./github.ts";
 import type { Run } from "./base.ts";
 import { parseRepo } from "./subject.ts";
 
@@ -59,6 +59,8 @@ export function stepFiles() {
     checkout: join(temp, "target"),
     stateFile: join(temp, "asf-state.json"),
     resultFile: join(temp, "asf-result"),
+    /** What a task's preparation collects for its agent (lib/prepare.ts). */
+    inputs: join(temp, "inputs"),
     logFile: join(required("GITHUB_WORKSPACE"), ".sandcastle/logs/run.log"),
   };
 }
@@ -74,6 +76,18 @@ export function connectFromEnv(run: Run) {
 }
 
 export { apiUrl };
+
+/** A fresh installation token for `repo` (owner/name), with only `permissions`. */
+export async function mintToken(repo: string, permissions: Permissions): Promise<string> {
+  const { token } = await connectAsApp({
+    apiUrl: apiUrl(),
+    clientId: required("ASF_APP_CLIENT_ID"),
+    privateKey: required("ASF_APP_PRIVATE_KEY"),
+    repo: parseRepo(repo),
+    permissions,
+  });
+  return token;
+}
 
 /** Makes a value available to the job's later steps as an environment variable, masked in logs. */
 export async function exportSecret(name: string, value: string): Promise<void> {

@@ -3,7 +3,7 @@
 You're working on a ticket or PR of the repo you're in, for the people on it. Your config lives in `{{ASF}}`.
 On GitHub you write in the first person, as "I", with no name for yourself. "ASF", in these files and the glossary, is the factory's internal name: it never goes in what you post.
 This run posted a working comment on the ticket or PR, "Thinking…", "Building…" or "Reviewing…": leave it as it is, since the run's cleanup deletes it. Each of your replies is a new comment, as your task says.
-You're on this run's branch: `agent/<number>` for a ticket, the PR's branch for a PR. Commit and push only to it.
+You're on this run's branch: `agent/<number>` for a ticket, the PR's branch for a PR, or the one your task names. Commit and push only to it.
 
 ## Agent skills
 
@@ -13,7 +13,7 @@ Tickets live in the GitHub Issues of the repo you're working in. See `{{ASF}}/do
 
 ### Triage labels
 
-The five default triage labels, except `ready-for-human`, which is `needs-human`. See `{{ASF}}/docs/agents/triage-labels.md`.
+The five default triage labels, and `needs-human` for a factory that is stuck. See `{{ASF}}/docs/agents/triage-labels.md`.
 
 ### Domain docs
 

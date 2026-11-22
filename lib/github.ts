@@ -2,6 +2,7 @@
 import { createSign } from "node:crypto";
 import type { Input, Snapshot } from "./input.ts";
 import type { Reply } from "./reply.ts";
+import type { Entry, RetroSources } from "./retro.ts";
 import type { Kind, SubjectRef, TargetRepo } from "./subject.ts";
 import { repoPath } from "./subject.ts";
 
@@ -41,12 +42,8 @@ const ACTIVE_STATUSES = ["requested", "waiting", "pending", "queued", "in_progre
 export const appLogin = (slug: string): string => `${slug}[bot]`;
 
 function api(apiUrl: string, credential: string) {
-  /** One call, and GitHub's clock when it answered. */
-  async function request(
-    method: string,
-    path: string,
-    body?: unknown,
-  ): Promise<{ body: unknown; date: string }> {
+  /** One call's response, which failed with a GitHubError unless GitHub answered ok. */
+  async function send(method: string, path: string, body?: unknown): Promise<Response> {
     const response = await fetch(`${apiUrl}${path}`, {
       method,
       headers: {
@@ -62,6 +59,16 @@ function api(apiUrl: string, credential: string) {
         response.status,
       );
     }
+    return response;
+  }
+
+  /** One call, and GitHub's clock when it answered. */
+  async function request(
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<{ body: unknown; date: string }> {
+    const response = await send(method, path, body);
     return {
       body: response.status === 204 ? undefined : await response.json(),
       date: new Date(response.headers.get("date") ?? Date.now()).toISOString(),
@@ -70,6 +77,11 @@ function api(apiUrl: string, credential: string) {
 
   async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
     return (await request(method, path, body)).body as T;
+  }
+
+  /** A file GitHub serves, such as an artifact's zip: fetch follows its redirect to storage. */
+  async function download(path: string): Promise<Buffer> {
+    return Buffer.from(await (await send("GET", path)).arrayBuffer());
   }
 
   /** A query's data, and GitHub's clock when it answered. */
@@ -87,7 +99,7 @@ function api(apiUrl: string, credential: string) {
     return (await graphqlAt(query, variables)).data as T;
   }
 
-  return { call, graphql, graphqlAt };
+  return { call, download, graphql, graphqlAt };
 }
 
 /** A JWT that proves the caller is the App, valid for 9 minutes. */
@@ -115,7 +127,8 @@ function appSlug(app: ReturnType<typeof api>, apiUrl: string, clientId: string):
 
 /**
  * Creates an installation token for one target repo, and connects with it. A webhook delivery
- * names its installation; without it, the repo's installation is looked up.
+ * names its installation; without it, the repo's installation is looked up. `permissions` limits
+ * the token to fewer than the App's own.
  */
 export async function connectAsApp(options: {
   apiUrl: string;
@@ -123,6 +136,7 @@ export async function connectAsApp(options: {
   privateKey: string;
   repo: TargetRepo;
   installationId?: number;
+  permissions?: Permissions;
 }): Promise<{ gh: GitHub; token: string; login: string }> {
   const app = api(options.apiUrl, appJwt(options.clientId, options.privateKey));
   const mint = async () => {
@@ -131,6 +145,7 @@ export async function connectAsApp(options: {
       (await app.call<{ id: number }>("GET", `/repos/${repoPath(options.repo)}/installation`)).id;
     return app.call<{ token: string }>("POST", `/app/installations/${String(id)}/access_tokens`, {
       repositories: [options.repo.name],
+      ...(options.permissions ? { permissions: options.permissions } : {}),
     });
   };
   const [slug, minted] = await Promise.allSettled([appSlug(app, options.apiUrl, options.clientId), mint()]);
@@ -150,11 +165,14 @@ export async function connectAsApp(options: {
 
 export type GitHub = ReturnType<typeof connect>;
 
+/** An installation token's permissions, as `{ issues: "write" }`. */
+export type Permissions = Record<string, "read" | "write">;
+
 /** ASF's own repo, as owner/name, where the task workflows run, and a client for it. */
 export type Asf = { gh: GitHub; repo: string };
 
 export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
-  const { call, graphql, graphqlAt } = api(apiUrl, token);
+  const { call, download, graphql, graphqlAt } = api(apiUrl, token);
   const issuePath = (subject: SubjectRef) =>
     `/repos/${repoPath(subject.repo)}/issues/${String(subject.number)}`;
 
@@ -287,6 +305,106 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       };
     },
 
+    /**
+     * A PR and the tickets it closes, as a retro looks back on them. Their comments are read in
+     * full; the other lists up to 100 each (the newest 100 commits), and `truncated` names those with more.
+     */
+    async readRetroSources(ref: SubjectRef): Promise<RetroSources> {
+      const data = await graphql<{ repository: { pullRequest: RetroNode | null } }>(RETRO_QUERY, {
+        owner: ref.repo.owner,
+        name: ref.repo.name,
+        number: ref.number,
+      });
+      const pr = data.repository.pullRequest;
+      if (!pr) throw new GitHubError(`${repoPath(ref.repo)}#${String(ref.number)} isn't a PR`, 404);
+      const comments = async (node: { id: string; comments: Page<EntryNode> }) =>
+        (
+          await allPages(node.comments, async (after) => {
+            const more = await graphql<{ node: { comments: Page<EntryNode> } }>(MORE_RETRO_COMMENTS, {
+              id: node.id,
+              after,
+            });
+            return more.node.comments;
+          })
+        ).map(toEntry);
+      const truncated: string[] = [];
+      const noteTruncated = (list: { pageInfo: { hasNextPage: boolean } }, name: string) => {
+        if (list.pageInfo.hasNextPage) truncated.push(name);
+      };
+      noteTruncated(pr.reviews, "reviews");
+      noteTruncated(pr.reviewThreads, "review threads");
+      if (pr.commits.pageInfo.hasPreviousPage) truncated.push("commits: only the newest 100 are in");
+      noteTruncated(pr.closingIssuesReferences, "tickets it closes");
+      const tickets = [];
+      for (const ticket of pr.closingIssuesReferences.nodes) {
+        noteTruncated(ticket.timelineItems, `label history of ticket #${String(ticket.number)}`);
+        tickets.push({
+          number: ticket.number,
+          title: ticket.title,
+          body: ticket.body,
+          author: ticket.author?.login ?? "ghost",
+          association: ticket.authorAssociation,
+          url: ticket.url,
+          lastEditedAt: ticket.lastEditedAt,
+          labels: ticket.labels.nodes.map((label) => label.name),
+          comments: await comments(ticket),
+          labelHistory: ticket.timelineItems.nodes.map((item) => ({
+            action: item.__typename === "LabeledEvent" ? ("added" as const) : ("removed" as const),
+            label: item.label.name,
+            actor: item.actor?.login ?? "ghost",
+            createdAt: item.createdAt,
+          })),
+        });
+      }
+      return {
+        number: pr.number,
+        title: pr.title,
+        body: pr.body,
+        url: pr.url,
+        state: pr.state,
+        createdAt: pr.createdAt,
+        author: pr.author?.login ?? "ghost",
+        association: pr.authorAssociation,
+        headRef: pr.headRefName,
+        labels: pr.labels.nodes.map((label) => label.name),
+        comments: await comments(pr),
+        reviews: pr.reviews.nodes.map((review) => ({
+          ...toEntry(review),
+          state: review.state,
+          commit: review.commit?.oid ?? null,
+          comments: review.comments.totalCount,
+        })),
+        threads: pr.reviewThreads.nodes.map((thread) => {
+          noteTruncated(thread.comments, `comments of the thread on ${thread.path}`);
+          return {
+            path: thread.path,
+            line: thread.line,
+            resolved: thread.isResolved,
+            comments: thread.comments.nodes.map(toEntry),
+          };
+        }),
+        commits: pr.commits.nodes.map(({ commit }) => {
+          if (commit.statusCheckRollup) {
+            noteTruncated(commit.statusCheckRollup.contexts, `checks of ${commit.oid}`);
+          }
+          return {
+            oid: commit.oid,
+            message: commit.messageHeadline,
+            committedAt: commit.committedDate,
+            merge: commit.parents.totalCount > 1,
+            ci: commit.statusCheckRollup?.state ?? null,
+            checks: (commit.statusCheckRollup?.contexts.nodes ?? []).map((check) =>
+              check.__typename === "CheckRun"
+                ? { name: check.name, result: check.conclusion ?? "PENDING", url: check.detailsUrl }
+                : { name: check.context, result: check.state, url: check.targetUrl },
+            ),
+          };
+        }),
+        tickets,
+        truncated,
+      };
+    },
+
     async userId(login: string): Promise<number> {
       return (await call<{ id: number }>("GET", `/users/${encodeURIComponent(login)}`)).id;
     },
@@ -396,6 +514,22 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       await call("POST", `/repos/${repo}/actions/workflows/${file}/dispatches`, { ref, inputs });
     },
 
+    /** The zip of `repo`'s artifact `name`; undefined when there is none, or it expired. */
+    async downloadArtifact(repo: string, name: string): Promise<Buffer | undefined> {
+      type Artifacts = { artifacts: { id: number; expired: boolean }[] };
+      const query = `name=${encodeURIComponent(name)}&per_page=1`;
+      const { artifacts } = await call<Artifacts>("GET", `/repos/${repo}/actions/artifacts?${query}`);
+      const [artifact] = artifacts;
+      if (!artifact || artifact.expired) return undefined;
+      try {
+        return await download(`/repos/${repo}/actions/artifacts/${String(artifact.id)}/zip`);
+      } catch (error) {
+        // Expired or deleted since the listing.
+        if (error instanceof GitHubError && [404, 410].includes(error.status)) return undefined;
+        throw error;
+      }
+    },
+
     async cancelRun(repo: string, id: number): Promise<void> {
       await call("POST", `/repos/${repo}/actions/runs/${String(id)}/cancel`);
     },
@@ -429,6 +563,83 @@ type SubjectNode = Reactions & {
   comments: Page<InputNode>;
   reviews?: Page<ReviewNode>;
 };
+
+type EntryNode = {
+  author: { login: string } | null;
+  authorAssociation: string;
+  viewerDidAuthor: boolean;
+  body: string;
+  createdAt: string;
+  url: string;
+};
+/** A list as a read returned it: whether it had more than that. */
+type Nodes<T> = { pageInfo: { hasNextPage: boolean }; nodes: T[] };
+type CheckNode =
+  | { __typename: "CheckRun"; name: string; conclusion: string | null; detailsUrl: string | null }
+  | { __typename: "StatusContext"; context: string; state: string; targetUrl: string | null };
+type TicketNode = {
+  id: string;
+  number: number;
+  title: string;
+  body: string;
+  author: { login: string } | null;
+  authorAssociation: string;
+  url: string;
+  lastEditedAt: string | null;
+  labels: { nodes: { name: string }[] };
+  comments: Page<EntryNode>;
+  timelineItems: Nodes<{
+    __typename: "LabeledEvent" | "UnlabeledEvent";
+    createdAt: string;
+    actor: { login: string } | null;
+    label: { name: string };
+  }>;
+};
+type RetroNode = {
+  id: string;
+  number: number;
+  title: string;
+  body: string;
+  url: string;
+  state: "OPEN" | "CLOSED" | "MERGED";
+  createdAt: string;
+  author: { login: string } | null;
+  authorAssociation: string;
+  headRefName: string;
+  labels: { nodes: { name: string }[] };
+  comments: Page<EntryNode>;
+  reviews: Nodes<
+    EntryNode & { state: string; commit: { oid: string } | null; comments: { totalCount: number } }
+  >;
+  reviewThreads: Nodes<{
+    path: string;
+    line: number | null;
+    isResolved: boolean;
+    comments: Nodes<EntryNode>;
+  }>;
+  commits: {
+    pageInfo: { hasPreviousPage: boolean };
+    nodes: {
+      commit: {
+        oid: string;
+        messageHeadline: string;
+        committedDate: string;
+        parents: { totalCount: number };
+        statusCheckRollup: { state: string; contexts: Nodes<CheckNode> } | null;
+      };
+    }[];
+  };
+  closingIssuesReferences: Nodes<TicketNode>;
+};
+
+const toEntry = (node: EntryNode): Entry => ({
+  author: node.author?.login ?? "ghost",
+  association: node.authorAssociation,
+  byApp: node.viewerDidAuthor,
+  body: node.body,
+  createdAt: node.createdAt,
+  url: node.url,
+});
 
 const hasEyes = (node: Reactions) =>
   node.reactionGroups.some((g) => g.content === "EYES" && g.viewerHasReacted);
@@ -465,6 +676,42 @@ const MORE_REVIEWS = `query AsfMoreReviews($id: ID!, $after: String!) {
 
 const MORE_REVIEW_COMMENTS = `query AsfMoreReviewComments($id: ID!, $after: String!) {
   node(id: $id) { ... on PullRequestReview { comments(first: 100, after: $after) { ${PAGE} nodes { ${INPUT} } } } }
+}`;
+
+const ENTRY = "author { login } authorAssociation viewerDidAuthor body createdAt url";
+/** Whether a list has more than a read returned, for one that isn't paged on. */
+const HAS_MORE = "pageInfo { hasNextPage }";
+const LABEL_CHANGE = "createdAt actor { login } label { name }";
+
+const RETRO_QUERY = `query AsfRetroSources($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      id number title body url state createdAt headRefName author { login } authorAssociation
+      labels(first: 100) { nodes { name } }
+      comments(first: 100) { ${PAGE} nodes { ${ENTRY} } }
+      reviews(first: 100) { ${HAS_MORE} nodes { ${ENTRY} state commit { oid } comments { totalCount } } }
+      reviewThreads(first: 100) { ${HAS_MORE} nodes { path line isResolved
+        comments(first: 100) { ${HAS_MORE} nodes { ${ENTRY} } } } }
+      commits(last: 100) { pageInfo { hasPreviousPage } nodes { commit { oid messageHeadline committedDate
+        parents { totalCount }
+        statusCheckRollup { state contexts(first: 100) { ${HAS_MORE} nodes { __typename
+          ... on CheckRun { name conclusion detailsUrl }
+          ... on StatusContext { context state targetUrl } } } } } } }
+      closingIssuesReferences(first: 10) { ${HAS_MORE} nodes { id number title body url lastEditedAt author { login } authorAssociation
+        labels(first: 100) { nodes { name } }
+        comments(first: 100) { ${PAGE} nodes { ${ENTRY} } }
+        timelineItems(first: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) { ${HAS_MORE} nodes { __typename
+          ... on LabeledEvent { ${LABEL_CHANGE} }
+          ... on UnlabeledEvent { ${LABEL_CHANGE} } } } } }
+    }
+  }
+}`;
+
+const MORE_RETRO_COMMENTS = `query AsfMoreRetroComments($id: ID!, $after: String!) {
+  node(id: $id) {
+    ... on Issue { comments(first: 100, after: $after) { ${PAGE} nodes { ${ENTRY} } } }
+    ... on PullRequest { comments(first: 100, after: $after) { ${PAGE} nodes { ${ENTRY} } } }
+  }
 }`;
 
 const EYES_MUTATION = `mutation AsfAddEyes($id: ID!) {

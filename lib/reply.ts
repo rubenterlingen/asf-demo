@@ -82,6 +82,13 @@ function tagsIn({ replies }: History): CountedReply[] {
   });
 }
 
+/** Whether a run of `task` has replied on the subject without failing. */
+export const hasDone = ({ replies }: History, task: string): boolean =>
+  replies.some((reply) => {
+    const ending = readTag(reply.body);
+    return ending.kind === "reply" && ending.tag.task === task && ending.tag.mark !== "failed";
+  });
+
 /** Whether `run` has posted a reply, also one saying it failed. */
 export const hasReplied = (history: History, run: string): boolean =>
   tagsIn(history).some((tag) => tag.run === run);

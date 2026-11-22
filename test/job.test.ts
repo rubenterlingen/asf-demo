@@ -682,6 +682,7 @@ test("implement runs its own prompt on a ticket, with 5 iterations, as a task th
     /`gh pr create --head agent\/7 --title "<the ticket's title>" --body-file <file> --label agent --label agent:review`/,
     "one call opens the PR with both labels: agent alone would start triage",
   );
+  assert.doesNotMatch(prompt, /planned|needs-human/, "implement builds the ticket in whatever state it is");
   assert.doesNotMatch(prompt, /\{\{/);
 });
 
@@ -709,6 +710,11 @@ test("comment response runs its own prompt on a PR, with the input it answers, a
     /a failed review's: its hidden tag at the end reads `failed task=review`.*note `agent:review` for this PR/,
   );
   assert.match(prompt, new RegExp(`- new comment: ${comment.url}\n`));
+  assert.match(
+    prompt,
+    /`gh issue edit 7 --remove-label agent:implement`, then `gh issue edit 7 --add-label agent:implement`/,
+  );
+  assert.doesNotMatch(prompt, /needs-human/, "a question leaves the subject unstuck");
   assert.doesNotMatch(prompt, /\{\{/);
 });
 
@@ -725,6 +731,8 @@ test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptib
   assert.match(run.output, /never emitted the completion signal \(3 iterations\)/);
   const prompt = readFileSync(log, "utf8");
   assert.match(prompt, /^You're grilling ticket #7 in rubenterlingen\/portfolio in its comments/);
+  assert.match(prompt, /--remove-label agent:plan --add-label planned/);
+  assert.doesNotMatch(prompt, /needs-human/, "a question round leaves the ticket unstuck");
   assert.doesNotMatch(prompt, /\{\{/);
 });
 
@@ -749,6 +757,7 @@ test("triage runs its own prompt on a ticket, as an interruptible task that repl
     prompt,
     /5\. Read the labels once more, right before the label: `gh issue view 7 --json labels`/,
   );
+  assert.doesNotMatch(prompt, /needs-human/, "a question leaves the subject unstuck");
   assert.doesNotMatch(prompt, /\{\{/);
 });
 
@@ -784,13 +793,13 @@ test("a run that succeeds without a reply gets a short one from the cleanup, in 
   await world.job({ number: 7 }).all();
   await world.job({ number: 7, task: "smoke", interruptible: false }).all();
   await world.job({ number: 7, task: "review", interruptible: true }).all();
-  await world.job({ number: 7, task: "retro" }).all();
+  await world.job({ number: 7, task: "lint" }).all();
 
   assert.deepEqual(world.gh.replies(7), [
     "I've finished implementing this.",
     "I've finished the smoke test.",
     "I've finished reviewing this.",
-    "I've finished retro.",
+    "I've finished lint.",
   ]);
 });
 

@@ -18,7 +18,7 @@ Tickets live in the GitHub Issues of the repo you're working in. See `docs/agent
 
 ### Triage labels
 
-The five default triage labels, except `ready-for-human`, which is `needs-human`. See `docs/agents/triage-labels.md`.
+The five default triage labels, and `needs-human` for a factory that is stuck. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
