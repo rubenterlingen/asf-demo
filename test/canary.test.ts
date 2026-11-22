@@ -104,7 +104,7 @@ function factory(steps: Factory): void {
       });
       post(`I finished the smoke test.\n\n${tag}`, when);
     }
-    if ((when = due("working"))) working = post(workingBody("Thinking…", "7001"), when);
+    if ((when = due("working"))) working = post(workingBody("Thinking…", "7001", { task: "smoke" }), when);
     if ((when = due("start"))) {
       run = gh.addRun(7001, "smoke", TICKET);
       run.title =

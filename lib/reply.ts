@@ -35,10 +35,12 @@ export const PAUSE_TAG = "<!-- asf-paused -->";
 
 /**
  * The hidden line that ends a working comment, naming the run that owns it (lib/runs.ts
- * ownerName): it isn't a reply. A subject has one per run at work, and a run that replaces
- * another, or tries again, takes over its comment.
+ * ownerName) and its task: it isn't a reply. A subject has one per run at work, and a run that
+ * replaces another, or tries again, takes over its comment. The task tells the router what a run
+ * that hasn't claimed its comment yet is starting; a tag from before tags named it has none.
  */
-export const workingTag = (run: string): string => `<!-- asf-working ${run} -->`;
+export const workingTag = (run: string, task?: string): string =>
+  `<!-- asf-working ${run}${task ? ` task=${task}` : ""} -->`;
 
 /** The owner of a working comment whose run Actions hasn't named yet: no run ID looks like it. */
 export const UNCLAIMED = "(unclaimed)";
@@ -48,29 +50,35 @@ export const WAITS_LINE = "Then I'll read your new comment.";
 
 /**
  * A working comment's body: what the factory is doing (lib/tasks.ts workingText), with WAITS_LINE
- * when input `waits` for the run, and the run that owns it.
+ * when input `waits` for the run, and the run that owns it and its task.
  */
-export const workingBody = (text: string, run: string, { waits = false } = {}): string =>
-  `${text}${waits ? ` ${WAITS_LINE}` : ""}\n\n${workingTag(run)}`;
+export const workingBody = (
+  text: string,
+  run: string,
+  { task, waits = false }: { task: string; waits?: boolean },
+): string => `${text}${waits ? ` ${WAITS_LINE}` : ""}\n\n${workingTag(run, task)}`;
 
 /** Only the line at the very end of a body is its tag: one quoted or pasted above it isn't. */
 const TAIL = new RegExp(
-  String.raw`\s*<!-- asf-(?:reply (\S+) (\S+)(?: (${MARKS.join("|")}))?(?: task=(\S+))?(?: tries=(\d+))?|(paused)|working (\S+)) -->\s*$`,
+  String.raw`\s*<!-- asf-(?:reply (\S+) (\S+)(?: (${MARKS.join("|")}))?(?: task=(\S+))?(?: tries=(\d+))?|(paused)|working (\S+)(?: task=(\S+))?) -->\s*$`,
 );
 
 /** What ends a body, and `text`, the rest of it. */
 export type Ending = { text: string } & (
-  { kind: "reply"; tag: Tag } | { kind: "pause" } | { kind: "working"; run: string } | { kind: "none" }
+  | { kind: "reply"; tag: Tag }
+  | { kind: "pause" }
+  | { kind: "working"; run: string; task: string | null }
+  | { kind: "none" }
 );
 
 /** Reads the tag that ends a body: a run's reply tag, the pause's, a working comment's, or none. */
 export function readTag(body: string): Ending {
   const match = TAIL.exec(body);
   if (!match) return { text: body, kind: "none" };
-  const [all, run = "", startedAt = "", mark, task, tries, pause, working] = match;
+  const [all, run = "", startedAt = "", mark, task, tries, pause, working, workingTask] = match;
   const text = body.slice(0, body.length - all.length);
   if (pause) return { text, kind: "pause" };
-  if (working) return { text, kind: "working", run: working };
+  if (working) return { text, kind: "working", run: working, task: workingTask ?? null };
   const tag = {
     run,
     startedAt,
@@ -110,15 +118,32 @@ export const hasDone = ({ replies }: History, task: string): boolean =>
 export const hasReplied = (history: History, run: string): boolean =>
   tagsIn(history).some((tag) => tag.run === run);
 
-/** A working comment: its ID, the owner its tag names, and when it was posted. */
-export type WorkingComment = { commentId: number; run: string; createdAt: string };
+/** Whether any attempt of the run with ID `id` has posted a reply, also one saying it failed. */
+export const hasAnyAttemptReplied = (history: History, id: number): boolean =>
+  tagsIn(history).some((tag) => tag.run.split("-")[0] === String(id));
+
+/** How old a working comment no run has claimed may be while a run's start may still claim it. */
+const UNCLAIMED_MS = 10 * 60_000;
+
+/**
+ * A working comment: its ID, the owner and the task its tag names (null in a tag from before tags
+ * named it), and when it was posted.
+ */
+export type WorkingComment = { commentId: number; run: string; task: string | null; createdAt: string };
+
+/**
+ * Whether no run has claimed a working comment yet, and it is young enough, by `readAt`, for a
+ * run's start still to claim it: it stands for a run that is starting.
+ */
+export const isYoungUnclaimed = (comment: WorkingComment, readAt: string): boolean =>
+  comment.run === UNCLAIMED && Date.parse(readAt) - Date.parse(comment.createdAt) <= UNCLAIMED_MS;
 
 /** The App's working comments. */
 export const workingComments = ({ replies }: History): WorkingComment[] =>
   replies.flatMap(({ body, commentId, createdAt }) => {
     const ending = readTag(body);
     return ending.kind === "working" && commentId !== undefined
-      ? [{ commentId, run: ending.run, createdAt }]
+      ? [{ commentId, run: ending.run, task: ending.task, createdAt }]
       : [];
   });
 

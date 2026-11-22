@@ -13,6 +13,7 @@ import {
   handledBefore,
   hasReplied,
   replyTag,
+  isYoungUnclaimed,
   UNCLAIMED,
   workingBody,
   workingComments,
@@ -25,9 +26,13 @@ import {
   groupOf,
   isLater,
   isOwnedBy,
+  hasRunReplied,
+  isStarting,
+  named,
   ownerName,
   ownerRunId,
-  type TaskRun,
+  runsAtWork,
+  type RunAtWork,
 } from "./runs.ts";
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
 import {
@@ -109,7 +114,7 @@ export async function begin(
   };
   if (handsOff(run.task)) {
     try {
-      const others = (await activeRuns(asf, run.subject)).filter((r) => r.id !== run.runId);
+      const others = (await runsAtWork(asf, run.subject, view)).filter((r) => !isSelf(r, run));
       state.running = [...new Set(others.map((r) => r.task))];
     } catch (error) {
       console.error("The runs at work beside this one are unknown:", error);
@@ -124,15 +129,13 @@ export async function begin(
     try {
       state.workingCommentId = await gh.createComment(
         run.subject,
-        workingBody(workingText(run.task), ownerName({ id: run.runId })),
+        workingBody(workingText(run.task), ownerName({ id: run.runId }), { task: run.task }),
       );
     } catch (error) {
       console.error("The working comment failed:", error);
     }
   }
   await writeState(stateFile, state);
-
-  if (!run.interruptible) await gh.addLabel(run.subject, WORKING);
 }
 
 /** The cleanup's reply, for a run that failed or stopped, or ended without one of its own. */
@@ -141,9 +144,6 @@ function fallbackReply(run: Run, result: Result | undefined): string {
   const tries = run.try > 1 ? ` after ${String(run.try)} tries` : "";
   return `I couldn't finish ${workOf(run.task)}${tries}. ${tryAgainOf(run.task)}`;
 }
-
-/** How old a working comment no run has claimed must be before a run's end sweeps it. */
-const UNCLAIMED_MS = 10 * 60_000;
 
 /** How long the end waits before each new try of routing that failed: about 30 s in all. */
 export const ROUTE_RETRY_DELAYS_MS = [5_000, 10_000, 15_000];
@@ -199,7 +199,9 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
     ...fields,
   });
 
-  const readRuns = () => activeRuns(options.asf, run.subject);
+  /** The runs at work, as the router sees them when there is a `view` of the subject. */
+  const readRuns = (view?: SubjectView): Promise<RunAtWork[]> =>
+    view ? runsAtWork(options.asf, run.subject, view) : activeRuns(options.asf, run.subject);
   const { workingCommentId } = state;
 
   /**
@@ -216,15 +218,22 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   /**
    * Reads the subject and its runs, and deletes the working comments that are over: the run's
    * own, unless `decide` says it hands it over (`keeps`), and those whose owner run has ended.
-   * Returns what it read, and what `decide` decided from it.
+   * A work run's end takes agent:working off here too, unless `decide` says its retry takes over
+   * (`keepsWorking`), or another work run is at work on the subject, or Actions can't say: the
+   * router takes off a label no work run is behind. Returns what it read, and what `decide`
+   * decided from it.
    */
-  const readAndClearWorkingComments = async <T extends { keeps: boolean }>(
-    decide: (view?: SubjectView, active?: TaskRun[]) => Promise<T>,
+  const readAndClearWorkingComments = async <T extends { keeps: boolean; keepsWorking: boolean }>(
+    decide: (view?: SubjectView, active?: RunAtWork[]) => Promise<T>,
   ) => {
     const view = await attempt(() => gh.readSubject(run.subject));
-    const active = await attempt(readRuns);
+    const active = await attempt(() => readRuns(view));
     const decided = await decide(view, active);
     const { keeps } = decided;
+    const otherWork = active?.some((other) => !isSelf(other, run) && !TASKS[other.task].interruptible);
+    if (!run.interruptible && !decided.keepsWorking && otherWork === false) {
+      await attempt(() => gh.removeLabel(run.subject, WORKING));
+    }
     const comments = view ? workingComments(view) : [];
     // The run deletes its own while it owns it, also unclaimed; without the subject it deletes it
     // all the same: a gap beats a comment left behind.
@@ -245,16 +254,18 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
 
   /**
    * Whether a working comment other than the run's own is over: its owner run has ended, or is
-   * this run in an earlier attempt, re-run by hand. One no run has claimed is over once it is
-   * UNCLAIMED_MS old and no run at work was handed it.
+   * this run in an earlier attempt, re-run by hand. One no run has claimed is over once it is no
+   * longer young and no run at work was handed it.
    */
-  const isOver = (comment: WorkingComment, view: SubjectView, active: TaskRun[]): boolean => {
+  const isOver = (comment: WorkingComment, view: SubjectView, active: RunAtWork[]): boolean => {
     const owner = ownerRunId(comment.run);
     if (owner === undefined) {
-      const age = Date.parse(view.readAt) - Date.parse(comment.createdAt);
-      return age > UNCLAIMED_MS && !active.some((other) => other.workingComment === comment.commentId);
+      return (
+        !isYoungUnclaimed(comment, view.readAt) &&
+        !active.some((other) => other.workingComment === comment.commentId)
+      );
     }
-    return owner === run.runId || !active.some((other) => other.id === owner);
+    return owner === run.runId || !named(active).some((other) => other.id === owner);
   };
 
   // A later run in the same group that is still at work replaces this one: it handles the same
@@ -263,11 +274,12 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   // replaced, or one that tries again has handed its working comment over.
   const { view, active, replaced, restarted, replied, retries, nextTry } = await locked(() =>
     readAndClearWorkingComments(async (view, active) => {
+      // A run in the group that is still starting is later than this one.
       const replaced = (active ?? []).some(
         (other) =>
           groupOf(other.task) === groupOf(run.task) &&
-          isLater(other, self) &&
-          !(view && hasReplied(view, attemptName(other))),
+          !isSelf(other, run) &&
+          (isStarting(other) || (isLater(other, self) && !(view && hasRunReplied(view, other)))),
       );
       // New input restarted the run, before or during the agent: the next run handles it all,
       // and replies. Input never restarts a task that doesn't take it, such as review.
@@ -286,7 +298,7 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
       // working comment. Input that came in meanwhile starts the count of tries afresh, as a
       // human was there. A task that looks back on a closed PR, or one the guard doesn't count,
       // tries by its own count: needs-human and the chain count never hold it back.
-      const others = (active ?? []).filter((other) => !isSelf(other, self));
+      const others = named(active ?? []).filter((other) => !isSelf(other, run));
       const chainAllows = async (subject: SubjectView) =>
         afterCloseOf(run.task) || !guarded(run.task)
           ? run.try < CHAIN_LIMIT
@@ -303,7 +315,8 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
         (result === "failed" || result === "timeout") &&
         (await chainAllows(view));
       const nextTry = view && hasNewInput(state.seen, view.snapshot) ? 1 : run.try + 1;
-      return { keeps: replaced || restarted || retries, replaced, restarted, replied, retries, nextTry };
+      const keeps = replaced || restarted || retries;
+      return { keeps, keepsWorking: retries, replaced, restarted, replied, retries, nextTry };
     }),
   );
 
@@ -320,8 +333,6 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   // A run that new input stopped, or a newer run replaced, posts nothing: the next run replies.
   if (!replaced && !restarted && !retries) await wrapUp();
 
-  // Only a task that isn't interruptible sets agent:working, and only its input waits for it.
-  if (!run.interruptible) await attempt(() => gh.removeLabel(run.subject, WORKING));
   // Pending input goes on from the end of the run it waits for, or from triage's hand-off; a run
   // that tries again leaves it to its next try. Triage leaves it to a run that isn't interruptible
   // and still at work; when Actions can't say, it reads again, then routes the input anyway, as
@@ -337,7 +348,7 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
         errors.push(error);
       }
     }
-    sends = !runs?.some((other) => !isSelf(other, self) && !TASKS[other.task].interruptible);
+    sends = !runs?.some((other) => !isSelf(other, run) && !TASKS[other.task].interruptible);
   }
   /**
    * Whether routing the event started a run, or undefined when it failed after its tries, which
@@ -372,9 +383,11 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   if (!retries) {
     await forwardPending();
   } else if (!(await send({ event: "retry", task: run.task, try: nextTry }))) {
-    // Read again under the lock: the comment is still the run's to delete only if no new run
-    // took it over meanwhile.
-    await locked(() => readAndClearWorkingComments(() => Promise.resolve({ keeps: false })));
+    // Read again under the lock: the comment, and agent:working, are still the run's to take off
+    // only if no new run took them over meanwhile.
+    await locked(() =>
+      readAndClearWorkingComments(() => Promise.resolve({ keeps: false, keepsWorking: false })),
+    );
     await wrapUp();
     await forwardPending();
   }
@@ -386,4 +399,11 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
 export const runTag = (run: Run, state: State, mark: Mark | null): string =>
   replyTag({ run: runName(run), startedAt: state.startedAt, mark, task: run.task, tries: run.try });
 
-const isSelf = (other: TaskRun, self: { id: number }): boolean => other.id === self.id;
+/**
+ * Whether `other` is this run: by its ID, or, while Actions hasn't named it to the router, by the
+ * working comment the router handed it, which it hasn't claimed yet.
+ */
+const isSelf = (other: RunAtWork, run: Run): boolean =>
+  isStarting(other)
+    ? run.workingComment !== undefined && other.workingComment === run.workingComment
+    : other.id === run.runId;

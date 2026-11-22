@@ -57,7 +57,7 @@ inputs:
     description: The ticket or PR number in the target repo.
     required: true
   interruptible:
-    description: "`true` when new input restarts the task; `false` when it waits for the run to finish and sets `agent:working`. No default."
+    description: "`true` when new input restarts the task; `false` when it waits for the run to finish; the router then sets `agent:working`, and the run's end takes it off. No default."
     required: true
   app-client-id:
     description: The App's Client ID.

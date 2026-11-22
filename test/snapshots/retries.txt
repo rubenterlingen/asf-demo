@@ -1,7 +1,7 @@
 ## ruben adds agent:implement
 
 Ticket #7
-Labels: agent:implement
+Labels: agent:implement, agent:working
 
 asf-demo[bot]:
   Building…
@@ -9,7 +9,7 @@ asf-demo[bot]:
 ## ruben comments
 
 Ticket #7
-Labels: agent:implement, agent:input-pending
+Labels: agent:implement, agent:working, agent:input-pending
 
 asf-demo[bot]:
   Building… Then I'll read your new comment.
@@ -20,7 +20,7 @@ ruben:
 ## while implement works
 
 Ticket #7
-Labels: agent:implement, agent:input-pending, agent:working
+Labels: agent:implement, agent:working, agent:input-pending
 
 asf-demo[bot]:
   Building… Then I'll read your new comment.
@@ -31,7 +31,7 @@ ruben:
 ## while implement works (try 2)
 
 Ticket #7
-Labels: agent:implement, agent:input-pending, agent:working
+Labels: agent:implement, agent:working, agent:input-pending
 
 asf-demo[bot]:
   Building…
@@ -42,7 +42,7 @@ ruben:
 ## while implement works (try 3)
 
 Ticket #7
-Labels: agent:implement, agent:input-pending, agent:working
+Labels: agent:implement, agent:working, agent:input-pending
 
 asf-demo[bot]:
   Building…

@@ -1,17 +1,54 @@
 // The task runs on a subject that GitHub Actions hasn't completed: queued, waiting or in progress.
-import type { Asf } from "./github.ts";
+import { GitHubError, isActiveStatus, type Asf, type SubjectView } from "./github.ts";
+import {
+  hasAnyAttemptReplied,
+  hasReplied,
+  isYoungUnclaimed,
+  workingComments,
+  type History,
+  type WorkingComment,
+} from "./reply.ts";
 import { describeSubject, type SubjectRef } from "./subject.ts";
 import { isTask, TASKS, type TaskName } from "./tasks.ts";
 
 /**
  * `try` is which try of its task the run is: 1, or more for a retry; `workingComment` is the
- * working comment the router handed it, when it did.
+ * working comment the router handed it, when it did. `unread` marks a run Actions couldn't say
+ * anything about, counted at work from its working comment: its attempt and try are guesses.
  */
-export type TaskRun = { id: number; attempt: number; task: TaskName; try: number; workingComment?: number };
+export type TaskRun = {
+  id: number;
+  attempt: number;
+  task: TaskName;
+  try: number;
+  workingComment?: number;
+  unread?: true;
+};
+
+/**
+ * A run the router has started that no one has named yet: all there is of it is its young
+ * unclaimed working comment, which its tag says is `task`'s, posted at `since` by GitHub's clock.
+ */
+export type StartingRun = { starting: true; task: TaskName; workingComment: number; since: string };
+
+/** A run at work on a subject: one Actions has named, or one that is starting. */
+export type RunAtWork = TaskRun | StartingRun;
+
+export const isStarting = (run: RunAtWork): run is StartingRun => "starting" in run;
+
+/** The runs at work that Actions has named. */
+export const named = (runs: RunAtWork[]): TaskRun[] => runs.filter((run): run is TaskRun => !isStarting(run));
 
 /** A run attempt's name, as its replies' tag carries it: a re-run is a run of its own. */
 export const attemptName = (run: { id: number | string; attempt: number | string }): string =>
   `${String(run.id)}-${String(run.attempt)}`;
+
+/**
+ * Whether a run's attempt has replied on the subject; for a run whose attempt is unknown
+ * (`unread`), whether any attempt of it has.
+ */
+export const hasRunReplied = (history: History, run: TaskRun): boolean =>
+  run.unread ? hasAnyAttemptReplied(history, run.id) : hasReplied(history, attemptName(run));
 
 /**
  * The owner a working comment's tag names: a run, by its ID, so whichever attempt of it is at work
@@ -45,23 +82,93 @@ export function workingCommentOf(title: string): number | undefined {
 }
 
 /**
- * Reads them from the run-name every task workflow has: `<task> · <owner>/<name>#<number> · try
- * <n> · comment <working comment>`. A run from before the try was in it is a first try.
+ * A run as the Actions API shows it, as a task run: its task, try and working comment come from
+ * the run-name every task workflow has, `<task> · <owner>/<name>#<number> · try <n> · comment
+ * <working comment>`, or its task from its workflow file's `path`. A run from before the try was
+ * in it is a first try. Undefined when it isn't a run of a task, or isn't on `where`, when given.
  */
+function taskRunOf(
+  run: { id: number; attempt: number; title: string; path?: string },
+  where?: string,
+): TaskRun | undefined {
+  const [named, on, tryPart] = run.title.split(" · ");
+  if (where !== undefined && on !== where) return undefined;
+  const task = [named, /([\w-]+)\.yml$/.exec(run.path ?? "")?.[1]].find(
+    (name): name is TaskName => name !== undefined && isTask(name),
+  );
+  if (!task) return undefined;
+  const comment = workingCommentOf(run.title);
+  return {
+    id: run.id,
+    attempt: run.attempt,
+    task,
+    try: Number(/^try (\d+)$/.exec(tryPart ?? "")?.[1] ?? 1),
+    ...(comment ? { workingComment: comment } : {}),
+  };
+}
+
+/** The task runs on the subject that the runs list, by status, shows. */
 export async function activeRuns(asf: Asf, subject: SubjectRef): Promise<TaskRun[]> {
   const where = describeSubject(subject);
-  const runs: TaskRun[] = [];
-  for (const run of await asf.gh.activeRuns(asf.repo)) {
-    const [task, on, tryPart] = run.title.split(" · ");
-    if (on !== where || !task || !isTask(task)) continue;
-    const comment = workingCommentOf(run.title);
-    runs.push({
-      id: run.id,
-      attempt: run.attempt,
-      task,
-      try: Number(/^try (\d+)$/.exec(tryPart ?? "")?.[1] ?? 1),
-      ...(comment ? { workingComment: comment } : {}),
-    });
+  return (await asf.gh.activeRuns(asf.repo)).flatMap((run) => taskRunOf(run, where) ?? []);
+}
+
+/**
+ * The task runs at work on a subject, as `view` shows it. The runs list can leave out a run GitHub
+ * has just created, so beside it this counts each run that owns a working comment there and that
+ * Actions, asked by its ID, hasn't completed; and each young working comment no run has claimed
+ * whose tag names its task, as a run that is starting.
+ */
+export async function runsAtWork(asf: Asf, subject: SubjectRef, view: SubjectView): Promise<RunAtWork[]> {
+  const where = describeSubject(subject);
+  const listed = await activeRuns(asf, subject);
+  const comments = workingComments(view);
+  const owners = new Map<number, WorkingComment>();
+  for (const comment of comments) {
+    const owner = ownerRunId(comment.run);
+    if (owner !== undefined && !listed.some((run) => run.id === owner) && !owners.has(owner)) {
+      owners.set(owner, comment);
+    }
+  }
+  const read = await Promise.all(
+    [...owners].map(([owner, comment]) => ownerAtWork(asf, owner, where, comment)),
+  );
+  const runs: RunAtWork[] = [...listed, ...read.flatMap((run) => run ?? [])];
+  for (const comment of comments) {
+    const { task } = comment;
+    if (!isYoungUnclaimed(comment, view.readAt) || !task || !isTask(task)) continue;
+    if (runs.some((run) => run.workingComment === comment.commentId)) continue;
+    runs.push({ starting: true, task, workingComment: comment.commentId, since: comment.createdAt });
   }
   return runs;
+}
+
+/**
+ * Run `id`, which owns `comment` on `where`, when Actions hasn't completed it. When Actions can't
+ * say, the run counts as at work, as the task the comment's tag names: input waits rather than
+ * start a second run beside it. The log says so.
+ */
+async function ownerAtWork(
+  asf: Asf,
+  id: number,
+  where: string,
+  comment: WorkingComment,
+): Promise<TaskRun | undefined> {
+  try {
+    const run = await asf.gh.workflowRun(asf.repo, id);
+    return isActiveStatus(run.status) ? taskRunOf(run, where) : undefined;
+  } catch (error) {
+    // A run that's gone isn't at work.
+    if (error instanceof GitHubError && error.status === 404) return undefined;
+    const { task } = comment;
+    if (!task || !isTask(task)) {
+      console.error(
+        `Run ${String(id)} on ${where} is unknown, and its working comment names no task:`,
+        error,
+      );
+      return undefined;
+    }
+    console.error(`Run ${String(id)} on ${where} is unknown, so it counts as a ${task} at work:`, error);
+    return { id, attempt: 1, task, try: 1, workingComment: comment.commentId, unread: true };
+  }
 }

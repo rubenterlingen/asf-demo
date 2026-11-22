@@ -1,8 +1,8 @@
 // The chain guard's count: how often the factory ran on a subject with no human in between. The
 // router stops a run past the limit; a run's cleanup retries a failed run only below it.
 import type { GitHub, SubjectView } from "./github.ts";
-import { hasReplied, readTag, runsSinceInput } from "./reply.ts";
-import { attemptName, type TaskRun } from "./runs.ts";
+import { readTag, runsSinceInput } from "./reply.ts";
+import { hasRunReplied, type TaskRun } from "./runs.ts";
 import type { SubjectRef } from "./subject.ts";
 import { guarded } from "./tasks.ts";
 
@@ -32,7 +32,7 @@ export async function chainRuns(
     }
   }
   const quiet = atWork
-    .filter((run) => guarded(run.task) && !hasReplied(view, attemptName(run)))
+    .filter((run) => guarded(run.task) && !hasRunReplied(view, run))
     .reduce((sum, run) => sum + run.try - 1, 0);
   const counted = view.replies.filter((reply) => {
     const ending = readTag(reply.body);

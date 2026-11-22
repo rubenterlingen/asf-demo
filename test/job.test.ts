@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { TASKS } from "../lib/tasks.ts";
 import { BOT_ID, BOT_LOGIN } from "./support/fake-github.ts";
 import { World } from "./support/world.ts";
 
@@ -280,12 +279,13 @@ test("a working comment left behind isn't a reply: it hands nothing, nor counts 
 });
 
 test("a job cancelled without new input, by hand or at its timeout, replies, uploads its log and removes agent:working", async () => {
-  world.gh.addSubject(7, "ticket");
+  // The router put agent:working on as it started the run; the run's begin adds no label.
+  world.gh.addSubject(7, "ticket").labels.push("agent:working");
   const input = world.gh.comment(7, "ruben", "Please add a page.");
   const job = world.job({ number: 7 });
 
   assert.equal((await job.begin()).code, 0);
-  assert.deepEqual(world.gh.subject(7).labels, ["agent:working"]);
+  assert.deepEqual(world.gh.labelEvents, [], "begin adds no label");
   const run = await job.cancelRun();
   const end = await job.end();
 
@@ -376,6 +376,63 @@ test("a working comment from a run stopped during its begin, before its state, i
   await world.job({ number: 7 }).all();
 
   assert.deepEqual(world.gh.working(7), [`${other.runId} Thinking…`], "a run still at work keeps its own");
+});
+
+test("a run's end leaves the working comment of a queued run the runs list doesn't show yet", async () => {
+  world.gh.addSubject(7, "ticket");
+  world.gh.addRun(8001, "implement", 7, { status: "queued" });
+  world.gh.unlistsQueuedRuns = true;
+  const queued = world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working 8001 -->");
+
+  await world.job({ number: 7, task: "plan", interruptible: true }).all();
+
+  assert.ok(world.gh.subject(7).comments.some((c) => c.id === queued.id));
+});
+
+/**
+ * A run the router started on subject `number` that Actions hasn't listed yet and whose working
+ * comment it couldn't claim: the run's ID and the young unclaimed comment it was handed.
+ */
+function unlistedStart(number: number, task: string): { runId: string; workingComment: number } {
+  world.gh.tickMs = 1000;
+  world.gh.unlistsQueuedRuns = true;
+  const comment = world.gh.comment(
+    number,
+    BOT_LOGIN,
+    `Thinking…\n\n<!-- asf-working (unclaimed) task=${task} -->`,
+  );
+  const run = world.gh.addRun(8001, task, number, { status: "queued" });
+  run.title += ` · comment ${String(comment.id)}`;
+  return { runId: String(run.id), workingComment: comment.id };
+}
+
+test("a run whose unclaimed working comment is its own doesn't count itself at work beside it, at its begin", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
+  const log = `${world.dir}/prompts.txt`;
+  const job = world.job({
+    number: 8,
+    workflow: "triage",
+    ...unlistedStart(8, "triage"),
+    claude: { promptLog: log, complete: false },
+  });
+
+  await job.begin();
+  await job.run();
+
+  assert.match(readFileSync(log, "utf8"), /when you started: None\./);
+});
+
+test("a run whose unclaimed working comment is its own replies, deletes it and takes agent:working off, at its end", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent:working");
+  const job = world.job({ number: 7, ...unlistedStart(7, "implement") });
+
+  const { end } = await job.all();
+
+  assert.equal(end.code, 0, end.output);
+  assert.deepEqual(world.gh.replies(7), ["I've finished implementing this."]);
+  assert.deepEqual(world.gh.working(7), []);
+  assert.deepEqual(world.gh.subject(7).labels, []);
 });
 
 test("a working comment of an earlier attempt whose cleanup never ran is swept by the re-run", async () => {
@@ -624,10 +681,8 @@ test("implement runs its own prompt on a ticket, with 5 iterations, as a task th
   const job = world.job({ number: 7, workflow: "implement", claude: { promptLog: log, complete: false } });
 
   await job.begin();
-  const working = world.gh.subject(7).labels.includes("agent:working");
   const run = await job.run();
 
-  assert.equal(working, !TASKS.implement.interruptible);
   assert.match(run.output, /never emitted the completion signal \(5 iterations\)/);
   const prompt = readFileSync(log, "utf8");
   assert.match(
@@ -645,6 +700,11 @@ test("implement runs its own prompt on a ticket, with 5 iterations, as a task th
     /`gh pr create --head agent\/7 --title "<the ticket's title>" --body-file <file> --label agent --label agent:review`/,
     "one call opens the PR with both labels: agent alone would start triage",
   );
+  assert.match(
+    prompt,
+    /Human input no run has handled yet:\n\nNone\.\n\nAnswer only the input in this list\. Input newer than this list gets its own answer once this run ends\./,
+    "implement answers only its own input",
+  );
   assert.doesNotMatch(prompt, /planned|needs-human/, "implement builds the ticket in whatever state it is");
   assert.doesNotMatch(prompt, /\{\{/);
 });
@@ -661,10 +721,8 @@ test("comment response runs its own prompt on a PR, with the input it answers, a
   });
 
   await job.begin();
-  const working = world.gh.subject(8).labels.includes("agent:working");
   const run = await job.run();
 
-  assert.equal(working, !TASKS["comment-response"].interruptible);
   assert.match(run.output, /never emitted the completion signal \(3 iterations\)/);
   const prompt = readFileSync(log, "utf8");
   assert.match(prompt, /^You're answering human input on pr #8 in rubenterlingen\/portfolio/);
@@ -687,14 +745,17 @@ test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptib
   const job = world.job({ number: 7, workflow: "plan", claude: { promptLog: log, complete: false } });
 
   await job.begin();
-  const working = world.gh.subject(7).labels.includes("agent:working");
   const run = await job.run();
 
-  assert.equal(working, !TASKS.plan.interruptible);
   assert.match(run.output, /never emitted the completion signal \(3 iterations\)/);
   const prompt = readFileSync(log, "utf8");
   assert.match(prompt, /^You're grilling ticket #7 in rubenterlingen\/portfolio in its comments/);
   assert.match(prompt, /--remove-label agent:plan --add-label planned/);
+  assert.match(
+    prompt,
+    /Human input no run has handled yet:\n\nNone\.\n\nInput newer than this list restarts planning, so answer only the input in this list\./,
+    "plan answers only its own input: newer input restarts it",
+  );
   assert.doesNotMatch(prompt, /needs-human/, "a question round leaves the ticket unstuck");
   assert.doesNotMatch(prompt, /\{\{/);
 });
@@ -705,11 +766,9 @@ test("triage runs its own prompt on a ticket, as an interruptible task that repl
   const job = world.job({ number: 7, workflow: "triage", claude: { promptLog: log, complete: false } });
 
   await job.begin();
-  const working = world.gh.subject(7).labels.includes("agent:working");
   const { code } = await job.run();
   await job.end();
 
-  assert.equal(working, !TASKS.triage.interruptible);
   assert.equal(code, 1);
   const prompt = readFileSync(log, "utf8");
   assert.match(prompt, /^You're triaging ticket #7 in rubenterlingen\/portfolio/);
@@ -1072,7 +1131,11 @@ test("a failed run with input pending retries, and leaves the input to the retry
   await job.end();
 
   assert.deepEqual(routed(), ["implement try 2"]);
-  assert.deepEqual(world.gh.subject(7).labels, ["agent", "agent:input-pending"]);
+  assert.deepEqual(
+    world.gh.subject(7).labels,
+    ["agent", "agent:input-pending", "agent:working"],
+    "the router put agent:working on for the retry, and the end left it there",
+  );
 });
 
 test("pending input whose route fails goes back on the subject, and fails the step", async () => {
