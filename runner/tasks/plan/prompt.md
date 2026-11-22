@@ -4,7 +4,7 @@ Human input no run has handled yet:
 
 {{CHANGES}}
 
-Answer only the input in this list. Input newer than this list gets its own answer once this run ends.
+Input newer than this list restarts planning, so answer only the input in this list.
 
 Your reply ends the run: post it after every other change, and end it with `{{REPLY_TAG}}`. It's required, because it tells the humans the run is over. The run's one reply is step 3's round or step 6's line.
 

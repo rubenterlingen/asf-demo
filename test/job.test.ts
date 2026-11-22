@@ -707,8 +707,8 @@ test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptib
   assert.match(prompt, /--remove-label agent:plan --add-label planned/);
   assert.match(
     prompt,
-    /Human input no run has handled yet:\n\nNone\.\n\nAnswer only the input in this list\. Input newer than this list gets its own answer once this run ends\./,
-    "plan answers only its own input",
+    /Human input no run has handled yet:\n\nNone\.\n\nInput newer than this list restarts planning, so answer only the input in this list\./,
+    "plan answers only its own input: newer input restarts it",
   );
   assert.doesNotMatch(prompt, /needs-human/, "a question round leaves the ticket unstuck");
   assert.doesNotMatch(prompt, /\{\{/);
