@@ -110,15 +110,18 @@ export const hasDone = ({ replies }: History, task: string): boolean =>
 export const hasReplied = (history: History, run: string): boolean =>
   tagsIn(history).some((tag) => tag.run === run);
 
-/** A working comment: its ID, the owner its tag names, and when it was posted. */
-export type WorkingComment = { commentId: number; run: string; createdAt: string };
+/** How old a working comment no run has claimed may be while a run's start may still claim it. */
+export const UNCLAIMED_MS = 10 * 60_000;
+
+/** A working comment: its ID, the owner its tag names, when it was posted, and what it says. */
+export type WorkingComment = { commentId: number; run: string; createdAt: string; text: string };
 
 /** The App's working comments. */
 export const workingComments = ({ replies }: History): WorkingComment[] =>
   replies.flatMap(({ body, commentId, createdAt }) => {
     const ending = readTag(body);
     return ending.kind === "working" && commentId !== undefined
-      ? [{ commentId, run: ending.run, createdAt }]
+      ? [{ commentId, run: ending.run, createdAt, text: ending.text.trim() }]
       : [];
   });
 

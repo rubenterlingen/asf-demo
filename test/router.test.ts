@@ -210,6 +210,172 @@ test("input while a task that isn't interruptible runs waits for it, also before
   ]);
 });
 
+test("input right after implement starts waits for it, while the runs list doesn't show the run yet", async () => {
+  ticket();
+  world.gh.unlistsQueuedRuns = true;
+  await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });
+
+  const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "And a footer.").id });
+
+  assert.match(exit.output, /Waiting: implement is running on .*#7, so the input waits for it/);
+  assert.deepEqual(started(), [`implement · ${REPO}#7 · queued`]);
+  assert.ok(world.gh.subject(7).labels.includes("agent:input-pending"));
+  assert.deepEqual(
+    world.gh.working(7).map((w) => w.replace(/^\S+ /, "")),
+    ["Building… Then I'll read your new comment."],
+  );
+});
+
+test("input right after a comment response starts restarts it, while the runs list doesn't show the run yet", async () => {
+  ticket();
+  world.gh.unlistsQueuedRuns = true;
+  await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "One.").id });
+
+  const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Two.").id });
+
+  assert.match(exit.output, /Started comment-response on .*#7, in place of its run in progress/);
+  assert.deepEqual(started(), [
+    `comment-response · ${REPO}#7 · completed`,
+    `comment-response · ${REPO}#7 · queued`,
+  ]);
+  const [, run] = world.gh.workflowRuns;
+  assert.deepEqual(world.gh.working(7), [`${String(run?.id)} Thinking…`], "one working comment, taken over");
+});
+
+test("a young working comment no run has claimed yet counts as its task starting", async () => {
+  ticket();
+  world.gh.tickMs = 1000;
+  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working (unclaimed) -->");
+
+  const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Wait.").id });
+
+  assert.match(exit.output, /Waiting: implement is running/);
+  assert.deepEqual(world.gh.working(7), ["(unclaimed) Building… Then I'll read your new comment."]);
+  assert.deepEqual(started(), []);
+});
+
+test("an old working comment no run claimed counts for nothing", async () => {
+  ticket();
+  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working (unclaimed) -->").createdAt =
+    "2026-01-01T00:00:00Z";
+
+  const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Go.").id });
+
+  assert.match(exit.output, /Started comment-response/);
+});
+
+/** What happened to agent:working on subject `number`, as its label events. */
+const workingLabel = (number = 7) =>
+  world.gh.labelEvents.filter((e) => e.number === number && e.label === "agent:working").map((e) => e.action);
+
+test("agent:working goes on as the router starts a work task: before the run's start, under the lock", async () => {
+  ticket();
+  const atStart: { file: string; labelled: boolean; locked: boolean }[] = [];
+  world.gh.failStart = (file, inputs) => {
+    const number = Number(inputs.number);
+    const labelled = world.gh.subject(number).labels.includes("agent:working");
+    const locked = world.redis.get(lockKey({ repo: parseRepo(REPO), number })) !== null;
+    atStart.push({ file, labelled, locked });
+    return false;
+  };
+
+  ticket(8).labels.push("agent:plan");
+
+  await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });
+  await world.route({ number: 8, event: "issues", action: "labeled", label: "agent:plan" });
+
+  assert.deepEqual(atStart, [
+    { file: "implement.yml", labelled: true, locked: true },
+    { file: "plan.yml", labelled: false, locked: true },
+  ]);
+});
+
+test("a work task whose run can't be started leaves no agent:working", async () => {
+  ticket();
+  world.gh.failStart = () => true;
+
+  const exit = await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });
+
+  assert.equal(exit.code, 1);
+  assert.deepEqual(world.gh.subject(7).labels, ["agent:implement"]);
+  assert.deepEqual(world.gh.working(7), []);
+});
+
+test("agent:working stays on across a retry of a work task, and comes off after its last try", async () => {
+  ticket();
+  await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });
+  await finish(await begin("implement", 7, { complete: false }));
+  const handedOver = workingLabel();
+  const during = world.gh.subject(7).labels.includes("agent:working");
+  await finish(await begin("implement"));
+
+  assert.deepEqual(started(), [
+    `implement · ${REPO}#7 · completed`,
+    `implement · ${REPO}#7 · try 2 · completed`,
+  ]);
+  assert.deepEqual(handedOver, ["labeled"], "no flicker between the tries");
+  assert.equal(during, true);
+  assert.deepEqual(workingLabel(), ["labeled", "unlabeled"]);
+});
+
+test("a work task's end takes agent:working off before the comment response it sends pending input to", async () => {
+  ticket();
+  await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });
+  const job = await begin("implement");
+  await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "While it runs.").id });
+  await finish(job);
+  await finish(await begin("comment-response"));
+
+  assert.deepEqual(started(), [
+    `implement · ${REPO}#7 · completed`,
+    `comment-response · ${REPO}#7 · completed`,
+  ]);
+  assert.deepEqual(workingLabel(), ["labeled", "unlabeled"]);
+  assert.deepEqual(world.gh.subject(7).labels, ["agent:implement"]);
+});
+
+test("an interruptible run never takes agent:working off: a comment response that hands off to implement", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Please implement it.").id });
+  const response = await begin("comment-response");
+  world.gh.subject(7).labels.push("agent:implement");
+  const label = { event: "issues", action: "labeled", label: "agent:implement", actor: BOT_LOGIN };
+  await world.route({ number: 7, ...label });
+  await response.run();
+  await response.end();
+
+  assert.deepEqual(workingLabel(), ["labeled"]);
+  assert.ok(world.gh.subject(7).labels.includes("agent:working"));
+});
+
+test("a stale agent:working, with no work task at work, comes off with a line in the log, and the event routes without it", async (t) => {
+  ticket().labels.push("agent:working");
+  world.gh.addRun(8001, "implement", 7, { status: "completed" });
+  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working 8001 -->");
+  const log = t.mock.method(console, "log", () => undefined);
+
+  const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Hello?").id });
+
+  const lines = log.mock.calls.map((call) => String(call.arguments[0]));
+  assert.deepEqual(
+    lines.filter((line) => line.includes("agent:working")),
+    [`Cleared agent:working on ${REPO}#7: no work task is at work there.`],
+  );
+  assert.match(exit.output, /Started comment-response/);
+  assert.deepEqual(world.gh.subject(7).labels, ["agent:implement"]);
+});
+
+test("agent:working with its work run at work stays on, and input waits for that run", async () => {
+  ticket();
+  world.gh.unlistsQueuedRuns = true;
+  await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });
+
+  const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Hi.").id });
+
+  assert.match(exit.output, /Waiting: implement is running/);
+  assert.deepEqual(workingLabel(), ["labeled"]);
+});
+
 test("input waiting for implement shows in its working comment, and implement's end starts its answer", async () => {
   ticket();
   await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });

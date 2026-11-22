@@ -3,17 +3,25 @@
 // and retry, each in process and under the subject's lock.
 import { isInputEvent, type Event } from "./event.ts";
 import type { Asf, GitHub, SubjectView } from "./github.ts";
-import { INPUT_PENDING, NEEDS_HUMAN } from "./labels.ts";
+import { INPUT_PENDING, NEEDS_HUMAN, WORKING } from "./labels.ts";
 import { LockTimeout, NO_LOCK, RedisError, withLock, type Hold, type Redis } from "./lock.ts";
-import { hasDone, hasReplied, PAUSE_TAG, UNCLAIMED, workingBody, workingComments } from "./reply.ts";
+import {
+  hasDone,
+  hasReplied,
+  PAUSE_TAG,
+  UNCLAIMED,
+  workingBody,
+  workingComments,
+  type WorkingComment,
+} from "./reply.ts";
 import { ROUTES } from "./routes.ts";
 import { CHAIN_LIMIT, chainRuns } from "./chain.ts";
 import {
-  activeRuns,
   attemptName,
   groupOf,
   isOwnedBy,
   ownerName,
+  runsAtWork,
   workingCommentOf,
   type TaskRun,
 } from "./runs.ts";
@@ -105,21 +113,30 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export async function route(event: Event, router: RouterContext, hold: Hold = NO_LOCK): Promise<Routed> {
   const { target } = router;
   const where = describeSubject(event.subject);
-  const view = await target.readSubject(event.subject);
+  const read = await target.readSubject(event.subject);
 
-  const rejected = await rejection(event, view, target, router.appLogin);
+  const rejected = await rejection(event, read, target, router.appLogin);
   if (rejected) return ended(rejected);
 
   const input = isInputEvent(event);
   const fromApp = event.actor === router.appLogin;
   // Human input, or a human's push, lifts needs-human: from here on, the subject no longer waits.
   const human = input || (isPush(event) && !fromApp);
-  const waitsForHuman = view.labels.includes(NEEDS_HUMAN) && !human;
-  if (human && view.labels.includes(NEEDS_HUMAN)) await target.removeLabel(event.subject, NEEDS_HUMAN);
+  const waitsForHuman = read.labels.includes(NEEDS_HUMAN) && !human;
+  if (human && read.labels.includes(NEEDS_HUMAN)) await target.removeLabel(event.subject, NEEDS_HUMAN);
 
-  const active = await activeRuns(router.asf, event.subject);
+  const active = await runsAtWork(router.asf, event.subject, read);
   // The run that sends input-pending or a retry is still finishing, so it would count as running.
   const finishing = event.event === "input-pending" || event.event === "retry";
+  // agent:working says a work task is at work. One left on with no work task's run at work, as
+  // after a run whose end never ran, is stale: it comes off, and the event routes without it.
+  const stale =
+    !finishing && read.labels.includes(WORKING) && !active.some((run) => !TASKS[run.task].interruptible);
+  if (stale) {
+    await target.removeLabel(event.subject, WORKING);
+    console.log(`Cleared ${WORKING} on ${where}: no work task is at work there.`);
+  }
+  const view = stale ? { ...read, labels: read.labels.filter((label) => label !== WORKING) } : read;
   const running = finishing ? [] : runningTasks(active, view);
   // A retry starts the task of the run that failed, as its next try. Its run's cleanup has
   // checked the chain guard, and it replies if this start fails, so it starts whatever holds.
@@ -135,7 +152,7 @@ export async function route(event: Event, router: RouterContext, hold: Hold = NO
       await target.addLabel(event.subject, INPUT_PENDING);
       // The run's working comment says the input waits for it, unless it's gone; the run's end
       // sends the input on.
-      const comment = workingComments(view).find((c) => isOwnedBy(c.run, waiting.id));
+      const comment = workingComments(view).find((c) => owns(waiting, c));
       if (comment) {
         const body = workingBody(workingText(waiting.task), comment.run, { waits: true });
         await target.updateComment(event.subject.repo, comment.commentId, body);
@@ -184,7 +201,9 @@ export async function route(event: Event, router: RouterContext, hold: Hold = NO
   const handedOff =
     TASKS[task].group === "work" && !fromApp ? running.filter((r) => TASKS[r.task].group === "respond") : [];
   if (handedOff.length && !(await hold.confirm())) return ended(lostLock(event.subject, task));
-  for (const run of handedOff) await router.asf.gh.cancelRun(router.asf.repo, run.id);
+  // A run that is starting has no ID to cancel yet.
+  for (const run of handedOff.filter((r) => r.id !== 0))
+    await router.asf.gh.cancelRun(router.asf.repo, run.id);
   return start(task, event, router, at);
 }
 
@@ -193,6 +212,10 @@ export async function route(event: Event, router: RouterContext, hold: Hold = NO
  * lock it reads them under.
  */
 type AtWork = { view: SubjectView; active: TaskRun[]; running: TaskRun[]; hold: Hold };
+
+/** Whether `run` owns working comment `comment`, or was handed it as it started. */
+const owns = (run: TaskRun, comment: WorkingComment): boolean =>
+  isOwnedBy(comment.run, run.id) || comment.commentId === run.workingComment;
 
 /** The line for a route that lost its lock before it acted: it stops there. */
 const lostLock = (subject: SubjectRef, task: TaskName): string =>
@@ -217,13 +240,11 @@ async function start(
   const { target, asf } = router;
   const { subject } = event;
   const takesOver = TASKS[task].interruptible || event.event === "retry";
-  const before = new Set(
-    takesOver ? active.filter((r) => groupOf(r.task) === groupOf(task)).map((r) => r.id) : [],
-  );
+  const before = takesOver ? active.filter((r) => groupOf(r.task) === groupOf(task)) : [];
   const text = workingText(task);
   // Rewriting the comment it takes over checks it's still there, before the run is handed it.
   const kept = workingComments(view)
-    .filter((c) => [...before].some((id) => isOwnedBy(c.run, id)))
+    .filter((c) => before.some((run) => owns(run, c)))
     .at(-1);
   const keeps =
     kept && (await target.updateComment(subject.repo, kept.commentId, workingBody(text, kept.run)));
@@ -234,8 +255,13 @@ async function start(
     if (!keeps) await target.deleteComment(subject.repo, commentId).catch(() => undefined);
     return ended(lostLock(subject, task));
   }
+  // A work task's agent:working goes on before its run starts, under the lock, so the next event
+  // routed sees it at work whatever the runs list shows yet. Its end takes it off.
+  const work = !TASKS[task].interruptible;
+  const labels = work && !view.labels.includes(WORKING);
   let started: Awaited<ReturnType<typeof asf.gh.startWorkflow>>;
   try {
+    if (work) await target.addLabel(subject, WORKING);
     started = await asf.gh.startWorkflow(asf.repo, file, router.ref, {
       repo: repoPath(subject.repo),
       number: String(subject.number),
@@ -244,6 +270,7 @@ async function start(
     });
   } catch (error) {
     if (!keeps) await target.deleteComment(subject.repo, commentId).catch(() => undefined);
+    if (labels) await target.removeLabel(subject, WORKING).catch(() => undefined);
     throw error;
   }
   const known = new Set(active.map((r) => r.id));

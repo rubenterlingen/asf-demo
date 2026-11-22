@@ -26,7 +26,7 @@ asf-demo[bot] reviewed (COMMENT):
 ## ruben merges the PR
 
 PR #8 from agent/7 (merged)
-Labels: agent, agent:review
+Labels: agent, agent:review, agent:working
 
 asf-demo[bot] reviewed (COMMENT):
   1 finding.

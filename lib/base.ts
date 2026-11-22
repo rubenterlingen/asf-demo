@@ -14,6 +14,7 @@ import {
   hasReplied,
   replyTag,
   UNCLAIMED,
+  UNCLAIMED_MS,
   workingBody,
   workingComments,
   type WorkingComment,
@@ -131,8 +132,6 @@ export async function begin(
     }
   }
   await writeState(stateFile, state);
-
-  if (!run.interruptible) await gh.addLabel(run.subject, WORKING);
 }
 
 /** The cleanup's reply, for a run that failed or stopped, or ended without one of its own. */
@@ -141,9 +140,6 @@ function fallbackReply(run: Run, result: Result | undefined): string {
   const tries = run.try > 1 ? ` after ${String(run.try)} tries` : "";
   return `I couldn't finish ${workOf(run.task)}${tries}. ${tryAgainOf(run.task)}`;
 }
-
-/** How old a working comment no run has claimed must be before a run's end sweeps it. */
-const UNCLAIMED_MS = 10 * 60_000;
 
 /** How long the end waits before each new try of routing that failed: about 30 s in all. */
 export const ROUTE_RETRY_DELAYS_MS = [5_000, 10_000, 15_000];
@@ -320,8 +316,11 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   // A run that new input stopped, or a newer run replaced, posts nothing: the next run replies.
   if (!replaced && !restarted && !retries) await wrapUp();
 
-  // Only a task that isn't interruptible sets agent:working, and only its input waits for it.
-  if (!run.interruptible) await attempt(() => gh.removeLabel(run.subject, WORKING));
+  // The router put agent:working on as it started this run, when it's a work task: one that isn't
+  // interruptible, and only its input waits for it. Its end takes it off, unless its retry, a run
+  // of the same work task, takes over: the label then stays on, so it never flickers off between.
+  const removeWorking = () => attempt(() => gh.removeLabel(run.subject, WORKING));
+  if (!run.interruptible && !retries) await removeWorking();
   // Pending input goes on from the end of the run it waits for, or from triage's hand-off; a run
   // that tries again leaves it to its next try. Triage leaves it to a run that isn't interruptible
   // and still at work; when Actions can't say, it reads again, then routes the input anyway, as
@@ -372,6 +371,7 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   if (!retries) {
     await forwardPending();
   } else if (!(await send({ event: "retry", task: run.task, try: nextTry }))) {
+    if (!run.interruptible) await removeWorking();
     // Read again under the lock: the comment is still the run's to delete only if no new run
     // took it over meanwhile.
     await locked(() => readAndClearWorkingComments(() => Promise.resolve({ keeps: false })));

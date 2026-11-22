@@ -45,6 +45,13 @@ pending input and retry the same way, from the job. Events for one ticket or PR 
 at a time, under a lock in Upstash Redis; an event that finds the lock taken for a minute is
 logged and dropped. Each routing decision is one line in Vercel's logs, or in the job's log.
 
+A work task (implement, smoke or a retro) isn't interruptible: input waits for its run with
+`agent:input-pending`. The router puts `agent:working` on the ticket or PR as it starts one, under
+the lock and before the run starts; the run's end takes it off, unless its retry takes over. The
+router counts a run as at work from the runs list and from the working comments, whose runs it
+asks Actions about by ID, because GitHub lists a run it has just created only after a while. A
+label with no work run at work comes off, with a line in the log.
+
 To set it up:
 
 1. Add Upstash Redis to the Vercel project from the Vercel Marketplace. It sets

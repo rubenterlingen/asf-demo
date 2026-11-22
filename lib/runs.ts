@@ -1,11 +1,13 @@
 // The task runs on a subject that GitHub Actions hasn't completed: queued, waiting or in progress.
-import type { Asf } from "./github.ts";
+import { GitHubError, isActiveStatus, type Asf, type SubjectView } from "./github.ts";
+import { UNCLAIMED, UNCLAIMED_MS, workingComments } from "./reply.ts";
 import { describeSubject, type SubjectRef } from "./subject.ts";
-import { isTask, TASKS, type TaskName } from "./tasks.ts";
+import { isTask, TASKS, taskShowing, type TaskName } from "./tasks.ts";
 
 /**
  * `try` is which try of its task the run is: 1, or more for a retry; `workingComment` is the
- * working comment the router handed it, when it did.
+ * working comment the router handed it, when it did. A run that is starting, which Actions hasn't
+ * named yet, has `id` 0.
  */
 export type TaskRun = { id: number; attempt: number; task: TaskName; try: number; workingComment?: number };
 
@@ -45,23 +47,63 @@ export function workingCommentOf(title: string): number | undefined {
 }
 
 /**
- * Reads them from the run-name every task workflow has: `<task> · <owner>/<name>#<number> · try
- * <n> · comment <working comment>`. A run from before the try was in it is a first try.
+ * A run as the Actions API shows it, as a task run: its task, try and working comment come from
+ * the run-name every task workflow has, `<task> · <owner>/<name>#<number> · try <n> · comment
+ * <working comment>`, or its task from its workflow file's `path`. A run from before the try was
+ * in it is a first try. Undefined when it isn't a run of a task, or isn't on `where`, when given.
  */
+function taskRunOf(
+  run: { id: number; attempt: number; title: string; path?: string },
+  where?: string,
+): TaskRun | undefined {
+  const [named, on, tryPart] = run.title.split(" · ");
+  if (where !== undefined && on !== where) return undefined;
+  const task = [named, /([\w-]+)\.yml$/.exec(run.path ?? "")?.[1]].find(
+    (name): name is TaskName => name !== undefined && isTask(name),
+  );
+  if (!task) return undefined;
+  const comment = workingCommentOf(run.title);
+  return {
+    id: run.id,
+    attempt: run.attempt,
+    task,
+    try: Number(/^try (\d+)$/.exec(tryPart ?? "")?.[1] ?? 1),
+    ...(comment ? { workingComment: comment } : {}),
+  };
+}
+
+/** The task runs on the subject that the runs list, by status, shows. */
 export async function activeRuns(asf: Asf, subject: SubjectRef): Promise<TaskRun[]> {
   const where = describeSubject(subject);
-  const runs: TaskRun[] = [];
-  for (const run of await asf.gh.activeRuns(asf.repo)) {
-    const [task, on, tryPart] = run.title.split(" · ");
-    if (on !== where || !task || !isTask(task)) continue;
-    const comment = workingCommentOf(run.title);
-    runs.push({
-      id: run.id,
-      attempt: run.attempt,
-      task,
-      try: Number(/^try (\d+)$/.exec(tryPart ?? "")?.[1] ?? 1),
-      ...(comment ? { workingComment: comment } : {}),
+  return (await asf.gh.activeRuns(asf.repo)).flatMap((run) => taskRunOf(run, where) ?? []);
+}
+
+/**
+ * The task runs at work on a subject, as `view` shows it. The runs list can leave out a run GitHub
+ * has just created, so beside it this counts each run that owns a working comment there and that
+ * Actions, asked by its ID, hasn't completed; and each working comment no run has claimed that is
+ * younger than UNCLAIMED_MS, as a run that is starting: the first task whose working text it shows.
+ */
+export async function runsAtWork(asf: Asf, subject: SubjectRef, view: SubjectView): Promise<TaskRun[]> {
+  const runs = await activeRuns(asf, subject);
+  const comments = workingComments(view);
+  for (const comment of comments) {
+    const owner = ownerRunId(comment.run);
+    if (owner === undefined || runs.some((run) => run.id === owner)) continue;
+    const run = await asf.gh.workflowRun(asf.repo, owner).catch((error: unknown) => {
+      // A run that's gone isn't at work.
+      if (error instanceof GitHubError && error.status === 404) return undefined;
+      throw error;
     });
+    const found = run && isActiveStatus(run.status) ? taskRunOf(run) : undefined;
+    if (found) runs.push(found);
+  }
+  for (const comment of comments) {
+    const age = Date.parse(view.readAt) - Date.parse(comment.createdAt);
+    if (comment.run !== UNCLAIMED || age > UNCLAIMED_MS) continue;
+    if (runs.some((run) => run.workingComment === comment.commentId)) continue;
+    const task = taskShowing(comment.text);
+    if (task) runs.push({ id: 0, attempt: 1, task, try: 1, workingComment: comment.commentId });
   }
   return runs;
 }

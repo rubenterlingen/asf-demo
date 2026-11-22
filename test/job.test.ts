@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { TASKS } from "../lib/tasks.ts";
 import { BOT_ID, BOT_LOGIN } from "./support/fake-github.ts";
 import { World } from "./support/world.ts";
 
@@ -280,12 +279,13 @@ test("a working comment left behind isn't a reply: it hands nothing, nor counts 
 });
 
 test("a job cancelled without new input, by hand or at its timeout, replies, uploads its log and removes agent:working", async () => {
-  world.gh.addSubject(7, "ticket");
+  // The router put agent:working on as it started the run; the run's begin adds no label.
+  world.gh.addSubject(7, "ticket").labels.push("agent:working");
   const input = world.gh.comment(7, "ruben", "Please add a page.");
   const job = world.job({ number: 7 });
 
   assert.equal((await job.begin()).code, 0);
-  assert.deepEqual(world.gh.subject(7).labels, ["agent:working"]);
+  assert.deepEqual(world.gh.labelEvents, [], "begin adds no label");
   const run = await job.cancelRun();
   const end = await job.end();
 
@@ -624,10 +624,8 @@ test("implement runs its own prompt on a ticket, with 5 iterations, as a task th
   const job = world.job({ number: 7, workflow: "implement", claude: { promptLog: log, complete: false } });
 
   await job.begin();
-  const working = world.gh.subject(7).labels.includes("agent:working");
   const run = await job.run();
 
-  assert.equal(working, !TASKS.implement.interruptible);
   assert.match(run.output, /never emitted the completion signal \(5 iterations\)/);
   const prompt = readFileSync(log, "utf8");
   assert.match(
@@ -661,10 +659,8 @@ test("comment response runs its own prompt on a PR, with the input it answers, a
   });
 
   await job.begin();
-  const working = world.gh.subject(8).labels.includes("agent:working");
   const run = await job.run();
 
-  assert.equal(working, !TASKS["comment-response"].interruptible);
   assert.match(run.output, /never emitted the completion signal \(3 iterations\)/);
   const prompt = readFileSync(log, "utf8");
   assert.match(prompt, /^You're answering human input on pr #8 in rubenterlingen\/portfolio/);
@@ -687,10 +683,8 @@ test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptib
   const job = world.job({ number: 7, workflow: "plan", claude: { promptLog: log, complete: false } });
 
   await job.begin();
-  const working = world.gh.subject(7).labels.includes("agent:working");
   const run = await job.run();
 
-  assert.equal(working, !TASKS.plan.interruptible);
   assert.match(run.output, /never emitted the completion signal \(3 iterations\)/);
   const prompt = readFileSync(log, "utf8");
   assert.match(prompt, /^You're grilling ticket #7 in rubenterlingen\/portfolio in its comments/);
@@ -705,11 +699,9 @@ test("triage runs its own prompt on a ticket, as an interruptible task that repl
   const job = world.job({ number: 7, workflow: "triage", claude: { promptLog: log, complete: false } });
 
   await job.begin();
-  const working = world.gh.subject(7).labels.includes("agent:working");
   const { code } = await job.run();
   await job.end();
 
-  assert.equal(working, !TASKS.triage.interruptible);
   assert.equal(code, 1);
   const prompt = readFileSync(log, "utf8");
   assert.match(prompt, /^You're triaging ticket #7 in rubenterlingen\/portfolio/);
@@ -1072,7 +1064,11 @@ test("a failed run with input pending retries, and leaves the input to the retry
   await job.end();
 
   assert.deepEqual(routed(), ["implement try 2"]);
-  assert.deepEqual(world.gh.subject(7).labels, ["agent", "agent:input-pending"]);
+  assert.deepEqual(
+    world.gh.subject(7).labels,
+    ["agent", "agent:input-pending", "agent:working"],
+    "the router put agent:working on for the retry, and the end left it there",
+  );
 });
 
 test("pending input whose route fails goes back on the subject, and fails the step", async () => {
