@@ -8,6 +8,8 @@ When that list is "None.", the request is the {{KIND}}'s body: someone just brou
 
 Your replies end the run: post them after every other change. They're required, because they tell the humans the run is over. Every draft posted in step 4 is a reply, and the run posts at least one. Each draft goes in exactly one place: where its entry was asked.
 
+Each fact about the repo that a reply states rests on files you opened in this run: open them before you state it. A claim you didn't check carries a short phrase on that claim, such as "(I haven't checked this in the files)".
+
 1. Read the {{KIND}} and its threads: `gh issue view {{NUMBER}} --comments` for a ticket; `gh pr view {{NUMBER}} --comments` and `gh api repos/{{REPO}}/pulls/{{NUMBER}}/comments` for a PR.
 2. Decide what each entry of the list needs, and draft the replies. This step is done when every entry has its decision.
 

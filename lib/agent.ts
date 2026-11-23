@@ -1,5 +1,5 @@
 // Runs a task's prompt through Sandcastle, on Claude Code or GitHub Copilot CLI, in the target checkout.
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { claudeCode, copilot, run } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
@@ -16,6 +16,7 @@ export type Task = {
   name: string;
   /** An absolute path: Sandcastle resolves a relative one against process.cwd(). */
   promptFile: string;
+  /** The `{{KEY}}` values on offer: the prompt gets only those its template references. */
   promptArgs: Record<string, string>;
   model: string;
   effort: Effort;
@@ -24,6 +25,15 @@ export type Task = {
   logFile: string;
   signal: AbortSignal;
 };
+
+/** Sandcastle's placeholder: `{{KEY}}`, with optional spaces inside the braces. */
+const PLACEHOLDER = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
+
+/** The arguments `prompt` references, so Sandcastle warns of none it was given and left unused. */
+function referencedArgs(prompt: string, args: Record<string, string>): Record<string, string> {
+  const keys = new Set([...prompt.matchAll(PLACEHOLDER)].map(([, key]) => key));
+  return Object.fromEntries(Object.entries(args).filter(([key]) => keys.has(key)));
+}
 
 /** Succeeds only when the agent emits the completion signal within `maxIterations`. */
 export async function runTask(task: Task): Promise<{ result: Result; message?: string }> {
@@ -38,7 +48,7 @@ export async function runTask(task: Task): Promise<{ result: Result; message?: s
       sandbox: noSandbox(),
       cwd: task.checkout,
       promptFile: task.promptFile,
-      promptArgs: task.promptArgs,
+      promptArgs: referencedArgs(await readFile(task.promptFile, "utf8"), task.promptArgs),
       maxIterations: task.maxIterations,
       logging: { type: "file", path: task.logFile },
       signal: task.signal,

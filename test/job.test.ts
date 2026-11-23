@@ -723,8 +723,17 @@ test("implement runs its own prompt on a ticket, with 5 iterations, as a task th
   );
   assert.match(
     prompt,
-    /\n6\. Reply on the ticket with the PR line alone: `gh issue comment 7 --body "I opened #<number>\."`, or `"I updated #<number>\."`/,
+    /\n {3}- The PR line alone: `gh issue comment 7 --body "I opened #<number>\."`, or `"I updated #<number>\."`/,
     "implement's reply is the PR line, and answers no questions",
+  );
+  assert.match(
+    prompt,
+    /\n3\. Check the repo against the ask: .* the ask already holds: go to step 7, with no commit and no PR\./,
+  );
+  assert.match(
+    prompt,
+    /\n {3}- When the ask already holds: a short, gentle note, .*names where it holds as `file:line` and asks what they'd like changed\..* The ticket stays open with its labels as they are/,
+    "the third reply: no PR, and no correction of someone who may not have known",
   );
   assert.match(
     prompt,
@@ -760,6 +769,10 @@ test("comment response runs its own prompt on a PR, with the input it answers, a
   assert.match(
     prompt,
     /`gh issue edit 7 --remove-label agent:implement`, then `gh issue edit 7 --add-label agent:implement`/,
+  );
+  assert.match(
+    prompt,
+    /Each fact about the repo that a reply states rests on files you opened in this run: open them before you state it\. A claim you didn't check carries a short phrase on that claim, such as "\(I haven't checked this in the files\)"\./,
   );
   assert.doesNotMatch(prompt, /needs-human/, "a question leaves the subject unstuck");
   assert.doesNotMatch(prompt, /\{\{/);
@@ -822,6 +835,14 @@ test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptib
     prompt,
     /Human input no run has handled yet:\n\nNone\.\n\nInput newer than this list restarts planning, so answer only the input in this list\./,
     "plan answers only its own input: newer input restarts it",
+  );
+  assert.match(
+    prompt,
+    /Each fact about the repo that a reply states rests on files you opened in this run: open them before you state it\. A claim you didn't check carries a short phrase on that claim, such as "\(I haven't checked this in the files\)"\./,
+  );
+  assert.match(
+    prompt,
+    /2\. Check the repo against the ask first\. When it already does what the ticket asks, the ask already holds: step 3's round is then one short, gentle note in place of a plan/,
   );
   assert.doesNotMatch(prompt, /needs-human/, "a question round leaves the ticket unstuck");
   assert.doesNotMatch(prompt, /\{\{/);
@@ -1010,6 +1031,18 @@ test("review runs its own prompt on a PR, as an interruptible task, under a work
   );
   assert.match(prompt, /gh api repos\/rubenterlingen\/portfolio\/pulls\/8\/reviews/);
   assert.doesNotMatch(prompt, /\{\{/);
+});
+
+test("a prompt gets only the arguments its template references: review's has no KIND or CHANGES", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
+  const job = world.job({ number: 8, workflow: "review", claude: { complete: false } });
+
+  await job.all();
+
+  const log = job.uploadedLog() ?? "";
+  assert.match(log, /Agent/, "the run logged");
+  assert.doesNotMatch(log, /was provided but not referenced/);
 });
 
 test("review's spec is the plan with the PR's later instructions over it, and an answered finding stays settled", async () => {
