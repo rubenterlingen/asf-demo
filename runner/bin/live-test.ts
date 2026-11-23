@@ -12,7 +12,8 @@ const repo = parseRepo(required("GITHUB_REPOSITORY"));
 // The test account's own token: it acts as a person with Triage, so its labels and comments start
 // the factory as a person's do, and it reads with the same token.
 const gh = connect({ apiUrl: apiUrl(), token: required("ASF_TESTER_TOKEN") });
-// The job's GITHUB_TOKEN makes the label and deletes the branches, which Triage can't.
+// The job's GITHUB_TOKEN makes the label and deletes the branches, which Triage can't, and reads
+// the runs' agent logs.
 const workflow = connect({ apiUrl: apiUrl(), token: required("ASF_ACTIONS_TOKEN") });
 
 // A cancelled job signals the step: the live test stops and closes what it opened.

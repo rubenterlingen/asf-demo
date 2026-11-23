@@ -2,13 +2,17 @@
 // person would, on one throwaway ticket, and checks their shape: which task replied, how many
 // times and where, the labels and when they changed, and the times by GitHub's clock. It never
 // judges what a reply says. Whatever happens, it closes what it opened: the ticket, the factory's
-// PRs for it with their branches, and the retro tickets that link them.
+// PRs for it with their branches, and the retro tickets that link them. It also reads each run's
+// agent log, for a permission the agent was refused: such a run can still reply as if it worked.
+import { logArtifact } from "./artifacts.ts";
 import { addCheck, cell, errorLines, pause, resultCell, seconds, type Checked } from "./checks.ts";
 import type { CommentEntry, GitHub, LabelEvent, Pull } from "./github.ts";
 import { INPUT_PENDING } from "./labels.ts";
 import { readTag, WAITS_LINE } from "./reply.ts";
 import { RETRO_BRANCH } from "./retro.ts";
+import { permissionDenials } from "./run-log.ts";
 import { describeSubject, type SubjectRef, type TargetRepo } from "./subject.ts";
+import { unzip } from "./zip.ts";
 
 /** The label on each pass's ticket, which the live test makes when the repo lacks it. */
 export const LIVE_TEST_LABEL = "live-test";
@@ -52,7 +56,7 @@ export type LiveTestOptions = {
   gh: GitHub;
   /**
    * The workflow's client, with its GITHUB_TOKEN: it makes the label and deletes the PRs'
-   * branches, which a Triage role can't.
+   * branches, which a Triage role can't, and downloads the runs' agent logs.
    */
   workflow: GitHub;
   /** The test account's login. */
@@ -134,7 +138,10 @@ export async function liveTest(options: LiveTestOptions): Promise<LiveReport> {
   }
   try {
     if (pass.ticket) {
-      if (!halted) await leftovers(pass);
+      if (!halted) {
+        await leftovers(pass);
+        await agentLogs(pass);
+      }
       for (const atEnd of pass.atEnd) atEnd();
       duplicates(pass);
       report.shape = shape(pass);
@@ -458,6 +465,28 @@ async function leftovers(pass: Pass): Promise<void> {
     still.length
       ? `left after ${String(CLEANUP_GRACE_S)} s: ${still.map((p) => `${task(p) ?? "?"} on the ${place(p.where)}`).join(", ")}`
       : undefined,
+  );
+}
+
+/**
+ * No agent was refused a permission: the log of each run that replied, which its end uploads
+ * before it deletes the run's working comment, has no denial in it.
+ */
+async function agentLogs(pass: Pass): Promise<void> {
+  const { workflow, repo } = pass.options;
+  const runs = new Map(replies(pass.view).map((r) => [r.run, r.task ?? "?"]));
+  const found: string[] = [];
+  for (const [run, task] of runs) {
+    const zip = await workflow.downloadArtifact(`${repo.owner}/${repo.name}`, logArtifact(run));
+    const denial = zip && unzip(zip).flatMap((file) => permissionDenials(file.data.toString("utf8")))[0];
+    if (!zip) found.push(`${task}: no log`);
+    else if (denial) found.push(`${task}: ${cell(denial)}`);
+  }
+  addCheck(
+    pass.report,
+    "No permission denial in the agents' logs",
+    !found.length,
+    found.length ? found.join("; ") : `${String(runs.size)} logs`,
   );
 }
 

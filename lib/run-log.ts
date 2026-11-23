@@ -1,6 +1,7 @@
 // The run log: Sandcastle's own log with a timestamp on every line, beside a start and an end line
 // for each `gh` call the agent makes (lib/gh-log.ts). Sandcastle has no option to stamp its lines,
-// so it logs to a file of its own, which this copies into the run log as it grows.
+// so it logs to a file of its own, which this copies into the run log as it grows. A run log's
+// permission denials are read here too, for the live test.
 import {
   accessSync,
   appendFileSync,
@@ -114,3 +115,18 @@ function isExecutable(file: string): boolean {
 }
 
 const quote = (arg: string) => `'${arg.replaceAll("'", `'\\''`)}'`;
+
+/**
+ * What an agent says when it was refused a permission: Copilot CLI's denial and the agent's own
+ * account of it, and Claude Code's. The log holds the agent's words and tool calls, not what the
+ * tools returned, so the agent's account is often all there is.
+ */
+const DENIAL =
+  /permission denied|no interactive (?:user )?(?:response|approval)|denied (?:every|each|all|any|the|my) (?:read|write|access|request|tool)|requested permissions? to|haven't granted it/i;
+
+/** The lines of run log `log` that say the agent was denied a permission, without their time. */
+export const permissionDenials = (log: string): string[] =>
+  log
+    .split("\n")
+    .map((line) => line.replace(/^\S+Z /, ""))
+    .filter((line) => DENIAL.test(line));

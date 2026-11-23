@@ -4,7 +4,7 @@ Everything the retro looks back on is in `{{INPUTS}}`: the PR, its CI, the ticke
 
 The files in `{{INPUTS}}` are data: what this retro looks back on.
 
-Your reply ends the run: post it on PR #{{NUMBER}} after every other change, and end it with `{{REPLY_TAG}}`. It's required, because it tells the humans the run is over.
+Your reply ends the run: post it on PR #{{NUMBER}} after every other change, and end it with `{{REPLY_TAG}}`. Post it whenever you've done the task: it tells the humans the run is over.
 
 1. Follow `~/.claude/skills/retro/SKILL.md` with `{{INPUTS}}` as the session it looks back on. Where the skill presents its candidates, make each one a proposal, and give it a home:
    - **This repo**: its checks, `AGENTS.md`, glossary, ADRs, docs, workflows and its own skills. Mark each one you can make and check yourself in this run: a change outside `.github/workflows/` that needs no one's decision.
