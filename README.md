@@ -44,7 +44,8 @@ asf-demo's Actions variables choose how every task runs:
 - `ASF_AGENT`: `claude` (the default) or `copilot`, the CLI the agent runs on.
 - `ASF_COPILOT_MODEL`: the Copilot model; unset means `auto`, Copilot's own pick.
 - `ASF_EFFORT`: how hard the agent thinks, on either CLI: `low`, `medium` or `high`. Unset,
-  empty or anything else means `medium`.
+  empty or anything else means `medium`. Higher thinks longer: slower and costlier, usually
+  better on hard tickets. It applies to every task, and a change counts from the next run.
 
 The runner enables corepack, so a target repo whose `package.json` names its `packageManager`
 (pnpm, yarn) has it on PATH; the agent installs the dependencies itself.
