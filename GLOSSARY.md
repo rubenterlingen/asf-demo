@@ -26,6 +26,10 @@ _Avoid_: item, issue, target
 A unit of work in the ticket tracker.
 _Avoid_: issue, story, work order
 
+**Conversation**:
+A ticket's or PR's body with all its comments, reviews and review threads. "Thread" means a review thread only.
+_Avoid_: discussion, history
+
 **Grilling**:
 Questioning before the work, in rounds: each round asks every decision that is ready to make, with a recommended answer, until the human and the agent share an understanding of what to build.
 _Avoid_: refinement, interview, Q&A

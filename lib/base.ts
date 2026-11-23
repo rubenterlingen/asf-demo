@@ -5,6 +5,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { CHAIN_LIMIT, chainRuns } from "./chain.ts";
 import type { Asf, GitHub, SubjectView } from "./github.ts";
 import { INPUT_PENDING, NEEDS_HUMAN, WORKING } from "./labels.ts";
+import { renderConversation } from "./conversation.ts";
 import { changesSince, hasNewInput, type Change, type Snapshot } from "./input.ts";
 import { parseEvent } from "./event.ts";
 import { LockTimeout, type Redis } from "./lock.ts";
@@ -43,6 +44,7 @@ import {
   guarded,
   handsOff,
   isTask,
+  showsConversation,
   replyMark,
   takesInput,
   TASKS,
@@ -84,6 +86,8 @@ export type State = {
   workingCommentThread?: number;
   /** For a task that hands off: the other tasks at work on the subject; undefined when Actions couldn't say. */
   running?: string[];
+  /** The conversation as the run's first read returned it, for the prompt; for the tasks that show it. */
+  conversation?: string;
   /** The prompt arguments of the task's own preparation (lib/prepare.ts). */
   promptArgs?: Record<string, string>;
 };
@@ -117,6 +121,8 @@ export async function begin(
     seen: view.snapshot,
     changes: changesSince(handledBefore(view), view.snapshot),
   };
+  if (showsConversation(run.task))
+    state.conversation = renderConversation(view.conversation, view.kind, run.subject.number);
   if (handsOff(run.task)) {
     try {
       const others = (await runsAtWork(asf, run.subject, view)).filter((r) => !isSelf(r, run));

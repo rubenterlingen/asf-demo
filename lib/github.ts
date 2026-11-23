@@ -1,5 +1,6 @@
 // The only module that talks to GitHub. Its methods are what ASF does, not HTTP verbs.
 import { createSign } from "node:crypto";
+import type { ConversationEntry } from "./conversation.ts";
 import type { Input, Snapshot } from "./input.ts";
 import type { Reply } from "./reply.ts";
 import type { Entry, RetroSources } from "./retro.ts";
@@ -19,6 +20,8 @@ export type SubjectView = {
   snapshot: Snapshot;
   /** The App's comments, reviews and review comments: its replies. */
   replies: Reply[];
+  /** The body, comments, reviews and review comments, as they stood when GitHub answered. */
+  conversation: ConversationEntry[];
   /** When GitHub answered the read, by its own clock: what changed before then is in this view. */
   readAt: string;
 };
@@ -240,6 +243,52 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     return { reviews, reviewComments };
   }
 
+  /** The subject's body, comments, reviews and review comments, each with whether its author may direct. */
+  async function conversationOf(
+    subject: SubjectNode,
+    comments: InputNode[],
+    reviews: ReviewNode[],
+    reviewComments: InputNode[],
+    mayDirect: (login: string | undefined) => boolean | Promise<boolean>,
+  ): Promise<ConversationEntry[]> {
+    const entry = async (
+      kind: ConversationEntry["kind"],
+      node: Pick<InputNode, "author" | "viewerDidAuthor" | "createdAt" | "url" | "body">,
+      extra: Partial<ConversationEntry> = {},
+    ): Promise<ConversationEntry> => ({
+      kind,
+      author: node.author?.login ?? "ghost",
+      byApp: node.viewerDidAuthor,
+      mayDirect: !node.viewerDidAuthor && (await mayDirect(node.author?.login)),
+      createdAt: node.createdAt,
+      url: node.url,
+      body: node.body,
+      ...extra,
+    });
+    const list = [
+      await entry(subject.__typename === "PullRequest" ? "PR body" : "ticket body", subject, {
+        title: subject.title,
+      }),
+    ];
+    for (const node of comments) list.push(await entry("comment", node));
+    for (const node of reviews) {
+      const decision = DECISIONS[node.state];
+      list.push(
+        await entry("review", node, {
+          ...(decision ? { decision } : {}),
+          ...(node.commit ? { commit: node.commit.oid } : {}),
+        }),
+      );
+    }
+    for (const node of reviewComments) {
+      const line = node.line ?? node.originalLine ?? null;
+      list.push(
+        await entry("review comment", node, { thread: { id: threadOf(node), path: node.path ?? "", line } }),
+      );
+    }
+    return list;
+  }
+
   /** mayDirect's answers, per repo and login. */
   const roles = new Map<string, Promise<boolean>>();
 
@@ -335,6 +384,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
               thread: threadOf(node),
             })),
         ],
+        conversation: await conversationOf(subject, comments, reviews, reviewComments, mayDirect),
         readAt: date,
       };
     },
@@ -880,8 +930,12 @@ type InputNode = {
   author: { login: string } | null;
   /** A review comment that replies in a thread: the thread's first comment. */
   replyTo?: { databaseId: number } | null;
+  /** A review comment's file and line; the line is null once a push moved the code away. */
+  path?: string;
+  line?: number | null;
+  originalLine?: number | null;
 };
-type ReviewNode = InputNode & { state: string; comments: Page<InputNode> };
+type ReviewNode = InputNode & { state: string; commit: { oid: string } | null; comments: Page<InputNode> };
 
 /** What a review's state decides, as the input list names it. */
 const DECISIONS: Partial<Record<string, NonNullable<Input["decision"]>>> = {
@@ -903,6 +957,11 @@ type SubjectNode = {
   labels: { nodes: { name: string }[] };
   headRefName?: string;
   isCrossRepository?: boolean;
+  title: string;
+  body: string;
+  createdAt: string;
+  author: { login: string } | null;
+  viewerDidAuthor: boolean;
   lastEditedAt: string | null;
   editor: { login: string } | null;
   comments: Page<InputNode>;
@@ -989,9 +1048,10 @@ const toEntry = (node: EntryNode): Entry => ({
 const PAGE = "pageInfo { hasNextPage endCursor }";
 const INPUT = "id databaseId url body createdAt updatedAt viewerDidAuthor author { login }";
 const COMMENTS = `${PAGE} nodes { ${INPUT} }`;
-const REVIEW_COMMENT = `${INPUT} replyTo { databaseId }`;
-const REVIEWS = `${PAGE} nodes { ${INPUT} state comments(first: 100) { ${PAGE} nodes { ${REVIEW_COMMENT} } } }`;
-const SUBJECT = "id url state labels(first: 100) { nodes { name } } lastEditedAt editor { login }";
+const REVIEW_COMMENT = `${INPUT} replyTo { databaseId } path line originalLine`;
+const REVIEWS = `${PAGE} nodes { ${INPUT} state commit { oid } comments(first: 100) { ${PAGE} nodes { ${REVIEW_COMMENT} } } }`;
+const SUBJECT =
+  "id url state title body createdAt author { login } viewerDidAuthor labels(first: 100) { nodes { name } } lastEditedAt editor { login }";
 
 const SUBJECT_QUERY = `query AsfSubject($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
