@@ -9,6 +9,7 @@ Memory of the chief-of-staff session for ASF (`rubenterlingen/asf-demo`). Every 
 - [working-agreements](working-agreements.md): how this session runs work, schedules and retros.
 - [preferences](preferences.md): how Ruben likes to work with agents.
 - [open-threads](open-threads.md): what's in flight or waiting.
+- [open-threads-archive](open-threads-archive.md): the dated log up to 2026-11-23.
 
 ## Subsystems
 - [subsystem-run-base](subsystem-run-base.md): begin, run, end; replies and the working comment.
