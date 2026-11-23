@@ -24,6 +24,9 @@ export const APP_KEYS = generateKeyPairSync("rsa", {
 export const APP_SLUG = "asf-demo";
 export const BOT_LOGIN = `${APP_SLUG}[bot]`;
 export const BOT_ID = 4242;
+/** The test account's personal token, and its login: a person with Triage, not the App. */
+export const TESTER_TOKEN = "tester-token";
+export const TESTER_LOGIN = "asf-tester";
 
 /** ROCKET only on input that older runs handled: the App no longer adds it. */
 type Reaction = { content: "EYES" | "ROCKET"; by: string };
@@ -90,6 +93,9 @@ export type Subject = {
   editor: string | null;
   labels: string[];
   state: "OPEN" | "CLOSED" | "MERGED";
+  /** When it closed, and why, for a ticket: completed or not_planned. */
+  closedAt?: string;
+  stateReason?: string;
   reactions: Reaction[];
   comments: Comment[];
   reviews: Review[];
@@ -157,6 +163,10 @@ export class FakeGitHub {
   /** The pushes to branches, as the repository activity API lists them. */
   readonly activity: { ref: string; activity_type: "push"; timestamp: string; actor: { login: string } }[] =
     [];
+  /** The repo's labels, as its label API knows them. */
+  readonly repoLabels = new Set<string>();
+  /** The branches deleted through the API, in order. */
+  readonly deletedBranches: string[] = [];
   /** Installation tokens the fake handed out; `false` once expired or revoked. */
   readonly tokens = new Map<string, boolean>();
   url = "";
@@ -183,6 +193,8 @@ export class FakeGitHub {
   private afterRead: (() => Promise<void> | void) | undefined;
   private firedRead: (() => Promise<void> | void) | undefined;
 
+  /** How long each call takes to answer, in real ms, as a slow GitHub. */
+  latencyMs = 0;
   /** How far the fake's clock moves on each timestamp it hands out, in ms. */
   tickMs = 60_000;
   /** Runs before each call is answered, so a test can act as the rest of the factory. */
@@ -366,6 +378,35 @@ export class FakeGitHub {
     });
   }
 
+  /** A number no subject has yet, as GitHub gives a new ticket or PR. */
+  nextNumber(): number {
+    return Math.max(99, ...this.subjects.keys()) + 1;
+  }
+
+  /** Adds an inline comment to `review` on PR `number`, which starts a review thread. */
+  inlineComment(number: number, review: Review, body: string, path = "README.md", line = 1): Comment {
+    const comment = {
+      ...this.newComment(
+        review.author,
+        body,
+        (id) => `${this.subject(number).url}#discussion_r${String(id)}`,
+      ),
+      path,
+      line,
+    };
+    review.comments.push(comment);
+    return comment;
+  }
+
+  /** Closes a subject: a ticket as `reason`, a PR without merging. */
+  close(number: number, reason?: string): void {
+    const subject = this.subject(number);
+    if (subject.state !== "OPEN") return;
+    subject.state = "CLOSED";
+    subject.closedAt = this.now();
+    if (reason) subject.stateReason = reason;
+  }
+
   /** Edits a comment as `editor`. */
   editComment(comment: Comment, editor: string, body: string): void {
     comment.body = body;
@@ -485,13 +526,14 @@ export class FakeGitHub {
     const { pathname: path, searchParams: query } = new URL(req.url ?? "/", this.url);
     const body = await readBody(req);
     const method = req.method ?? "GET";
+    if (this.latencyMs) await new Promise((resolve) => setTimeout(resolve, this.latencyMs));
     this.onRequest?.();
     let reply: Answer;
     if (credential.split(".").length === 3) {
       reply = verifyJwt(credential)
         ? this.routeApp(method, path, body)
         : { status: 401, body: { message: "Bad JWT" } };
-    } else if (credential === ACTIONS_TOKEN || this.tokens.get(credential)) {
+    } else if (credential === ACTIONS_TOKEN || credential === TESTER_TOKEN || this.tokens.get(credential)) {
       reply = this.route(method, path, credential, body, query, String(req.headers["x-github-api-version"]));
     } else {
       reply = { status: 401, body: { message: "Bad credentials" } };
@@ -538,7 +580,8 @@ export class FakeGitHub {
     query: URLSearchParams,
     version: string,
   ): Answer {
-    const viewer = token === ACTIONS_TOKEN ? "github-actions[bot]" : BOT_LOGIN;
+    const viewer =
+      token === ACTIONS_TOKEN ? "github-actions[bot]" : token === TESTER_TOKEN ? TESTER_LOGIN : BOT_LOGIN;
     const path = decodeURIComponent(rawPath);
     const repo = `/repos/${this.repo}`;
     let match: RegExpExecArray | null;
@@ -549,6 +592,13 @@ export class FakeGitHub {
       return { status: 204 };
     }
 
+    if (method === "GET" && path === "/user") {
+      return token === TESTER_TOKEN
+        ? { status: 200, body: { login: TESTER_LOGIN } }
+        : { status: 403, body: { message: "Resource not accessible by integration" } };
+    }
+    const people = this.people(method, path, viewer, body, query);
+    if (people) return people;
     if (method === "GET" && (match = /^\/users\/(.+)$/.exec(path))) {
       return match[1] === BOT_LOGIN ? { status: 200, body: { id: BOT_ID } } : { status: 404, body: {} };
     }
@@ -612,7 +662,16 @@ export class FakeGitHub {
         replyTo: to.id,
       });
       this.writes.push(`reply ${String(reply.id)}`);
-      return { status: 201, body: { id: reply.id, body: reply.body } };
+      return {
+        status: 201,
+        body: {
+          id: reply.id,
+          body: reply.body,
+          user: { login: viewer },
+          created_at: reply.createdAt,
+          in_reply_to_id: to.id,
+        },
+      };
     }
     if (method === "GET" && (match = new RegExp(`^${repo}/issues/(\\d+)/comments$`).exec(path))) {
       // Oldest first, those updated at or after `since`, one page.
@@ -636,7 +695,10 @@ export class FakeGitHub {
       if (this.failNewComments) return { status: 500, body: { message: "Boom" } };
       const comment = this.comment(Number(match[1]), viewer, (body as { body: string }).body);
       this.writes.push(`comment ${String(comment.id)}`);
-      return { status: 201, body: { id: comment.id, body: comment.body } };
+      return {
+        status: 201,
+        body: { id: comment.id, body: comment.body, user: { login: viewer }, created_at: comment.createdAt },
+      };
     }
     if (method === "GET" && path === `${repo}/activity`) {
       // Newest first, as GitHub lists a branch's pushes.
@@ -678,6 +740,145 @@ export class FakeGitHub {
       return { status: 200, body: subject.labels.map((label) => ({ name: label })) };
     }
     return { status: 404, body: { message: `No fake for ${method} ${path}` } };
+  }
+
+  /**
+   * What a person does on tickets and PRs, and reads of them, beside what the factory does: open
+   * and close tickets and PRs, labels, branches, reviews and review threads, the issue events.
+   * Undefined for a call it doesn't answer.
+   */
+  private people(
+    method: string,
+    path: string,
+    viewer: string,
+    body: unknown,
+    query: URLSearchParams,
+  ): Answer | undefined {
+    const repo = `/repos/${this.repo}`;
+    const at = (re: string) => new RegExp(`^${repo}${re}$`).exec(path);
+    let match: RegExpExecArray | null;
+    const issue = (s: Subject) => ({
+      number: s.number,
+      html_url: s.url,
+      state: s.state === "OPEN" ? "open" : "closed",
+      state_reason: s.stateReason ?? null,
+      title: s.title,
+      body: s.body,
+      user: { login: s.author },
+      created_at: s.createdAt,
+      labels: s.labels.map((name) => ({ name })),
+      ...(s.kind === "pr" ? { pull_request: {} } : {}),
+    });
+    const pull = (s: Subject) => ({
+      number: s.number,
+      html_url: s.url,
+      state: s.state === "OPEN" ? "open" : "closed",
+      merged_at: s.state === "MERGED" ? (s.closedAt ?? null) : null,
+      head: { ref: s.headRef ?? "" },
+      body: s.body,
+      created_at: s.createdAt,
+      closed_at: s.closedAt ?? null,
+    });
+    const reviewComment = (c: Comment, review: Review) => ({
+      id: c.id,
+      body: c.body,
+      user: { login: c.author },
+      created_at: c.createdAt,
+      pull_request_review_id: review.id,
+      ...(c.replyTo ? { in_reply_to_id: c.replyTo } : {}),
+    });
+
+    if ((match = at("/labels/(.+)")) && method === "GET") {
+      return this.repoLabels.has(match[1] ?? "")
+        ? { status: 200, body: { name: match[1] } }
+        : { status: 404, body: { message: "Not Found" } };
+    }
+    // A person with Triage applies labels, but makes none, and pushes nothing.
+    const triage =
+      viewer === TESTER_LOGIN ? { status: 403, body: { message: "Must have admin rights" } } : undefined;
+    if (at("/labels") && method === "POST") {
+      if (triage) return triage;
+      this.repoLabels.add((body as { name: string }).name);
+      return { status: 201, body };
+    }
+    if (at("/issues") && method === "POST") {
+      const posted = body as { title: string; body: string; labels?: string[] };
+      const subject = this.addSubject(this.nextNumber(), "ticket");
+      subject.title = posted.title;
+      subject.body = posted.body;
+      subject.author = viewer;
+      for (const label of posted.labels ?? []) {
+        subject.labels.push(label);
+        subject.labelHistory.push({ action: "labeled", label, actor: viewer, createdAt: subject.createdAt });
+      }
+      return { status: 201, body: issue(subject) };
+    }
+    if (at("/issues") && method === "GET") {
+      // Newest first, updated at or after `since`, PRs too, as GitHub lists them.
+      const since = Date.parse(query.get("since") ?? "") || 0;
+      const subjects = [...this.subjects.values()]
+        .filter((s) => Date.parse(s.closedAt ?? s.createdAt) >= since || Date.parse(s.createdAt) >= since)
+        .reverse();
+      return { status: 200, body: subjects.map(issue) };
+    }
+    if ((match = at("/issues/(\\d+)")) && method === "PATCH") {
+      const subject = this.subjects.get(Number(match[1]));
+      if (!subject) return { status: 404, body: {} };
+      const patch = body as { state?: string; state_reason?: string };
+      if (patch.state === "closed") this.close(subject.number, patch.state_reason);
+      this.writes.push(`close ${String(subject.number)}`);
+      return { status: 200, body: issue(subject) };
+    }
+    if ((match = at("/issues/(\\d+)/events")) && method === "GET") {
+      const subject = this.subjects.get(Number(match[1]));
+      if (!subject) return { status: 404, body: {} };
+      return {
+        status: 200,
+        body: subject.labelHistory.map((change) => ({
+          event: change.action,
+          label: { name: change.label },
+          actor: { login: change.actor },
+          created_at: change.createdAt,
+        })),
+      };
+    }
+    if (at("/pulls") && method === "GET") {
+      const [, ref] = /^[^:]+:(.+)$/.exec(query.get("head") ?? "") ?? [];
+      const pulls = [...this.subjects.values()].filter((s) => s.kind === "pr" && s.headRef === ref);
+      return { status: 200, body: pulls.map(pull) };
+    }
+    if ((match = at("/pulls/(\\d+)"))) {
+      const subject = this.subjects.get(Number(match[1]));
+      if (subject?.kind !== "pr") return { status: 404, body: {} };
+      if (method === "PATCH" && (body as { state?: string }).state === "closed") {
+        this.close(subject.number);
+        this.writes.push(`close ${String(subject.number)}`);
+      }
+      return { status: 200, body: pull(subject) };
+    }
+    if ((match = at("/pulls/(\\d+)/reviews")) && method === "GET") {
+      const subject = this.subjects.get(Number(match[1]));
+      return {
+        status: 200,
+        body: (subject?.reviews ?? []).map((r) => ({
+          id: r.id,
+          body: r.body,
+          user: { login: r.author },
+          submitted_at: r.createdAt,
+        })),
+      };
+    }
+    if ((match = at("/pulls/(\\d+)/comments")) && method === "GET") {
+      const subject = this.subjects.get(Number(match[1]));
+      const comments = (subject?.reviews ?? []).flatMap((r) => r.comments.map((c) => reviewComment(c, r)));
+      return { status: 200, body: comments.sort((a, b) => a.id - b.id) };
+    }
+    if ((match = at("/git/refs/heads/(.+)")) && method === "DELETE") {
+      if (triage) return triage;
+      this.deletedBranches.push(match[1] ?? "");
+      return { status: 204 };
+    }
+    return undefined;
   }
 
   /** The Actions API of ASF's own repo, as GITHUB_TOKEN sees it. */

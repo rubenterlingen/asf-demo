@@ -2,7 +2,7 @@
 // factory does there (lib/canary.ts), and writes the timings and checks to the job's summary.
 import { appendFile } from "node:fs/promises";
 import { canary, CANARY_TICKET, passed, summary } from "../../lib/canary.ts";
-import { apiUrl, canaryPollMs, connectAsf, required } from "../../lib/env.ts";
+import { apiUrl, connectAsf, pollMs, required } from "../../lib/env.ts";
 import { connectAsApp } from "../../lib/github.ts";
 import { parseRepo } from "../../lib/subject.ts";
 
@@ -32,7 +32,7 @@ const report = await canary({
   appLogin: login,
   asf,
   subject,
-  pollMs: canaryPollMs(),
+  pollMs: pollMs("ASF_CANARY_POLL_MS"),
   signal: stop.signal,
 });
 await gh.revokeToken().catch((error: unknown) => report.errors.push(error));
