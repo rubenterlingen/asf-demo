@@ -14,7 +14,7 @@ Agreed with Ruben on 2026-11-20:
 Learned on 2026-11-21: a general-purpose build subagent has no Agent tool, so `/implement`'s `code-review` step runs both axes in the builder's own context. Retro candidate: run code review from this session instead, after the subagent reports.
 
 Token use, agreed with Ruben on 2026-11-23 (supersedes the above where they differ):
-- Build subagents run on Sonnet, in a worktree of their own, with /implement + writing-for-agents, but skip /implement's code-review step: I do one combined review of the diff here.
+- Build subagents run on Opus (Ruben, 2026-11-23, reverting Sonnet the same day), in a worktree of their own, with /implement + writing-for-agents, but skip /implement's code-review step: I do one combined review of the diff here.
 - Building stays in this session's subagents, not the factory: the factory's Copilot has a capped token budget.
 - No polling: turn on auto-merge for a PR I'm allowed to merge, and look once later. One wake-up per live check.
 - Manual live tests only for routing or code changes; prompt-only changes wait for the weekly live test.
