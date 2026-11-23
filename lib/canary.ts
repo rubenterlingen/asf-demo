@@ -2,7 +2,7 @@
 // agent:smoke to asf-demo's ticket #44 as the App, so GitHub sends its own signed webhook to the
 // receiver, which starts a smoke run; it times what follows by GitHub's clock, and then leaves #44
 // as it found it: no label, and none of the run's comments.
-import { setTimeout as sleep } from "node:timers/promises";
+import { addCheck as check, cell, errorLines, pause, resultCell, seconds, type Checked } from "./checks.ts";
 import type { Asf, CommentEntry, GitHub } from "./github.ts";
 import { readTag } from "./reply.ts";
 import { ownerRunId } from "./runs.ts";
@@ -38,14 +38,10 @@ export const CHECKS = {
 const REDIS_ERROR =
   /goes on without its lock|(?:Renewing|Releasing) \S+ failed|is no longer this route's lock|RedisError/;
 
-export type Check = { name: string; result: "pass" | "fail" | "skipped"; detail?: string };
-
-export type CanaryReport = {
+/** `errors` are what stopped the canary, or failed as it tidied #44. */
+export type CanaryReport = Checked & {
   /** Seconds from the label, by GitHub's clock; undefined for what never came. */
   timings: { working?: number; runStart?: number; reply?: number };
-  checks: Check[];
-  /** What stopped the canary, or failed as it tidied #44. */
-  errors: unknown[];
 };
 
 export type CanaryOptions = {
@@ -62,9 +58,7 @@ export type CanaryOptions = {
   signal?: AbortSignal;
 };
 
-/** Whether every check passed, and nothing stopped the canary. */
-export const passed = (report: CanaryReport): boolean =>
-  !report.errors.length && report.checks.every((check) => check.result === "pass");
+export { passed } from "./checks.ts";
 
 /** What the canary found on the ticket, for the tidy-up: the label's time and the smoke run's ID. */
 type Found = { labelAt?: string; runId?: number };
@@ -94,14 +88,7 @@ export async function canary(options: CanaryOptions): Promise<CanaryReport> {
   return report;
 }
 
-const seconds = (from: string, to: string): number => (Date.parse(to) - Date.parse(from)) / 1000;
-
-const waitFor = (options: CanaryOptions) =>
-  sleep(options.pollMs ?? POLL_MS, undefined, { signal: options.signal });
-
-const check = (report: CanaryReport, name: string, ok: boolean | undefined, detail?: string) => {
-  report.checks.push({ name, result: ok === undefined ? "skipped" : ok ? "pass" : "fail", detail });
-};
+const waitFor = (options: CanaryOptions) => pause(options.pollMs ?? POLL_MS, options.signal);
 
 /** Adds the label, and returns when it was added by the ticket's timeline. */
 async function addLabel(options: CanaryOptions): Promise<string> {
@@ -257,13 +244,6 @@ async function tidyUp({ gh, appLogin, subject }: CanaryOptions, { labelAt, runId
   }
 }
 
-/** A log line as a table cell's text: what Markdown would read as a cell's end, code or HTML, escaped. */
-const cell = (line: string): string =>
-  line
-    .trim()
-    .replace(/[\\|`]/g, (c) => `\\${c}`)
-    .replace(/</g, "&lt;");
-
 /** The report as Markdown, for the job's summary. */
 export function summary(report: CanaryReport, subject: SubjectRef): string {
   const time = (s: number | undefined) => (s === undefined ? "none" : `${String(Math.round(s))} s`);
@@ -278,12 +258,8 @@ export function summary(report: CanaryReport, subject: SubjectRef): string {
     "",
     "| Check | Result |",
     "| --- | --- |",
-    ...report.checks.map(
-      (check) => `| ${check.name} | ${check.result}${check.detail ? `: ${check.detail}` : ""} |`,
-    ),
+    ...report.checks.map((check) => `| ${check.name} | ${resultCell(check)} |`),
+    ...errorLines(report),
   ];
-  if (report.errors.length) {
-    lines.push("", "Errors:", "", ...report.errors.map((error) => `- ${String(error)}`));
-  }
   return `${lines.join("\n")}\n`;
 }
