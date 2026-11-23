@@ -4,6 +4,7 @@
 import { isInputEvent, type Event } from "./event.ts";
 import { issueRef, type Asf, type GitHub } from "./github.ts";
 import type { SubjectView, TicketTracker } from "./tracker.ts";
+import type { Trackers } from "./trackers.ts";
 import { INPUT_PENDING, NEEDS_HUMAN, WORKING } from "./labels.ts";
 import { LockTimeout, NO_LOCK, RedisError, withLock, type Hold, type Redis } from "./lock.ts";
 import { unhandledThread } from "./input.ts";
@@ -48,8 +49,8 @@ import {
 export type RouterContext = {
   /** The App's client for the event's target repo: the git host, and its comments in review threads. */
   target: GitHub;
-  /** The subject's ticket tracker, which the router reads the subject from and writes it through. */
-  tracker: TicketTracker;
+  /** The target repo's ticket trackers: the router reads a subject from its own, and writes it through it. */
+  trackers: Trackers;
   /** asf-demo, with a client that may start, cancel and list its runs. */
   asf: Asf;
   /** The ref of asf-demo that tasks run from. */
@@ -177,10 +178,11 @@ async function routeOnce(
 ): Promise<Routed> {
   const { target } = router;
   const where = describeSubject(event.subject);
-  const asRead = await router.tracker.read(event.subject);
-  const comments = commentsOn(router.tracker, target, event.subject);
+  const tracker = router.trackers.of(event.subject);
+  const asRead = await tracker.read(event.subject);
+  const comments = commentsOn(tracker, target, event.subject);
 
-  const rejected = await rejection(event, asRead, router.tracker, router.appLogin);
+  const rejected = await rejection(event, asRead, tracker, router.appLogin);
   if (rejected) return ended(rejected);
 
   const input = isInputEvent(event);
@@ -188,8 +190,7 @@ async function routeOnce(
   // Human input, or a human's push, lifts needs-human: from here on, the subject no longer waits.
   const human = input || (isPush(event) && !fromApp);
   const waitsForHuman = asRead.labels.includes(NEEDS_HUMAN) && !human;
-  if (human && asRead.labels.includes(NEEDS_HUMAN))
-    await router.tracker.removeLabel(event.subject, NEEDS_HUMAN);
+  if (human && asRead.labels.includes(NEEDS_HUMAN)) await tracker.removeLabel(event.subject, NEEDS_HUMAN);
 
   const active = await runsAtWork(router.asf, event.subject, asRead);
   // The run that sends input-pending or a retry is still finishing, so it would count as running.
@@ -201,14 +202,14 @@ async function routeOnce(
   const stale =
     !finishing && asRead.labels.includes(WORKING) && !active.some((run) => !TASKS[run.task].interruptible);
   if (stale) {
-    await router.tracker.removeLabel(event.subject, WORKING);
+    await tracker.removeLabel(event.subject, WORKING);
     console.log(`Cleared ${WORKING} on ${where}: no work task is at work there.`);
   }
   // Input pending with no run at work, as behind a working comment whose run never started or
   // never ended, has no run's end to send it on: it comes off, and goes on after this event.
   const orphaned = !finishing && asRead.labels.includes(INPUT_PENDING) && active.length === 0;
   if (orphaned) {
-    await router.tracker.removeLabel(event.subject, INPUT_PENDING);
+    await tracker.removeLabel(event.subject, INPUT_PENDING);
     console.log(`Sending on the input pending on ${where}: no run is at work there.`);
     orphan.pending = true;
   }
@@ -227,7 +228,7 @@ async function routeOnce(
     const takers = running.filter((run) => takesInput(run.task));
     const waiting = takers.find((run) => !TASKS[run.task].interruptible);
     if (waiting) {
-      await router.tracker.addLabel(event.subject, INPUT_PENDING);
+      await tracker.addLabel(event.subject, INPUT_PENDING);
       // The run's working comment says the input waits for it, unless it's gone; the run's end
       // sends the input on.
       const comment = workingComments(view).find((c) => owns(waiting, c));
@@ -249,7 +250,7 @@ async function routeOnce(
   if (afterClose) {
     if (hasDone(view, task)) return ended(`Ignored: ${where} has had its ${task}.`);
     if (active.some((run) => run.task === task)) return ended(`Ignored: a ${task} is at work on ${where}.`);
-    const signals = await afterClose.gate(target, router.tracker, event.subject);
+    const signals = await afterClose.gate(target, router.trackers, event.subject);
     if (!signals.length) return ended(`Ignored: nothing went wrong on ${where}, so it gets no ${task}.`);
     return start(task, event, router, at, ` (${signals.join(", ")})`);
   }
@@ -268,8 +269,8 @@ async function routeOnce(
   if (runs >= CHAIN_LIMIT && event.event !== "input-pending") {
     // Paused once: needs-human holds back the App's events until a human writes.
     if (!waitsForHuman) {
-      await router.tracker.addLabel(event.subject, NEEDS_HUMAN);
-      await router.tracker.comment(
+      await tracker.addLabel(event.subject, NEEDS_HUMAN);
+      await tracker.comment(
         event.subject,
         `I've paused after ${String(runs)} runs without your input. ${view.kind === "pr" ? "Reply or push" : "Reply"} to continue.\n\n${PAUSE_TAG}`,
       );
@@ -334,7 +335,8 @@ async function start(
 ): Promise<Routed> {
   const { target, asf } = router;
   const { subject } = event;
-  const comments = commentsOn(router.tracker, target, subject);
+  const tracker = router.trackers.of(subject);
+  const comments = commentsOn(tracker, target, subject);
   const takesOver = TASKS[task].interruptible || event.event === "retry";
   const before = takesOver ? active.filter((r) => groupOf(r.task) === groupOf(task)) : [];
   const text = workingText(task);
@@ -363,7 +365,7 @@ async function start(
   const addedWorking = work && !view.labels.includes(WORKING);
   let started: Awaited<ReturnType<typeof asf.gh.startWorkflow>>;
   try {
-    if (work) await router.tracker.addLabel(subject, WORKING);
+    if (work) await tracker.addLabel(subject, WORKING);
     started = await asf.gh.startWorkflow(asf.repo, file, router.ref, {
       repo: repoPath(subject.repo),
       number: subject.key,
@@ -372,7 +374,7 @@ async function start(
     });
   } catch (error) {
     if (!keeps) await comments.delete(commentId, place).catch(() => undefined);
-    if (addedWorking) await router.tracker.removeLabel(subject, WORKING).catch(() => undefined);
+    if (addedWorking) await tracker.removeLabel(subject, WORKING).catch(() => undefined);
     throw error;
   }
   const known = new Set(named(active).map((r) => r.id));

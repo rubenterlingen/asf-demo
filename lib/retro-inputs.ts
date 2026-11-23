@@ -19,7 +19,8 @@ import {
   type SiftedTicket,
 } from "./retro.ts";
 import { describeSubject, subjectName, type SubjectRef } from "./subject.ts";
-import type { OpenTicket, TicketTracker } from "./tracker.ts";
+import type { OpenTicket } from "./tracker.ts";
+import type { Trackers } from "./trackers.ts";
 import type { Pull } from "./github.ts";
 import type { TrackerOf } from "./outbox.ts";
 import { RETRO_TICKET } from "./labels.ts";
@@ -172,17 +173,17 @@ const leftAny = ({ left, textLeftOut }: Sift): boolean =>
  */
 export async function gatherInputs(
   gh: GitHub,
-  tracker: TicketTracker,
+  trackers: Trackers,
   asf: Asf,
   subject: SubjectRef,
   dir: string,
   factory: () => Promise<TrackerOf>,
 ): Promise<void> {
-  const sources = await readRetro(gh, tracker, subject);
+  const sources = await readRetro(gh, trackers, subject);
   await mkdir(join(dir, "logs"), { recursive: true });
   const own = await factory();
   const openTickets = [
-    ...(await tracker.openTickets(subject.repo, RETRO_TICKET)).map((ticket) => ({
+    ...(await trackers.default(subject.repo).openTickets(subject.repo, RETRO_TICKET)).map((ticket) => ({
       tracker: "target",
       ticket,
     })),
@@ -244,8 +245,8 @@ export async function gatherInputs(
 }
 
 /** The retro's preparation: the inputs, which hold the open retro work of both ticket trackers. */
-export const prepareRetro: Preparation = async ({ gh, tracker, asf, subject, dir, factory }) => {
-  await gatherInputs(gh, tracker, asf, subject, dir, factory);
+export const prepareRetro: Preparation = async ({ gh, trackers, asf, subject, dir, factory }) => {
+  await gatherInputs(gh, trackers, asf, subject, dir, factory);
   return {
     promptArgs: {
       INPUTS: dir,

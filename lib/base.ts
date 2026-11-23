@@ -41,6 +41,7 @@ import {
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
 import { postOutbox, readOutbox, type TrackerOf } from "./outbox.ts";
 import type { SubjectView, TicketTracker } from "./tracker.ts";
+import { namingTicket, type Trackers } from "./trackers.ts";
 import { pushBranch, type Push } from "./workspace.ts";
 import {
   afterCloseOf,
@@ -173,8 +174,8 @@ export const ROUTE_RETRY_DELAYS_MS = [5_000, 10_000, 15_000];
 export type EndOptions = {
   /** The git host: the push, the PR, a review thread's comments. */
   gh: GitHub;
-  /** Where the subject's comments and labels are, which the end reads and writes. */
-  tracker: TicketTracker;
+  /** The target repo's ticket trackers: the subject's comments and labels are in its own. */
+  trackers: Trackers;
   /** The factory's own ticket tracker, which a retro's factory tickets go in. */
   factory: () => Promise<TrackerOf>;
   asf: Asf;
@@ -216,12 +217,16 @@ async function deliver(
   } else {
     if (!file) throw new Error(`${run.task} pushed ${state.branch}, but left no .asf/pr.md for its PR.`);
     const head = state.branch;
-    const number = await gh.openPull(repo, { ...file, head, base: await gh.defaultBranch(repo) });
+    // A ticket's PR names it as its tracker links them: a Jira ticket's key starts the title.
+    const pull = state.kind === "ticket" ? namingTicket(file, run.subject) : file;
+    const number = await gh.openPull(repo, { ...pull, head, base: await gh.defaultBranch(repo) });
     for (const label of ["agent", "agent:review"]) await gh.addLabel({ repo, number }, label);
     reply = `I opened #${String(number)}.`;
   }
   if (pr.reply) {
-    await options.tracker.comment(run.subject, `${reply}\n\n${runTag(run, state, replyMark(run.task))}`);
+    await options.trackers
+      .of(run.subject)
+      .comment(run.subject, `${reply}\n\n${runTag(run, state, replyMark(run.task))}`);
   }
 }
 
@@ -230,7 +235,8 @@ async function deliver(
  * earlier one fails; the errors are returned, so the caller can fail the step.
  */
 export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
-  const { gh, tracker } = options;
+  const { gh, trackers } = options;
+  const tracker = trackers.of(run.subject);
   const ticket = run.subject;
   let { result } = options;
   const errors: unknown[] = [];
@@ -254,7 +260,7 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   const posted = await attempt(
     async () =>
       postOutbox(await readOutbox(options.workspace.checkout), {
-        tracker,
+        trackers,
         gh,
         subject: run.subject,
         factory: options.factory,

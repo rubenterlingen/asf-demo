@@ -1,0 +1,387 @@
+// Jira as a ticket tracker, beside GitHub Issues: its webhook at the receiver, the router on a Jira
+// ticket, and a run's begin and end on one, against the fake Jira and the fake GitHub.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, test } from "node:test";
+import { adfToMarkdown } from "../lib/adf.ts";
+import { connectJira } from "../lib/jira.ts";
+import { receiveJira } from "../lib/receiver.ts";
+import { readTag } from "../lib/reply.ts";
+import { parseRepo } from "../lib/subject.ts";
+import { TASKS, type TaskName } from "../lib/tasks.ts";
+import { BOT_LOGIN } from "./support/fake-github.ts";
+import { JIRA_EMAIL, JIRA_SITE, JIRA_TOKEN, SERVICE_ID } from "./support/fake-jira.ts";
+import type { Scenario } from "./support/fake-claude.ts";
+import { REPO, World, type Job } from "./support/world.ts";
+
+const KEY = "POR-1";
+
+let world: World;
+beforeEach(async () => {
+  world = await World.create();
+  world.gh.roles.set("ruben", "admin");
+});
+afterEach(async () => {
+  await world.dispose();
+});
+
+/** Delivers a Jira webhook, signed, and waits for its routing: the answer, and the lines it logged. */
+async function deliver(payload: object, secret?: string): Promise<{ answer: string; line: string }> {
+  const { body, headers } = world.jira.delivery(payload, secret);
+  const request = new Request("https://asf.example/api/jira", { method: "POST", headers, body });
+  const { response, routing } = await receiveJira(request, world.receiverConfig("github-secret"));
+  return { answer: `${String(response.status)} ${await response.text()}`, line: (await routing) ?? "" };
+}
+
+/** `actor` changes a ticket's labels to `labels`, and Jira sends the webhook. */
+function relabel(key: string, labels: string[], actor = "ruben-id") {
+  const change = world.jira.setLabels(key, actor, labels);
+  return deliver({
+    webhookEvent: "jira:issue_updated",
+    user: world.jira.userOf(actor),
+    issue: world.jira.webhookIssue(key),
+    changelog: { items: change.items },
+  });
+}
+
+/** `actor` comments on a ticket, and Jira sends the webhook. */
+function comment(key: string, text: string, actor = "ruben-id") {
+  const made = world.jira.comment(key, actor, text);
+  return deliver({
+    webhookEvent: "comment_created",
+    issue: world.jira.webhookIssue(key),
+    comment: { id: made.id, author: world.jira.userOf(actor), updateAuthor: world.jira.userOf(actor) },
+  });
+}
+
+/** The runs the router started, as `<run-name> · <status>`, without their working comment. */
+const started = () =>
+  world.gh.workflowRuns.map(
+    (run) => `${run.title.replace(/ · comment \d*$/, "").replace(/ · try 1$/, "")} · ${run.status}`,
+  );
+
+/** Takes the router's latest run off the queue and runs its job's begin, as the runner would. */
+async function begin(task: TaskName, number: number | string, claude?: Scenario): Promise<Job> {
+  const run = world.gh.workflowRuns.at(-1);
+  assert.ok(run, "the router started no run");
+  run.status = "in_progress";
+  const job = world.job({
+    number,
+    task,
+    workflow: task,
+    interruptible: TASKS[task].interruptible,
+    runId: String(run.id),
+    try: Number(run.inputs.try ?? 1),
+    workingComment: run.inputs["working-comment"],
+    claude,
+  });
+  const exit = await job.begin();
+  assert.equal(exit.code, 0, exit.output);
+  return job;
+}
+
+/** Runs a begun job to its end, and completes its run. */
+async function finish(job: Job): Promise<void> {
+  await job.run();
+  const end = await job.end();
+  assert.equal(end.code, 0, end.output);
+  const run = world.gh.workflowRuns.find((r) => String(r.id) === job.runId);
+  if (run) run.status = "completed";
+}
+
+test("the receiver takes Jira's webhook only with a good signature, and only for a project ASF's config has", async () => {
+  world.jira.addIssue(KEY);
+  world.jira.addIssue("OTHER-1");
+  const labelled = (key: string) => ({
+    webhookEvent: "jira:issue_updated",
+    user: world.jira.userOf("ruben-id"),
+    issue: world.jira.webhookIssue(key),
+    changelog: { items: [{ field: "labels", fromString: "", toString: "agent:plan" }] },
+  });
+
+  assert.deepEqual(await deliver(labelled(KEY), "a wrong secret"), {
+    answer: "401 Refused: the signature doesn't match.",
+    line: "",
+  });
+  const unsigned = await receiveJira(
+    new Request("https://asf.example/api/jira", { method: "POST", body: JSON.stringify(labelled(KEY)) }),
+    world.receiverConfig("github-secret"),
+  );
+  assert.equal(unsigned.response.status, 401);
+  assert.deepEqual(await deliver(labelled("OTHER-1")), {
+    answer: "200 Ignored: ASF has no target repo for Jira project OTHER.",
+    line: "",
+  });
+  assert.deepEqual(world.gh.workflowRuns, [], "neither starts a run");
+});
+
+test("Jira's issue and comment events become the router's: labels from the changelog, edits, comments", async () => {
+  world.jira.addIssue(KEY, { labels: ["agent"] });
+
+  const edited = await deliver({
+    webhookEvent: "jira:issue_updated",
+    user: world.jira.userOf("ruben-id"),
+    issue: world.jira.webhookIssue(KEY),
+    changelog: {
+      items: [
+        { field: "labels", fromString: "agent needs-info", toString: "agent wontfix" },
+        { field: "description", fromString: null, toString: null },
+      ],
+    },
+  });
+  assert.equal(edited.answer, `202 Accepted: jira:issue_updated on ${REPO}#${KEY}.`);
+  assert.deepEqual(
+    edited.line.split("\n").map((line) => line.replace(/ \(.*$/, "")),
+    [
+      `Ignored: no route for issues labeled on ${REPO}#${KEY}.`,
+      `Ignored: no route for issues unlabeled on ${REPO}#${KEY}.`,
+      `Started comment-response on ${REPO}#${KEY}.`,
+    ],
+    "a label added, one taken off and an edit, which is human input, each routed in turn",
+  );
+
+  const created = await deliver({
+    webhookEvent: "jira:issue_created",
+    user: world.jira.userOf("ruben-id"),
+    issue: world.jira.webhookIssue(KEY),
+  });
+  assert.match(created.line, /^Started triage on/, "a ticket created with `agent` is labeled with it");
+
+  const nothing = await deliver({
+    webhookEvent: "jira:issue_updated",
+    user: world.jira.userOf("ruben-id"),
+    issue: world.jira.webhookIssue(KEY),
+    changelog: { items: [{ field: "assignee", fromString: null, toString: "Ruben" }] },
+  });
+  assert.equal(
+    nothing.answer,
+    `200 Ignored: jira:issue_updated on ${REPO}#${KEY} changes nothing the factory reads.`,
+  );
+});
+
+test("a plan round on a Jira ticket: agent:plan starts plan on agent/POR-1, and End posts its outbox to Jira", async () => {
+  world.jira.addIssue(KEY, { summary: "Add a page", description: "A **page** for @Ruben." });
+  const log = `${world.dir}/prompts.txt`;
+
+  const { line } = await relabel(KEY, ["agent", "agent:plan"]);
+
+  assert.match(line, new RegExp(`Started plan on ${REPO}#${KEY}\\.`));
+  assert.deepEqual(started(), [`plan · ${REPO}#${KEY} · queued`]);
+  const [run] = world.gh.workflowRuns;
+  assert.ok(run);
+  assert.equal(run.inputs.number, KEY);
+  assert.deepEqual(
+    world.jira.working(KEY),
+    [`${String(run.id)} Thinking…`],
+    "the working comment is in Jira",
+  );
+
+  const job = await begin("plan", KEY, {
+    promptLog: log,
+    commit: { file: "notes.md", content: "Notes" },
+    reply: "Which **colour** should it be?",
+    body: "A page.\n\n## Plan\n\n- Blue",
+  });
+  await finish(job);
+
+  const prompt = readFileSync(log, "utf8");
+  assert.match(prompt, /^You're grilling ticket POR-1 in rubenterlingen\/portfolio/);
+  assert.match(prompt, /<conversation kind="ticket" number="POR-1">/);
+  assert.match(prompt, /<title>Add a page<\/title>\nA \*\*page\*\* for @Ruben\./, "the body as Markdown");
+  assert.deepEqual(world.filesOn("agent/POR-1"), ["README.md", "notes.md"]);
+  assert.deepEqual(world.jira.replies(KEY), ["Which **colour** should it be?"]);
+  assert.deepEqual(world.jira.working(KEY), [], "End deleted the working comment");
+  assert.equal(adfToMarkdown(world.jira.issue(KEY).description), "A page.\n\n## Plan\n\n- Blue");
+
+  const reply = world.jira.issue(KEY).comments.at(-1);
+  assert.ok(reply);
+  assert.doesNotMatch(JSON.stringify(reply.body), /asf-reply/, "people never see the tag");
+  const tag = readTag(world.jira.tagOf(reply) ?? "");
+  assert.equal(tag.kind === "reply" && tag.tag.task, "plan", "the tag is the comment's property");
+  assert.equal(tag.kind === "reply" && tag.tag.run, `${job.runId}-1`);
+  assert.deepEqual(world.gh.subjects.size, 0, "nothing on GitHub Issues");
+});
+
+test("a comment the factory replied to is handled: the tag read back from its property marks it", async () => {
+  world.jira.addIssue(KEY, { labels: ["agent", "agent:plan"] });
+  await comment(KEY, "Blue, please.");
+  const job = await begin("plan", KEY, { reply: "Blue it is." });
+  await finish(job);
+
+  // A run by hand, beside the router's.
+  const second = world.job({
+    number: KEY,
+    workflow: "plan",
+    claude: { promptLog: `${world.dir}/again.txt` },
+  });
+  await second.all();
+
+  assert.match(
+    readFileSync(`${world.dir}/again.txt`, "utf8"),
+    /Human input no run has handled yet:\n\nNone\./,
+    "the first run's reply, by its tag, handled the comment",
+  );
+});
+
+test("only a person with Edit issues gives human input on Jira: never an app or a customer", async () => {
+  world.jira.addIssue(KEY, { labels: ["agent"] });
+  world.jira.addUser({ accountId: "bot-id", displayName: "Some app", accountType: "app" });
+  world.jira.addUser({ accountId: "customer-id", displayName: "A customer", accountType: "customer" });
+  world.jira.addUser({ accountId: "viewer-id", displayName: "A viewer", editIssues: false });
+
+  for (const actor of ["bot-id", "customer-id", "viewer-id"]) {
+    const { line } = await comment(KEY, "Do something.", actor);
+    assert.equal(line.split(" (")[0], `Ignored: ${actor} doesn't direct the factory on ${REPO}.`);
+  }
+  assert.deepEqual(world.gh.workflowRuns, []);
+
+  const { line } = await comment(KEY, "Help me plan this.");
+  assert.match(line, /^Started comment-response on/);
+  const job = await begin("comment-response", KEY, { promptLog: `${world.dir}/prompt.txt`, reply: "Sure." });
+  await finish(job);
+  const prompt = readFileSync(`${world.dir}/prompt.txt`, "utf8");
+  assert.match(
+    prompt,
+    /<comment author="A viewer" may_direct="false" url="[^"]+" created="[^"]+" omitted="true"\/>/,
+  );
+  assert.match(prompt, /<comment author="Ruben Terlingen" may_direct="true"[^>]*>\nHelp me plan this\./);
+});
+
+test("a project role in the config names who directs, in place of Edit issues", async () => {
+  world.jira.addIssue(KEY);
+  world.jira.addUser({ accountId: "member-id", displayName: "A member", editIssues: false });
+  world.jira.addUser({
+    accountId: "grouped-id",
+    displayName: "In a group",
+    editIssues: false,
+    groups: ["devs"],
+  });
+  world.jira.addUser({ accountId: "outsider-id", displayName: "An outsider" });
+  world.jira.addUser({ accountId: "app-id", displayName: "An app", accountType: "app" });
+  world.jira.roles.set("Members", { id: 10002, users: ["member-id", "app-id"], groups: ["devs"] });
+  const tracker = connectJira(
+    { kind: "jira", site: JIRA_SITE, project: "POR", role: "Members" },
+    { email: JIRA_EMAIL, token: JIRA_TOKEN, apiUrl: world.jira.url },
+  );
+  const ticket = { repo: parseRepo(REPO), key: KEY };
+
+  assert.deepEqual(
+    await Promise.all(
+      ["member-id", "grouped-id", "outsider-id", "app-id"].map((id) => tracker.mayDirect(ticket, id)),
+    ),
+    [true, true, false, false],
+  );
+});
+
+test("a service account's Bearer token works as well as Basic auth with its email", async () => {
+  world.jira.addIssue(KEY);
+  const tracker = connectJira(
+    { kind: "jira", site: JIRA_SITE, project: "POR" },
+    { token: JIRA_TOKEN, apiUrl: world.jira.url },
+  );
+
+  assert.equal(await tracker.accountId(), SERVICE_ID);
+  await assert.rejects(
+    connectJira(
+      { kind: "jira", site: JIRA_SITE, project: "POR" },
+      { token: "wrong", apiUrl: world.jira.url },
+    ).accountId(),
+    /401/,
+  );
+});
+
+test("the go on Jira: plan hands off with agent:implement, and the service account's label starts implement", async () => {
+  world.jira.addIssue(KEY, { summary: "Add a page", description: "A page.\n\n## Plan\n\n- Blue" });
+  world.jira.issue(KEY).labels.push("agent", "agent:plan");
+  await comment(KEY, "Go.");
+  assert.deepEqual(started(), [`plan · ${REPO}#${KEY} · queued`]);
+
+  const job = await begin("plan", KEY, {
+    unlabels: ["agent:plan", "agent:implement"],
+    labels: ["planned", "agent:implement"],
+    reply: "I wrote the plan in the ticket body, and I'm starting the implementation.",
+  });
+  await finish(job);
+  assert.deepEqual(world.jira.issue(KEY).labels, ["agent", "planned", "agent:implement"]);
+
+  // Jira sends the webhook for End's label change: the service account's, so the App's.
+  const change = world.jira.issue(KEY).changelog.at(-1);
+  assert.equal(change?.author, SERVICE_ID);
+  const { line } = await deliver({
+    webhookEvent: "jira:issue_updated",
+    user: world.jira.userOf(SERVICE_ID),
+    issue: world.jira.webhookIssue(KEY),
+    changelog: {
+      items: [{ field: "labels", fromString: "agent agent:plan", toString: "agent planned agent:implement" }],
+    },
+  });
+
+  assert.match(line, new RegExp(`Started implement on ${REPO}#${KEY}\\.`));
+  assert.deepEqual(started().at(-1), `implement · ${REPO}#${KEY} · queued`);
+  assert.deepEqual(world.jira.issue(KEY).labels.includes("agent:working"), true);
+});
+
+test("implement on a Jira ticket opens its PR with the key at the title's start, and replies in Jira", async () => {
+  world.jira.addIssue(KEY, { summary: "Add a page", labels: ["agent", "agent:implement"] });
+  const job = world.job({
+    number: KEY,
+    task: "implement",
+    claude: { commit: { file: "page.md", content: "A page" }, pr: "Add a page\n\nA page.\n" },
+  });
+
+  const { end } = await job.all();
+
+  assert.equal(end.code, 0, end.output);
+  const pr = [...world.gh.subjects.values()].find((s) => s.kind === "pr");
+  assert.ok(pr);
+  assert.deepEqual([pr.headRef, pr.title, pr.body], ["agent/POR-1", "POR-1 Add a page", "A page."]);
+  assert.deepEqual(world.jira.replies(KEY), [`I opened #${String(pr.number)}.`]);
+});
+
+test("review reads the Jira ticket a PR names by its title's key, with its plan", async () => {
+  world.jira.addIssue(KEY, { summary: "Add a page", description: "A page.\n\n## Plan\n\n- Blue" });
+  world.branch("agent/POR-1");
+  const pr = world.gh.addSubject(8, "pr", "agent/POR-1");
+  pr.title = "POR-1 Add a page";
+  const log = `${world.dir}/prompts.txt`;
+
+  await world.job({ number: 8, workflow: "review", claude: { promptLog: log, complete: false } }).all();
+
+  assert.match(
+    readFileSync(log, "utf8"),
+    /<ticket number="POR-1" url="https:\/\/rubenterlingen\.atlassian\.net\/browse\/POR-1">\n<title>Add a page<\/title>\n<body>\nA page\.\n\n## Plan\n\n- Blue\n<\/body>\n<\/ticket>/,
+  );
+});
+
+test("a retro reads the Jira ticket its PR names, and files its target tickets in the default tracker", async () => {
+  world.jira.addIssue(KEY, { summary: "Add a page", labels: ["agent", "planned"] });
+  world.jira.setLabels(KEY, "ruben-id", ["agent", "planned", "needs-human"]);
+  const pr = world.gh.addSubject(8, "pr", "agent/POR-1");
+  pr.title = "POR-1 Add a page";
+  world.gh.addCommit(8, "c1", "SUCCESS");
+  pr.state = "MERGED";
+
+  const routed = await world.route({ number: 8, event: "pull_request", action: "closed" });
+  assert.match(routed.output, /Started retro on .*#8 \(needs-human on its ticket\)/);
+
+  const job = await begin("retro", 8, {
+    outbox: { "tickets/target/1.md": "Ask before building\n\nThe ticket needed a human." },
+    reply: "I filed {{ticket:target/1}}.",
+  });
+  assert.match(readFileSync(`${job.runner}/temp/inputs/ticket-POR-1.md`, "utf8"), /label="needs-human"/);
+  await finish(job);
+
+  const filed = [...world.gh.subjects.values()].find((s) => s.kind === "ticket");
+  assert.ok(filed, "the retro ticket is in GitHub Issues, portfolio's default ticket tracker");
+  assert.deepEqual([filed.title, filed.labels], ["Ask before building", ["agent", "retro"]]);
+  assert.deepEqual(world.gh.replies(8), [`I filed #${String(filed.number)}.`]);
+  assert.deepEqual(
+    world.jira.writes.filter((w) => w.startsWith("create")),
+    [],
+    "nothing filed in Jira",
+  );
+  assert.equal(
+    world.gh.subject(8).comments.some((c) => c.author === BOT_LOGIN),
+    true,
+  );
+});

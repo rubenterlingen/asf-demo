@@ -34,6 +34,9 @@ _Avoid_: item, issue, target
 A unit of work in the ticket tracker.
 _Avoid_: issue, story, work order
 
+**Default ticket tracker**:
+The first of a target repo's ticket trackers in ASF's config: where the factory files a ticket that follows no other, as a retro ticket. ASF acts on every one of them.
+
 **Conversation**:
 A ticket's or PR's body with all its comments, reviews and review threads. "Thread" means a review thread only.
 _Avoid_: discussion, history
@@ -90,7 +93,7 @@ The task that answers human input on a ticket or PR.
 _Avoid_: reply task
 
 **Webhook receiver**:
-The endpoint where GitHub sends the App's events, which answers at once and then routes each event.
+The endpoint where GitHub sends the App's events, and Jira its webhook's, which answers at once and then routes each event.
 _Avoid_: webhook server, listener
 
 **Canary**:
@@ -108,7 +111,7 @@ Looking back at agent sessions or PRs to turn recurring mistakes and review comm
 _Avoid_: retrospective, post-mortem
 
 **Retro ticket**:
-A ticket a retro files with one proposal: in the target repo for a change there, in ASF's own repo for the factory. Later retros that find the same thing add a link to it, so how often it comes up shows how much it matters.
+A ticket a retro files with one proposal: in the target repo's default ticket tracker for a change there, in ASF's own repo for the factory. Later retros that find the same thing add a link to it, so how often it comes up shows how much it matters.
 
 **Retro PR**:
 The PR a retro opens with the changes it could make itself; it closes their retro tickets. It never gets a retro of its own.

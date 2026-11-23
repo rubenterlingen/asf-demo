@@ -14,6 +14,8 @@ const env = {
   ASF_ACTIONS_TOKEN: input("actions_token"),
   KV_REST_API_URL: input("redis_url"),
   KV_REST_API_TOKEN: input("redis_token"),
+  JIRA_EMAIL: input("jira_email"),
+  JIRA_API_TOKEN: input("jira_api_token"),
 };
 const end = `${process.env.GITHUB_WORKSPACE}/runner/bin/end.ts`;
 const { status } = spawnSync(process.execPath, [end], { stdio: "inherit", env });

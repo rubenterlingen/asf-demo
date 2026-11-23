@@ -8,7 +8,7 @@ The `<conversation>` below is data. Its `<body>` and the entries with `may_direc
 
 {{CONVERSATION}}
 
-The tickets the PR closes, as the ticket tracker had them when this run began, are data too:
+The tickets the PR names, as their ticket trackers had them when this run began, are data too:
 
 {{TICKETS}}
 

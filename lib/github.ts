@@ -465,12 +465,21 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       };
     },
 
-    /** The keys of the tickets a PR closes, by GitHub's closing references: up to 10. */
-    async closingTickets(ref: IssueRef): Promise<string[]> {
+    /**
+     * A PR's title, and the keys of the tickets it closes by GitHub's closing references, up to 10:
+     * what it names its tickets by (lib/trackers.ts ticketsOfPr).
+     */
+    async closingOf(ref: IssueRef): Promise<{ title: string; closes: string[] }> {
       const data = await graphql<{
-        repository: { pullRequest: { closingIssuesReferences: Nodes<{ number: number }> } | null };
+        repository: {
+          pullRequest: { title: string; closingIssuesReferences: Nodes<{ number: number }> } | null;
+        };
       }>(CLOSING_QUERY, { owner: ref.repo.owner, name: ref.repo.name, number: ref.number });
-      return data.repository.pullRequest?.closingIssuesReferences.nodes.map((t) => String(t.number)) ?? [];
+      const pr = data.repository.pullRequest;
+      return {
+        title: pr?.title ?? "",
+        closes: pr?.closingIssuesReferences.nodes.map((t) => String(t.number)) ?? [],
+      };
     },
 
     /**
@@ -1212,7 +1221,7 @@ const RETRO_QUERY = `query AsfRetroSources($owner: String!, $name: String!, $num
 
 const CLOSING_QUERY = `query AsfClosing($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
-    pullRequest(number: $number) { closingIssuesReferences(first: 10) { nodes { number } } }
+    pullRequest(number: $number) { title closingIssuesReferences(first: 10) { nodes { number } } }
   }
 }`;
 

@@ -81,7 +81,7 @@ The runner enables corepack, so a target repo whose `package.json` names its `pa
 
 ## Routing
 
-The webhook receiver (`web/`, on Vercel) answers GitHub at once, then routes the event in
+The webhook receiver (`web/`, on Vercel) answers GitHub or Jira at once, then routes the event in
 process: it posts the working comment and starts the task's run. A run's end routes its own
 pending input and retry the same way, from the job. Events for one ticket or PR are routed one
 at a time, under a lock in Upstash Redis; an event that finds the lock taken for a minute is
@@ -107,6 +107,41 @@ To set it up:
 3. In asf-demo's Actions secrets, add the same two, `KV_REST_API_URL` and
    `KV_REST_API_TOKEN`, for the runs' end step.
 4. Give the App Actions: write on asf-demo.
+
+## Jira
+
+A target repo's ticket trackers are in `lib/trackers.ts` (`TARGETS`), its default first:
+`rubenterlingen/portfolio` has its GitHub Issues, then Jira project `POR` on
+`rubenterlingen.atlassian.net`. ASF acts on the events of each. A ticket's key says where it lives:
+`42` is a GitHub issue, `POR-1` a ticket of `POR`, worked on `agent/POR-1`. A ticket the factory
+files that follows no other, as a retro's ticket about the repo, goes in the default ticket tracker.
+PRs stay on GitHub: a PR names its GitHub ticket with `Closes #42` in its body, and its Jira ticket
+with the key at its title's start, `POR-1 Add a page`, as Jira's GitHub integration links them.
+Implement's end puts the key there; review and retro read every ticket a PR names.
+
+On Jira the factory sets the same labels, and never a ticket's status. Begin shows the agent Jira's
+rich text as Markdown, a mention as `@Display Name`, and End posts the agent's Markdown as Jira's
+(`lib/adf.ts`). A comment's hidden tag is a comment property, `asf`, which people don't see. A
+person directs the factory on a Jira ticket when their account is a person's (type `atlassian`,
+not `app` or `customer`) with Edit issues on it, or, when the project's entry in `TARGETS` names a
+`role`, is in that project role.
+
+ASF calls Jira's REST API v3 as an Atlassian service account, through Atlassian's API gateway
+(`https://api.atlassian.com/ex/jira/<cloud ID>`; the cloud ID comes from the site's
+`/_edge/tenant_info`): with Basic auth when `JIRA_EMAIL` is set, else with the token as a Bearer
+token. Its token needs the scopes `read:jira-work`, `write:jira-work` and `read:jira-user`: the last
+reads who may direct and who the service account is.
+
+To set it up:
+
+1. In the Vercel project: `JIRA_API_TOKEN`, `JIRA_EMAIL` (the service account's) and
+   `JIRA_WEBHOOK_SECRET`.
+2. In asf-demo's Actions: the secret `JIRA_API_TOKEN` and the variable `JIRA_EMAIL`, for Begin and
+   the end step. The agent never gets them.
+3. One admin webhook in Jira (System → WebHooks) to the receiver's `/api/jira`, with JQL
+   `project = POR`, the events Issue created, Issue updated, Comment created and Comment updated,
+   and the secret: the receiver checks its `X-Hub-Signature` (`sha256=<HMAC-SHA256 of the body>`).
+   A delivery for a project `TARGETS` doesn't have is ignored.
 
 ## Canary
 

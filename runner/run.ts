@@ -6,6 +6,7 @@ import { ASF_ROOT, readAgent, readRun, required, stepFiles } from "../lib/env.ts
 import { renderChanges } from "../lib/input.ts";
 import { readState, runTag } from "../lib/base.ts";
 import { repoPath, subjectName } from "../lib/subject.ts";
+import { prNamingText } from "../lib/trackers.ts";
 import { handsOff, replyMark } from "../lib/tasks.ts";
 
 const run = readRun();
@@ -50,6 +51,8 @@ const { result, message } = await runTask({
     REPO: repoPath(run.subject.repo),
     NUMBER: run.subject.key,
     SUBJECT: subjectName(run.subject.key),
+    // How the PR names the ticket, as its tracker links them (lib/trackers.ts prNaming).
+    ...(state.kind === "ticket" ? { PR_NAMING: prNamingText(run.subject) } : {}),
     KIND: state.kind,
     CHANGES: renderChanges(state.changes),
     ...(state.conversation === undefined ? {} : { CONVERSATION: state.conversation }),

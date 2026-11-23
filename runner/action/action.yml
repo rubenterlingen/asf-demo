@@ -17,10 +17,10 @@ inputs:
     required: true
   prompt-args:
     description: >
-      A JSON object of extra {{KEY}} values for the prompt. REPO, NUMBER, KIND, CHANGES (the
+      A JSON object of extra {{KEY}} values for the prompt. REPO, NUMBER (a number or a Jira key), SUBJECT (#42, or POR-1), KIND, CHANGES (the
       human input no reply has handled yet, as a Markdown list) and REPLY_TAG (the hidden
       line with the run's id, attempt and start time that ends each of its replies) are always
-      on offer, and a prompt gets only the {{KEY}} values its template references. Triage also gets HANDOFF_TAG (the same line for a reply that hands its input on
+      on offer, and a prompt gets only the {{KEY}} values its template references. A ticket's run also gets PR_NAMING (how its PR names it, as its ticket tracker links them). Triage also gets HANDOFF_TAG (the same line for a reply that hands its input on
       unhandled) and RUNNING (the tasks at work beside it, from Actions). Retro also gets
       INPUTS (the folder of what it looks back on, which begin collects), ASF_REPO, BRANCH
       (its retro PR's) and RETRO_BRANCH (that branch's prefix).
@@ -77,6 +77,12 @@ inputs:
   redis-token:
     description: Upstash Redis's REST token.
     required: true
+  jira-email:
+    description: The Jira service account's email, for Basic auth with its token; empty sends the token as a Bearer token.
+    default: ""
+  jira-api-token:
+    description: The Jira service account's API token, for a target repo with a Jira ticket tracker (lib/trackers.ts). Begin and the cleanup hold it; the agent never does.
+    default: ""
 
 runs:
   using: composite
@@ -95,6 +101,8 @@ runs:
         actions_token: ${{ github.token }}
         redis_url: ${{ inputs.redis-url }}
         redis_token: ${{ inputs.redis-token }}
+        jira_email: ${{ inputs.jira-email }}
+        jira_api_token: ${{ inputs.jira-api-token }}
 
     # No npm cache here: the cache below holds node_modules itself.
     - uses: actions/setup-node@v4
@@ -121,6 +129,8 @@ runs:
         ASF_APP_PRIVATE_KEY: ${{ inputs.app-private-key }}
         # Triage reads which runs are at work beside it.
         ASF_ACTIONS_TOKEN: ${{ github.token }}
+        JIRA_EMAIL: ${{ inputs.jira-email }}
+        JIRA_API_TOKEN: ${{ inputs.jira-api-token }}
       run: node "$GITHUB_WORKSPACE/runner/bin/begin.ts"
 
     # node_modules per lockfile, agent and this file's install recipe: most runs restore it and skip npm ci.

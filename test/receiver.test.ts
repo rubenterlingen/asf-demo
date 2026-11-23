@@ -329,8 +329,10 @@ test("the receiver's config comes from Vercel's environment, and names what's mi
     ref: "main",
     apiUrl: "https://api.github.com",
     redis: { url: "https://redis.example", token: "token" },
+    env,
   });
   assert.equal(configFromEnv({ ...env, ASF_REF: "speed" }).ref, "speed");
+  assert.equal(configFromEnv({ ...env, JIRA_WEBHOOK_SECRET: "jira" }).jiraSecret, "jira");
   assert.throws(() => configFromEnv({ ...env, ASF_REPO: "" }), /ASF_REPO is not set/);
   assert.throws(() => configFromEnv({ ...env, KV_REST_API_TOKEN: "" }), /KV_REST_API_TOKEN is not set/);
 });

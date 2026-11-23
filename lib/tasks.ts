@@ -5,7 +5,7 @@ import type { GitHub, Permissions } from "./github.ts";
 import type { Mark } from "./reply.ts";
 import { RETRO_BRANCH, retroGate } from "./retro.ts";
 import type { SubjectRef } from "./subject.ts";
-import type { TicketTracker } from "./tracker.ts";
+import type { Trackers } from "./trackers.ts";
 
 export type Group = "work" | "respond" | "review" | "retro";
 
@@ -53,7 +53,7 @@ export type TaskInfo = {
    */
   afterClose?: {
     branchPrefix: string;
-    gate: (gh: GitHub, tracker: TicketTracker, subject: SubjectRef) => Promise<string[]>;
+    gate: (gh: GitHub, trackers: Trackers, subject: SubjectRef) => Promise<string[]>;
   };
   /** The prompt shows the subject's conversation (lib/conversation.ts) as `{{CONVERSATION}}`. */
   conversation?: true;

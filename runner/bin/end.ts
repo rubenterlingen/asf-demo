@@ -13,7 +13,7 @@ import {
   stepFiles,
 } from "../../lib/env.ts";
 import { end, runName, type Result } from "../../lib/base.ts";
-import { githubIssues } from "../../lib/github.ts";
+import { connectTrackers } from "../../lib/trackers.ts";
 import { redisFromEnv } from "../../lib/lock.ts";
 
 const run = readRun();
@@ -30,14 +30,15 @@ try {
   const { gh, token, login } = await connectFromEnv(run);
   // GITHUB_TOKEN: it reads asf-demo's runs, and the runs it starts with workflow_dispatch still run.
   const asf = connectAsf();
+  const trackers = connectTrackers(gh);
   errors.push(
     ...(await end(run, {
       gh,
-      tracker: githubIssues(gh),
+      trackers,
       // Only End files in it: the retro's agent gets no token for it.
       factory: () => connectFactoryTracker(asf.repo, { issues: "write" }),
       asf,
-      router: { target: gh, tracker: githubIssues(gh), asf, ref: required("GITHUB_REF"), appLogin: login },
+      router: { target: gh, trackers, asf, ref: required("GITHUB_REF"), appLogin: login },
       redis: redisFromEnv(),
       routeRetryDelaysMs: routeRetryDelays(),
       appLogin: login,

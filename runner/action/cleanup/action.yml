@@ -24,6 +24,10 @@ inputs:
     required: true
   redis_token:
     required: true
+  jira_email:
+    default: ""
+  jira_api_token:
+    default: ""
 
 runs:
   using: node24
