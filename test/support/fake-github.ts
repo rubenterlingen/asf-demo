@@ -121,6 +121,11 @@ export type WorkflowRun = {
   startedAt?: string;
   /** Its job's log, as Actions serves it once the job is done. */
   log?: string;
+  /**
+   * How many more reads of the run, listed or by its ID, show its workflow's name as its title,
+   * as GitHub does right after it started the run, before the run-name is filled in.
+   */
+  untitledReads?: number;
 };
 
 export class FakeGitHub {
@@ -616,7 +621,7 @@ export class FakeGitHub {
         .reverse()
         .filter((run) => run.workflow === match?.[1] && Date.parse(run.createdAt) >= since)
         .slice(hidden ? 1 : 0)
-        .map((run) => ({ id: run.id, display_title: run.title }));
+        .map((run) => ({ id: run.id, display_title: this.titleOf(run) }));
       return { status: 200, body: { total_count: workflow_runs.length, workflow_runs } };
     }
     if (method === "GET" && path === "/runs") {
@@ -632,7 +637,7 @@ export class FakeGitHub {
           id: run.id,
           run_attempt: run.attempt,
           path: `.github/workflows/${run.workflow}`,
-          display_title: run.title,
+          display_title: this.titleOf(run),
           status: run.status,
           conclusion: run.conclusion,
         }));
@@ -649,7 +654,7 @@ export class FakeGitHub {
           id: run.id,
           run_attempt: run.attempt,
           path: `.github/workflows/${run.workflow}`,
-          display_title: run.title,
+          display_title: this.titleOf(run),
           status: run.status,
           conclusion: run.conclusion,
           run_started_at: run.startedAt ?? run.createdAt,
@@ -684,6 +689,14 @@ export class FakeGitHub {
       return { status: 202, body: {} };
     }
     return { status: 404, body: { message: `No fake for ${method} actions${path}` } };
+  }
+
+  /** A run's title as one read shows it: its workflow's name while it has `untitledReads` left. */
+  private titleOf(run: WorkflowRun): string {
+    if (!run.untitledReads) return run.title;
+    run.untitledReads--;
+    const yaml = readFileSync(join(WORKFLOWS, run.workflow), "utf8");
+    return /^name: (.+)$/m.exec(yaml)?.[1] ?? run.workflow;
   }
 
   /**

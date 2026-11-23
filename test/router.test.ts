@@ -1503,3 +1503,23 @@ test("a working comment no run claimed is swept once it's old and no run at work
     [handed.id, young.id],
   );
 });
+
+test("a run GitHub still titles by its workflow's name, right after its start, is at work by the working comment it claimed", async () => {
+  ticket();
+  await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });
+  const [run] = world.gh.workflowRuns;
+  assert.ok(run);
+  run.untitledReads = 100;
+
+  await world.route({
+    number: 7,
+    event: "issues",
+    action: "labeled",
+    label: "agent:working",
+    actor: BOT_LOGIN,
+  });
+  const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Wait.").id });
+
+  assert.ok(world.gh.subject(7).labels.includes("agent:working"), "agent:working stays on");
+  assert.match(exit.output, /Waiting: implement is running/);
+});

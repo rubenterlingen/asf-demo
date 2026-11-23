@@ -86,18 +86,26 @@ export function workingCommentOf(title: string): number | undefined {
  * the run-name every task workflow has, `<task> · <owner>/<name>#<number> · try <n> · comment
  * <working comment>`, or its task from its workflow file's `path`. A run from before the try was
  * in it is a first try. Undefined when it isn't a run of a task, or isn't on `where`, when given.
+ *
+ * Right after its start, GitHub can title a run with its workflow's name, not yet its run-name.
+ * With `claimed`, the working comment on `where` that the run owns, such a run is on `where`, and
+ * its task is the one the comment's tag names when its `path` doesn't say.
  */
 function taskRunOf(
   run: { id: number; attempt: number; title: string; path?: string },
   where?: string,
+  claimed?: WorkingComment,
 ): TaskRun | undefined {
   const [named, on, tryPart] = run.title.split(" · ");
-  if (where !== undefined && on !== where) return undefined;
-  const task = [named, /([\w-]+)\.yml$/.exec(run.path ?? "")?.[1]].find(
-    (name): name is TaskName => name !== undefined && isTask(name),
-  );
+  const untitled = on === undefined && claimed !== undefined;
+  if (where !== undefined && on !== where && !untitled) return undefined;
+  const task = [
+    untitled ? undefined : named,
+    /([\w-]+)\.yml$/.exec(run.path ?? "")?.[1],
+    untitled ? (claimed.task ?? undefined) : undefined,
+  ].find((name): name is TaskName => name !== undefined && isTask(name));
   if (!task) return undefined;
-  const comment = workingCommentOf(run.title);
+  const comment = untitled ? claimed.commentId : workingCommentOf(run.title);
   return {
     id: run.id,
     attempt: run.attempt,
@@ -156,7 +164,7 @@ async function ownerAtWork(
 ): Promise<TaskRun | undefined> {
   try {
     const run = await asf.gh.workflowRun(asf.repo, id);
-    return isActiveStatus(run.status) ? taskRunOf(run, where) : undefined;
+    return isActiveStatus(run.status) ? taskRunOf(run, where, comment) : undefined;
   } catch (error) {
     // A run that's gone isn't at work.
     if (error instanceof GitHubError && error.status === 404) return undefined;
