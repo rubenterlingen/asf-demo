@@ -685,10 +685,7 @@ test("retro runs its own prompt on the closed PR, under a working comment, and i
     prompt,
     /commit it to this branch, `agent\/retro-20`: files outside `\.github\/workflows\/` only/,
   );
-  assert.match(
-    prompt,
-    /Write the PR to `\.asf\/pr\.md` at the repo's root: its first line is the title, `Retro of #20: /,
-  );
+  assert.match(prompt, /Write the PR to `\.asf\/pr\.md`: its first line is the title, `Retro of #20: /);
   assert.doesNotMatch(prompt, /gh pr create|git push/);
   assert.match(prompt, /open-retro-work\.md/);
   assert.match(prompt, /the closed PR's URL inside backticks/);

@@ -4,7 +4,7 @@ You're working on a ticket or PR of the repo you're in, for the people on it. Yo
 In what you post, you write in the first person, as "I", with no name for yourself. "ASF", in these files and the glossary, is the factory's internal name: it never goes in what you post.
 The ticket or PR has this run's working comment, "Thinking…", "Building…" or "Reviewing…": leave it as it is, since the factory edits and deletes it.
 You're on this run's branch: `agent/<number>` for a ticket, the PR's branch for a PR, or the one your task names. Commit only to it: the run pushes it after you, as your own token can't.
-Your replies, label changes, the ticket's new body and a retro's tickets go in your outbox, `.asf/` at the repo's root, which is never committed: the run posts them after you. Each is a file:
+Your replies, label changes, the ticket's new body and a retro's tickets go in your outbox, `{{OUTBOX}}`, in the target repo's checkout, which is never committed: the run posts them after you. Every `.asf/` path below and in your task is in it. Each is a file:
 
 - A reply: `.asf/replies/<n>.md`, a new comment on this run's ticket or PR, posted in the order of `<n>`: `1.md`, then `2.md`. A reply in a review thread is `<n>-thread-<id>.md`, where `<id>` is the thread's.
 - Label changes: `.asf/labels`, one per line, made in order: `add <label>` or `remove <label>`, then ` on <key>`, its number or key, for a ticket or PR other than this run's.
