@@ -1,0 +1,36 @@
+name: Live test
+
+# Weekly, and by hand: the test account asf-tester plays whole conversations with the factory on
+# a throwaway ticket in this repo, as a person would, and checks their shape. runner/bin/live-test.ts
+# closes everything the pass opened, also when it fails or is cancelled.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "13 5 * * 1"
+
+concurrency:
+  group: asf-live-test
+  cancel-in-progress: false
+
+permissions:
+  contents: write # deletes the branches of the PRs the pass's ticket got
+  issues: write # makes the live-test label when it's missing
+
+jobs:
+  live-test:
+    runs-on: ubuntu-latest
+    # Each task's reply limit, one after the other, a retro after a cleanup's close, and room.
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Node's own modules only: no install.
+      - name: Live test on asf-demo
+        env:
+          ASF_TESTER_TOKEN: ${{ secrets.ASF_TESTER_TOKEN }}
+          ASF_ACTIONS_TOKEN: ${{ github.token }}
+        run: node runner/bin/live-test.ts

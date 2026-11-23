@@ -507,6 +507,137 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       }
     },
 
+    /** The login a person's token acts as. */
+    async viewerLogin(): Promise<string> {
+      return (await call<{ login: string }>("GET", "/user")).login;
+    },
+
+    /** Makes label `name` in `repo`, unless it's there. */
+    async ensureLabel(repo: TargetRepo, name: string, color: string, description: string): Promise<void> {
+      try {
+        await call("GET", `/repos/${repoPath(repo)}/labels/${encodeURIComponent(name)}`);
+      } catch (error) {
+        if (!(error instanceof GitHubError && error.status === 404)) throw error;
+        await call("POST", `/repos/${repoPath(repo)}/labels`, { name, color, description });
+      }
+    },
+
+    /** Opens a ticket with `labels`. */
+    async openTicket(
+      repo: TargetRepo,
+      ticket: { title: string; body: string; labels: string[] },
+    ): Promise<{ number: number; url: string; createdAt: string }> {
+      type Rest = { number: number; html_url: string; created_at: string };
+      const opened = await call<Rest>("POST", `/repos/${repoPath(repo)}/issues`, ticket);
+      return { number: opened.number, url: opened.html_url, createdAt: opened.created_at };
+    },
+
+    /** Closes a ticket as completed or not planned; one that's closed already is fine. */
+    async closeTicket(subject: SubjectRef, reason: "completed" | "not_planned"): Promise<void> {
+      await call("PATCH", issuePath(subject), { state: "closed", state_reason: reason });
+    },
+
+    /** Posts a comment, and returns it as GitHub made it. */
+    async addComment(subject: SubjectRef, body: string): Promise<CommentEntry> {
+      return restComment(await call<RestComment>("POST", `${issuePath(subject)}/comments`, { body }));
+    },
+
+    /** The tickets opened in `repo` at or after `since`, open and closed, up to the newest 100 updated. */
+    async ticketsSince(repo: TargetRepo, since: string): Promise<Ticket[]> {
+      type Rest = RestComment & {
+        number: number;
+        html_url: string;
+        state: string;
+        labels: { name: string }[];
+        pull_request?: unknown;
+      };
+      const query = `state=all&since=${encodeURIComponent(since)}&per_page=100`;
+      const tickets = await call<Rest[]>("GET", `/repos/${repoPath(repo)}/issues?${query}`);
+      return tickets
+        .filter((t) => t.pull_request === undefined && Date.parse(t.created_at) >= Date.parse(since))
+        .map((t) => ({
+          ...restComment(t),
+          number: t.number,
+          url: t.html_url,
+          open: t.state === "open",
+          labels: t.labels.map((label) => label.name),
+        }));
+    },
+
+    /** The labels added to and taken off a subject, oldest first, up to 100 events. */
+    async labelChanges(subject: SubjectRef): Promise<LabelEvent[]> {
+      type Rest = {
+        event: string;
+        label?: { name: string };
+        actor: { login: string } | null;
+        created_at: string;
+      };
+      const events = await call<Rest[]>("GET", `${issuePath(subject)}/events?per_page=100`);
+      return events.flatMap((e) =>
+        (e.event === "labeled" || e.event === "unlabeled") && e.label
+          ? [
+              {
+                action: e.event,
+                label: e.label.name,
+                actor: e.actor?.login ?? "ghost",
+                createdAt: e.created_at,
+              },
+            ]
+          : [],
+      );
+    },
+
+    /** The PRs from `branch` in `repo`, open and closed. */
+    async pullsFrom(repo: TargetRepo, branch: string): Promise<Pull[]> {
+      const head = encodeURIComponent(`${repo.owner}:${branch}`);
+      const pulls = await call<RestPull[]>("GET", `/repos/${repoPath(repo)}/pulls?head=${head}&state=all`);
+      return pulls.map(restPull);
+    },
+
+    async pull(subject: SubjectRef): Promise<Pull> {
+      const path = `/repos/${repoPath(subject.repo)}/pulls/${String(subject.number)}`;
+      return restPull(await call<RestPull>("GET", path));
+    },
+
+    /** Closes a PR without merging it. */
+    async closePull(subject: SubjectRef): Promise<void> {
+      const path = `/repos/${repoPath(subject.repo)}/pulls/${String(subject.number)}`;
+      await call("PATCH", path, { state: "closed" });
+    },
+
+    /** Deletes a branch; one that's gone already is fine. */
+    async deleteBranch(repo: TargetRepo, branch: string): Promise<void> {
+      try {
+        await call("DELETE", `/repos/${repoPath(repo)}/git/refs/heads/${branch}`);
+      } catch (error) {
+        if (!(error instanceof GitHubError && (error.status === 404 || error.status === 422))) throw error;
+      }
+    },
+
+    /** A PR's reviews, oldest first, up to 100; a review's time is when it was submitted. */
+    async reviews(subject: SubjectRef): Promise<CommentEntry[]> {
+      type Rest = { id: number; body: string | null; user: { login: string } | null; submitted_at: string };
+      const path = `/repos/${repoPath(subject.repo)}/pulls/${String(subject.number)}/reviews?per_page=100`;
+      return (await call<Rest[]>("GET", path)).map((r) => ({
+        id: r.id,
+        author: r.user?.login ?? "ghost",
+        body: r.body ?? "",
+        createdAt: r.submitted_at,
+      }));
+    },
+
+    /** A PR's review comments, oldest first, up to 100. */
+    async reviewComments(subject: SubjectRef): Promise<ReviewComment[]> {
+      const path = `/repos/${repoPath(subject.repo)}/pulls/${String(subject.number)}/comments?per_page=100`;
+      return (await call<RestReviewComment[]>("GET", path)).map(restReviewComment);
+    },
+
+    /** Replies in the thread of review comment `id` on a PR. */
+    async replyInThread(subject: SubjectRef, id: number, body: string): Promise<ReviewComment> {
+      const path = `/repos/${repoPath(subject.repo)}/pulls/${String(subject.number)}/comments/${String(id)}/replies`;
+      return restReviewComment(await call<RestReviewComment>("POST", path, { body }));
+    },
+
     /** When someone other than `exceptLogin` last pushed to `branch`, in ms; undefined when no one did lately. */
     async lastPushAt(repo: TargetRepo, branch: string, exceptLogin: string): Promise<number | undefined> {
       type Activity = { timestamp: string; activity_type: string; actor: { login: string } | null };
@@ -652,6 +783,61 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
 
 /** A comment as the REST API lists it: a retro's entry's author, body and time, and its ID. */
 export type CommentEntry = Pick<Entry, "author" | "body" | "createdAt"> & { id: number };
+
+type RestComment = { id: number; body: string | null; user: { login: string } | null; created_at: string };
+const restComment = (c: RestComment): CommentEntry => ({
+  id: c.id,
+  author: c.user?.login ?? "ghost",
+  body: c.body ?? "",
+  createdAt: c.created_at,
+});
+
+/** A ticket as the REST API lists it, with its body's author and time. */
+export type Ticket = CommentEntry & { number: number; url: string; open: boolean; labels: string[] };
+
+/** A label added to (`labeled`) or taken off (`unlabeled`) a subject, by `actor`. */
+export type LabelEvent = { action: "labeled" | "unlabeled"; label: string; actor: string; createdAt: string };
+
+/** A PR as the REST API shows it. `closedAt` is null while it's open. */
+export type Pull = {
+  number: number;
+  url: string;
+  open: boolean;
+  merged: boolean;
+  headRef: string;
+  body: string;
+  createdAt: string;
+  closedAt: string | null;
+};
+type RestPull = {
+  number: number;
+  html_url: string;
+  state: string;
+  merged_at: string | null;
+  head: { ref: string };
+  body: string | null;
+  created_at: string;
+  closed_at: string | null;
+};
+const restPull = (p: RestPull): Pull => ({
+  number: p.number,
+  url: p.html_url,
+  open: p.state === "open",
+  merged: p.merged_at !== null,
+  headRef: p.head.ref,
+  body: p.body ?? "",
+  createdAt: p.created_at,
+  closedAt: p.closed_at,
+});
+
+/** A review comment: `inReplyTo` names the first comment of its thread, `reviewId` its review. */
+export type ReviewComment = CommentEntry & { inReplyTo?: number; reviewId?: number };
+type RestReviewComment = RestComment & { in_reply_to_id?: number; pull_request_review_id?: number | null };
+const restReviewComment = (c: RestReviewComment): ReviewComment => ({
+  ...restComment(c),
+  ...(c.in_reply_to_id ? { inReplyTo: c.in_reply_to_id } : {}),
+  ...(c.pull_request_review_id ? { reviewId: c.pull_request_review_id } : {}),
+});
 
 type Page<T> = { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: T[] };
 type InputNode = {
