@@ -111,3 +111,11 @@ Plan on throwaway asf-demo#71, run 45151878941, main 8ef35ca, Copilot (Sonnet, e
 - Writes: 2.9 s, now one `gh issue edit` (body + labels, 1.5 s) and the comment (0.9 s).
 - No closing summary: `<promise>COMPLETE</promise>` 0.8 s after the last write; the CLI took 2 s more to exit.
 So #69 (thread in the prompt) could save about 3–5 s of this 22 s; the CLI start and first turn (6.6 s) are the biggest single block.
+
+## Conversation in the prompt (#69, PR #72), 2026-11-23
+Plan on throwaway asf-demo#75, run 45177605251, main 7351c36. Agent time 14.4 s (12:47:32.5 → 12:47:47.0), against 22.4 s on #71.
+- No `gh issue view` at all: the conversation in the prompt was enough.
+- CLI start + first turn: 6.7 s, unchanged (now the biggest block by far).
+- Three file reads (README, workflow), 2.5 s; the first one tried `cd` into ASF's own checkout first.
+- One write (the comment), 1 s; COMPLETE 0.9 s later; exit 0.6 s.
+- Not a like-for-like run: the agent posted a question instead of a plan (see open-threads: the "already holds" check misfired on a partly-true ask).

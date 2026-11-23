@@ -17,3 +17,5 @@ What's in flight or waiting, as of 2026-11-23 10:00 UTC. History up to today: [o
 
 ## Schedules
 - Daily ASF check 18:17 Europe/Amsterdam (`trig_014oZyDm5YgrpU2rdRBjrEdm`, report only); weekly wiki lint Monday 08:43 (`trig_01DpXWk2SKM2rnkmUMVL5PUd`).
+- 2026-11-23: #72 merged (7351c36): conversation in the prompt as escaped XML, body always the request. Run on throwaway #75: no `gh` reads, agent 14.4 s (was 22.4). But plan's "already holds" check misfired: the ask was a sentence in the intro, which isn't there; plan asked a question instead of planning. Needs a wording fix (ask Ruben). #75 closed.
+- 2026-11-23: hostile-repo round: threat-model ADR (with #45), sandbox #74 deferred until after the demo, #45 gets option (b) (End pushes, agent Contents: read), trust levels with only asf-demo trusted (ticket after #45). #73 writing-for-agents for agent-file changes. #45 (b) round Q1–Q5 waiting on Ruben.
