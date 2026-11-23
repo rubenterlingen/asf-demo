@@ -2,7 +2,7 @@
 // test account, with the test playing the factory on asf-demo as the account's actions set it going.
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -28,6 +28,7 @@ beforeEach(async () => {
   gh.tickMs = 250;
   await gh.start();
   dir = mkdtempSync(join(tmpdir(), "asf-live-test-"));
+  gh.artifactDir = join(dir, "artifacts");
 });
 afterEach(async () => {
   await gh.stop();
@@ -72,6 +73,10 @@ type Faults = {
   retroAfter?: number;
   /** The retro files nothing. */
   retroFilesNothing?: true;
+  /** The retro's agent was refused its inputs, as Copilot without --allow-all-paths is. */
+  retroDenied?: true;
+  /** The retro's run uploads no log. */
+  retroNoLog?: true;
 };
 
 /** One step of a played run: when, in seconds after its trigger, and what it does then. */
@@ -81,8 +86,20 @@ type Run = { name: string; trigger: () => number | undefined; steps: Step[] };
 
 const ms = Date.parse;
 let runIds = 7000;
-const tag = (task: string, at: string) =>
-  replyTag({ run: `${String(++runIds)}-1`, startedAt: at, mark: null, task, tries: 1 });
+/** A run's reply tag; the run uploads its log, `log` or a clean one, unless `log` is null. */
+const tag = (
+  task: string,
+  at: string,
+  log: string | null = "Agent started\n<promise>COMPLETE</promise>\n",
+) => {
+  const run = `${String(++runIds)}-1`;
+  if (log !== null) {
+    const artifact = join(gh.artifactDir, `sandcastle-log-${run}`);
+    mkdirSync(artifact, { recursive: true });
+    writeFileSync(join(artifact, "run.log"), log);
+  }
+  return replyTag({ run, startedAt: at, mark: null, task, tries: 1 });
+};
 
 /** Posts as the App, at `at` by GitHub's clock. */
 function post(number: number, body: string, at: string): Comment {
@@ -405,7 +422,17 @@ function factory(faults: Faults = {}): void {
             retroReply = `I filed #${String(closed)} and #${String(open)}, and opened #${String(retroPr.number)} for #${String(closed)}.`;
           },
         ],
-        [faults.retroAfter ?? 80, (at) => post(pr?.number ?? 0, `${retroReply}\n\n${tag("retro", at)}`, at)],
+        [
+          faults.retroAfter ?? 80,
+          (at) => {
+            const log = faults.retroNoLog
+              ? null
+              : faults.retroDenied
+                ? "Bash(cat /home/runner/work/_temp/inputs/README.md)\nThe runtime denied every read of the inputs.\n"
+                : undefined;
+            post(pr?.number ?? 0, `${retroReply}\n\n${tag("retro", at, log)}`, at);
+          },
+        ],
         ...(faults.leftover
           ? []
           : [
@@ -538,6 +565,7 @@ test("a pass where the factory gets every conversation right passes, and closes 
   );
   assert.equal(row(summary, "No working comment left"), "pass");
   assert.equal(row(summary, "No duplicate answers"), "pass");
+  assert.equal(row(summary, "No permission denial in the agents' logs"), "pass: 8 logs");
   // The test account did what a person does, with its own token.
   assert.deepEqual(
     gh.labelEvents.filter((e) => e.actor === TESTER_LOGIN).map((e) => `${e.action} ${e.label}`),
@@ -802,4 +830,25 @@ test("a retro later than its limit fails the pass; the tidy-up waits for it, and
   assert.equal(code, 1);
   assertTidy();
   assert.deepEqual(notPassed(summary), ["Retro: reply within 5 minutes of the PR's close: fail: none came"]);
+});
+
+test("a retro whose agent was refused a permission fails the pass, though it replied", async () => {
+  factory({ retroDenied: true });
+
+  const { code, summary } = await liveTest();
+
+  assert.equal(code, 1);
+  assertTidy();
+  assert.deepEqual(notPassed(summary), [
+    "No permission denial in the agents' logs: fail: retro: The runtime denied every read of the inputs.",
+  ]);
+});
+
+test("a run without its log fails the pass: its permissions can't be checked", async () => {
+  factory({ retroNoLog: true });
+
+  const { code, summary } = await liveTest();
+
+  assert.equal(code, 1);
+  assert.deepEqual(notPassed(summary), ["No permission denial in the agents' logs: fail: retro: no log"]);
 });

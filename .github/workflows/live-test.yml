@@ -13,6 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
+  actions: read # downloads each run's agent log, to look for a permission denial
   contents: write # deletes the branches of the PRs the pass's ticket got
   issues: write # makes the live-test label when it's missing
 
