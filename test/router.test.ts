@@ -45,7 +45,7 @@ async function begin(task: TaskName, number = 7, claude?: Scenario): Promise<Job
     interruptible: TASKS[task].interruptible,
     runId: String(run.id),
     try: Number(run.inputs.try ?? 1),
-    workingComment: Number(run.inputs["working-comment"]) || undefined,
+    workingComment: run.inputs["working-comment"],
     claude,
   });
   assert.equal((await job.begin()).code, 0);
@@ -1636,4 +1636,55 @@ test("a run GitHub still titles by its workflow's name, right after its start, i
 
   assert.ok(world.gh.subject(7).labels.includes("agent:working"), "agent:working stays on");
   assert.match(exit.output, /Waiting: implement is running/);
+});
+
+test("a fresh review comment is a thread of its own: its working comment and answer go in it", async () => {
+  prWithFinding();
+  const fresh = world.gh.reviewComment(8, "ruben", "Why a loop here?", { line: 20 });
+
+  await world.route({ number: 8, event: "pull_request_review_comment", comment_id: fresh.id });
+  const [run] = world.gh.workflowRuns;
+  const during = world.gh.threadWorking(8);
+  const job = await begin("comment-response", 8, {
+    threadReply: { to: fresh.id, body: "Pages come one by one." },
+  });
+  await finish(job);
+
+  assert.deepEqual(during, [`${String(fresh.id)} ${String(run?.id)} Thinking…`]);
+  assert.deepEqual(world.gh.working(8), []);
+  assert.deepEqual(world.gh.threadWorking(8), []);
+  assert.deepEqual(world.gh.threadReplies(8), [`${String(fresh.id)} Pages come one by one.`]);
+  assert.deepEqual(world.gh.replies(8), []);
+});
+
+test("a fresh review comment and a reply to it are input in one place: their thread", async () => {
+  prWithFinding();
+  const fresh = world.gh.reviewComment(8, "ruben", "Why a loop here?", { line: 20 });
+  const reply = world.gh.reviewComment(8, "ruben", "And not a map?", { replyTo: fresh.id });
+
+  await world.route({ number: 8, event: "pull_request_review_comment", comment_id: reply.id });
+
+  const [run] = world.gh.workflowRuns;
+  assert.deepEqual(world.gh.threadWorking(8), [`${String(fresh.id)} ${String(run?.id)} Thinking…`]);
+  assert.deepEqual(world.gh.working(8), []);
+});
+
+test("a PR comment and a review comment that share an ID are told apart by their kind", async () => {
+  const finding = prWithFinding();
+  world.gh.addRun(8001, "review", 8);
+  const reply = world.gh.reviewComment(8, "ruben", "Why is it long?", { replyTo: finding.id });
+  await world.route({ number: 8, event: "pull_request_review_comment", comment_id: reply.id });
+  const run = world.gh.workflowRuns.at(-1);
+  assert.ok(run);
+  const [, , working] = world.gh.subject(8).reviews.flatMap((r) => r.comments);
+  assert.ok(working);
+  // The review's working comment on the PR, whose ID GitHub's other sequence also gave the thread's.
+  world.gh.comment(8, BOT_LOGIN, "Reviewing…\n\n<!-- asf-working 8001 task=review -->").id = working.id;
+
+  const job = await begin("comment-response", 8, { threadReply: { to: finding.id, body: "It says what." } });
+  await finish(job);
+
+  assert.equal(run.inputs["working-comment"], `r${String(working.id)}`, "the run is handed a review comment");
+  assert.deepEqual(world.gh.threadWorking(8), [], "the run deleted its own, in the thread");
+  assert.deepEqual(world.gh.working(8), ["8001 Reviewing…"], "and left the review's alone");
 });

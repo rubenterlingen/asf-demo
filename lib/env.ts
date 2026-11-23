@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import type { AgentName, Effort } from "./agent.ts";
 import { connect, connectAsApp, type Asf, type Permissions } from "./github.ts";
 import type { Run } from "./base.ts";
+import { parseRef } from "./reply.ts";
 import { parseRepo } from "./subject.ts";
 
 export function required(name: string): string {
@@ -30,7 +31,7 @@ export function readRun(): Run {
     attempt: Number(required("GITHUB_RUN_ATTEMPT")),
     // A workflow passes an unset input as an empty string: a first try, or no working comment.
     try: Number(process.env.ASF_TRY) || 1,
-    workingComment: Number(process.env.ASF_WORKING_COMMENT) || undefined,
+    workingComment: parseRef(process.env.ASF_WORKING_COMMENT ?? ""),
   };
 }
 

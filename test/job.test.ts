@@ -331,6 +331,25 @@ test("a review on a PR is human input too", async () => {
   assert.deepEqual(review.reactions, []);
 });
 
+test("an approval or a change request with no body is input, with its decision; GitHub's wrapper around a reply is not", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
+  await world.job({ number: 8 }).all();
+  const approval = world.gh.review(8, "ruben", "");
+  approval.state = "APPROVED";
+  const request = world.gh.review(8, "ruben", "");
+  request.state = "CHANGES_REQUESTED";
+  const reply = world.gh.reviewComment(8, "ruben", "Rename it.");
+  const log = `${world.dir}/prompts.txt`;
+
+  await world.job({ number: 8, claude: { promptLog: log } }).all();
+
+  assert.equal(
+    lastChanges(log),
+    `- new review (approved): ${approval.url}\n- new review (changes requested): ${request.url}\n- new review comment: ${reply.url}\n`,
+  );
+});
+
 test("an interruptible run sets no agent:working and leaves pending input to the run it waits for", async () => {
   world.gh.addSubject(7, "ticket");
   const job = world.job({ number: 7, task: "comment-response", interruptible: true });

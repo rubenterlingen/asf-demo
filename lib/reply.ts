@@ -147,6 +147,32 @@ export type WorkingComment = {
 export const isYoungUnclaimed = (comment: WorkingComment, readAt: string): boolean =>
   comment.run === UNCLAIMED && Date.parse(readAt) - Date.parse(comment.createdAt) <= UNCLAIMED_MS;
 
+/**
+ * A comment by its kind and ID: GitHub numbers the comments on a subject and the review comments
+ * apart, so one ID can name one of each.
+ */
+export type CommentRef = { id: number; review: boolean };
+
+/** A comment ref as a run's inputs and run-name write it: its ID, after `r` for a review comment. */
+export const refText = (ref: CommentRef): string => `${ref.review ? "r" : ""}${String(ref.id)}`;
+
+/** Reads a comment ref as refText writes it; undefined for anything else. */
+export function parseRef(text: string): CommentRef | undefined {
+  const [, prefix, digits] = /^(r?)(\d+)$/.exec(text) ?? [];
+  const id = Number(digits);
+  return id ? { id, review: prefix === "r" } : undefined;
+}
+
+/** A working comment's ref: one in a review thread is a review comment. */
+export const refOf = (comment: WorkingComment): CommentRef => ({
+  id: comment.commentId,
+  review: comment.thread !== undefined,
+});
+
+/** Whether two refs name the same comment; an undefined one names none. */
+export const sameRef = (a: CommentRef | undefined, b: CommentRef | undefined): boolean =>
+  b !== undefined && a?.id === b.id && a.review === b.review;
+
 /** The App's working comments, on the subject and in its review threads. */
 export const workingComments = ({ replies }: History): WorkingComment[] =>
   replies.flatMap(({ body, commentId, createdAt, thread }) => {

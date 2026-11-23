@@ -275,11 +275,12 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       if (!subject) throw new GitHubError(`${repoPath(ref.repo)}#${String(ref.number)} doesn't exist`, 404);
 
       const mayDirect = (login: string | undefined) => (login ? client.mayDirect(ref.repo, login) : false);
-      const humanInput = async (nodes: InputNode[]): Promise<Input[]> => {
+      /** The human input among `nodes`; with `inThreads`, review comments, each in its thread. */
+      const humanInput = async (nodes: InputNode[], inThreads = false): Promise<Input[]> => {
         const inputs: Input[] = [];
         for (const node of nodes) {
           if (node.viewerDidAuthor || !(await mayDirect(node.author?.login))) continue;
-          const thread = threadOf(node);
+          const thread = inThreads ? threadOf(node) : undefined;
           inputs.push({
             id: String(node.databaseId),
             nodeId: node.id,
@@ -295,9 +296,9 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       const comments = await readComments(subject);
       const read = await readReviews(subject);
       const { reviewComments } = read;
-      // A review with no body of its own around review comments, as GitHub makes for one comment
-      // or a reply in a thread, says nothing beyond its comments.
-      const reviews = read.reviews.filter((review) => review.body.trim() || !review.comments.nodes.length);
+      // A review that only comments and has no body, as GitHub wraps one comment or a reply in a
+      // thread, says nothing beyond its comments. One that approves or requests changes decides.
+      const reviews = read.reviews.filter((review) => review.body.trim() || review.state !== "COMMENTED");
       return {
         kind: subject.__typename === "PullRequest" ? "pr" : "ticket",
         open: subject.state === "OPEN",
@@ -312,8 +313,11 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
             humanEdit: await mayDirect(subject.editor?.login),
           },
           comments: await humanInput(comments),
-          reviews: await humanInput(reviews),
-          reviewComments: await humanInput(reviewComments),
+          reviews: (await humanInput(reviews)).map((input) => {
+            const decision = DECISIONS[reviews.find((r) => String(r.databaseId) === input.id)?.state ?? ""];
+            return decision ? { ...input, decision } : input;
+          }),
+          reviewComments: await humanInput(reviewComments, true),
         },
         replies: [
           ...comments
@@ -328,7 +332,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
               body: node.body,
               createdAt: node.createdAt,
               commentId: node.databaseId,
-              thread: threadOf(node) ?? node.databaseId,
+              thread: threadOf(node),
             })),
         ],
         readAt: date,
@@ -691,10 +695,16 @@ type InputNode = {
   /** A review comment that replies in a thread: the thread's first comment. */
   replyTo?: { databaseId: number } | null;
 };
-type ReviewNode = InputNode & { comments: Page<InputNode> };
+type ReviewNode = InputNode & { state: string; comments: Page<InputNode> };
 
-/** A review comment's thread, by its first comment's ID; undefined for the first comment, or a comment that isn't one. */
-const threadOf = (node: InputNode): number | undefined => node.replyTo?.databaseId;
+/** What a review's state decides, as the input list names it. */
+const DECISIONS: Partial<Record<string, NonNullable<Input["decision"]>>> = {
+  APPROVED: "approved",
+  CHANGES_REQUESTED: "changes requested",
+};
+
+/** A review comment's thread, by its first comment's ID: the one it replies to, or its own. */
+const threadOf = (node: InputNode): number => node.replyTo?.databaseId ?? node.databaseId;
 
 /** A comment's REST path: a review comment's when it is in a review `thread`. */
 const commentPath = (repo: TargetRepo, id: number, thread?: number): string =>
@@ -794,7 +804,7 @@ const PAGE = "pageInfo { hasNextPage endCursor }";
 const INPUT = "id databaseId url body createdAt updatedAt viewerDidAuthor author { login }";
 const COMMENTS = `${PAGE} nodes { ${INPUT} }`;
 const REVIEW_COMMENT = `${INPUT} replyTo { databaseId }`;
-const REVIEWS = `${PAGE} nodes { ${INPUT} comments(first: 100) { ${PAGE} nodes { ${REVIEW_COMMENT} } } }`;
+const REVIEWS = `${PAGE} nodes { ${INPUT} state comments(first: 100) { ${PAGE} nodes { ${REVIEW_COMMENT} } } }`;
 const SUBJECT = "id url state labels(first: 100) { nodes { name } } lastEditedAt editor { login }";
 
 const SUBJECT_QUERY = `query AsfSubject($owner: String!, $name: String!, $number: Int!) {

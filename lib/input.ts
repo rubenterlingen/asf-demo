@@ -10,6 +10,8 @@ export type Input = {
   updatedAt: string;
   /** A review comment's thread, by the ID of the thread's first comment. */
   thread?: number;
+  /** What a review decided, when it approved or requested changes. */
+  decision?: "approved" | "changes requested";
 };
 
 /** All human input on a subject as it is now. */
@@ -29,6 +31,7 @@ export type Change = {
   kind: "body" | (typeof KIND_NAMES)[keyof typeof KIND_NAMES];
   state: "new" | "edited";
   where: string;
+  decision?: Input["decision"];
 };
 
 /** A piece of human input, the body edit included, under a key that is the same in every snapshot. */
@@ -41,6 +44,7 @@ type Item = {
   createdAt: string | null;
   updatedAt: string;
   thread?: number;
+  decision?: Input["decision"];
 };
 
 function items(now: Snapshot): Item[] {
@@ -73,6 +77,7 @@ export function changesSince(handled: number | undefined, now: Snapshot): Change
     kind: item.kind,
     state: item.createdAt !== null && since(item.createdAt) ? "new" : "edited",
     where: item.url,
+    ...(item.decision ? { decision: item.decision } : {}),
   }));
 }
 
@@ -101,5 +106,7 @@ export function hasNewInput(seen: Snapshot, now: Snapshot): boolean {
 /** The changes as a Markdown list, for a task's prompt. */
 export function renderChanges(changes: Change[]): string {
   if (!changes.length) return "None.";
-  return changes.map((c) => `- ${c.state} ${c.kind}: ${c.where}`).join("\n");
+  return changes
+    .map((c) => `- ${c.state} ${c.kind}${c.decision ? ` (${c.decision})` : ""}: ${c.where}`)
+    .join("\n");
 }

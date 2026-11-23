@@ -4,7 +4,11 @@ import {
   hasAnyAttemptReplied,
   hasReplied,
   isYoungUnclaimed,
+  parseRef,
+  refOf,
+  sameRef,
   workingComments,
+  type CommentRef,
   type History,
   type WorkingComment,
 } from "./reply.ts";
@@ -21,7 +25,7 @@ export type TaskRun = {
   attempt: number;
   task: TaskName;
   try: number;
-  workingComment?: number;
+  workingComment?: CommentRef;
   unread?: true;
 };
 
@@ -29,7 +33,7 @@ export type TaskRun = {
  * A run the router has started that no one has named yet: all there is of it is its young
  * unclaimed working comment, which its tag says is `task`'s, posted at `since` by GitHub's clock.
  */
-export type StartingRun = { starting: true; task: TaskName; workingComment: number; since: string };
+export type StartingRun = { starting: true; task: TaskName; workingComment: CommentRef; since: string };
 
 /** A run at work on a subject: one Actions has named, or one that is starting. */
 export type RunAtWork = TaskRun | StartingRun;
@@ -75,11 +79,12 @@ export const isLater = (a: { id: number; attempt: number }, b: { id: number; att
 /** The concurrency group a task runs in; a task the table doesn't know runs on its own. */
 export const groupOf = (task: string): string => (isTask(task) ? TASKS[task].group : task);
 
-/** The working comment a task run's run-name names, as its last part: ` · comment <id>`. */
-export function workingCommentOf(title: string): number | undefined {
-  const id = Number(/ · comment (\d+)$/.exec(title)?.[1]);
-  return id || undefined;
-}
+/** The working comment a task run's run-name names, as its last part: ` · comment <ref>`. */
+export const workingCommentOf = (title: string): CommentRef | undefined =>
+  parseRef(/ · comment (\S+)$/.exec(title)?.[1] ?? "");
+
+/** A task's name from a run's workflow file's `path`. */
+const taskOfPath = (path?: string): string | undefined => /([\w-]+)\.yml$/.exec(path ?? "")?.[1];
 
 /**
  * A run as the Actions API shows it, as a task run: its task, try and working comment come from
@@ -88,8 +93,8 @@ export function workingCommentOf(title: string): number | undefined {
  * in it is a first try. Undefined when it isn't a run of a task, or isn't on `where`, when given.
  *
  * Right after its start, GitHub can title a run with its workflow's name, not yet its run-name.
- * With `claimed`, the working comment on `where` that the run owns, such a run is on `where`, and
- * its task is the one the comment's tag names when its `path` doesn't say.
+ * With `claimed`, the working comment on `where` that the run owns, such a run is a first try on
+ * `where`, of the task its `path` names, or else the comment's tag.
  */
 function taskRunOf(
   run: { id: number; attempt: number; title: string; path?: string },
@@ -97,15 +102,18 @@ function taskRunOf(
   claimed?: WorkingComment,
 ): TaskRun | undefined {
   const [named, on, tryPart] = run.title.split(" · ");
-  const untitled = on === undefined && claimed !== undefined;
-  if (where !== undefined && on !== where && !untitled) return undefined;
-  const task = [
-    untitled ? undefined : named,
-    /([\w-]+)\.yml$/.exec(run.path ?? "")?.[1],
-    untitled ? (claimed.task ?? undefined) : undefined,
-  ].find((name): name is TaskName => name !== undefined && isTask(name));
+  if (on === undefined && claimed) {
+    const task = [taskOfPath(run.path), claimed.task].find(
+      (name): name is TaskName => name != null && isTask(name),
+    );
+    return task && { id: run.id, attempt: run.attempt, task, try: 1, workingComment: refOf(claimed) };
+  }
+  if (where !== undefined && on !== where) return undefined;
+  const task = [named, taskOfPath(run.path)].find(
+    (name): name is TaskName => name !== undefined && isTask(name),
+  );
   if (!task) return undefined;
-  const comment = untitled ? claimed.commentId : workingCommentOf(run.title);
+  const comment = workingCommentOf(run.title);
   return {
     id: run.id,
     attempt: run.attempt,
@@ -145,8 +153,8 @@ export async function runsAtWork(asf: Asf, subject: SubjectRef, view: SubjectVie
   for (const comment of comments) {
     const { task } = comment;
     if (!isYoungUnclaimed(comment, view.readAt) || !task || !isTask(task)) continue;
-    if (runs.some((run) => run.workingComment === comment.commentId)) continue;
-    runs.push({ starting: true, task, workingComment: comment.commentId, since: comment.createdAt });
+    if (runs.some((run) => sameRef(run.workingComment, refOf(comment)))) continue;
+    runs.push({ starting: true, task, workingComment: refOf(comment), since: comment.createdAt });
   }
   return runs;
 }
@@ -177,6 +185,6 @@ async function ownerAtWork(
       return undefined;
     }
     console.error(`Run ${String(id)} on ${where} is unknown, so it counts as a ${task} at work:`, error);
-    return { id, attempt: 1, task, try: 1, workingComment: comment.commentId, unread: true };
+    return { id, attempt: 1, task, try: 1, workingComment: refOf(comment), unread: true };
   }
 }

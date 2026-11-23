@@ -982,6 +982,7 @@ class GraphView {
 
   review = (r: Review) => ({
     ...this.input(r),
+    state: r.state ?? "COMMENTED",
     comments: this.page(r.comments, undefined, this.reviewComment),
   });
 

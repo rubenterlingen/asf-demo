@@ -10,9 +10,13 @@ import {
   handledBefore,
   hasDone,
   PAUSE_TAG,
+  refOf,
+  refText,
+  sameRef,
   UNCLAIMED,
   workingBody,
   workingComments,
+  type CommentRef,
   type WorkingComment,
 } from "./reply.ts";
 import { ROUTES } from "./routes.ts";
@@ -268,7 +272,7 @@ async function cancel(router: RouterContext, run: RunAtWork, known: Set<number>)
   const id = await findRun(router, `${run.task}.yml`, run.workingComment, run.since, known, [0]);
   if (id !== undefined) return asf.gh.cancelRun(asf.repo, id);
   console.error(
-    `The starting ${run.task} run with working comment ${String(run.workingComment)} wasn't found to cancel: it runs on.`,
+    `The starting ${run.task} run with working comment ${refText(run.workingComment)} wasn't found to cancel: it runs on.`,
   );
 }
 
@@ -280,7 +284,7 @@ type AtWork = { view: SubjectView; active: RunAtWork[]; running: RunAtWork[]; ho
 
 /** Whether `run` owns working comment `comment`, or was handed it as it started. */
 const owns = (run: RunAtWork, comment: WorkingComment): boolean =>
-  comment.commentId === run.workingComment || (!isStarting(run) && isOwnedBy(comment.run, run.id));
+  sameRef(refOf(comment), run.workingComment) || (!isStarting(run) && isOwnedBy(comment.run, run.id));
 
 /** The line for a route that lost its lock before it acted: it stops there. */
 const lostLock = (subject: SubjectRef, task: TaskName): string =>
@@ -327,6 +331,7 @@ async function start(
     kept && keeps
       ? kept.commentId
       : await target.createComment(subject, workingBody(text, UNCLAIMED, { task }), place);
+  const ref = { id: commentId, review: place !== undefined };
   const file = `${task}.yml`;
   if (!(await hold.confirm())) {
     if (!keeps) await target.deleteComment(subject.repo, commentId, place).catch(() => undefined);
@@ -344,7 +349,7 @@ async function start(
       repo: repoPath(subject.repo),
       number: String(subject.number),
       try: String(event.try),
-      "working-comment": String(commentId),
+      "working-comment": refText(ref),
     });
   } catch (error) {
     if (!keeps) await target.deleteComment(subject.repo, commentId, place).catch(() => undefined);
@@ -354,10 +359,10 @@ async function start(
   const known = new Set(named(active).map((r) => r.id));
   // These looks run under the subject's lock, so the next event waits for them: their delays
   // bound that to about 8 s.
-  const runId = started.runId ?? (await findRun(router, file, commentId, started.at, known));
+  const runId = started.runId ?? (await findRun(router, file, ref, started.at, known));
   if (runId === undefined) {
     console.error(
-      `The run of ${file} with working comment ${String(commentId)} wasn't found: the comment stays unclaimed.`,
+      `The run of ${file} with working comment ${refText(ref)} wasn't found: the comment stays unclaimed.`,
     );
   } else {
     // A failed claim leaves the comment to its earlier owner's end, or to the sweep.
@@ -395,7 +400,7 @@ function threadFor(task: TaskName, event: Event, view: SubjectView): number | un
 const FIND_RUN_DELAYS_MS = [0, 500, 1000, 2000, 4000];
 
 /**
- * The run of `file` started at `at` (GitHub's clock) for `commentId`, which its run-name carries,
+ * The run of `file` started at `at` (GitHub's clock) for working comment `comment`, which its run-name carries,
  * when the run's start didn't say its ID: the newest such run other than those already `known`,
  * looked for after each of `delays`.
  * Undefined when it isn't found, also when the listing fails: the run has started either way.
@@ -403,7 +408,7 @@ const FIND_RUN_DELAYS_MS = [0, 500, 1000, 2000, 4000];
 async function findRun(
   router: RouterContext,
   file: string,
-  commentId: number,
+  comment: CommentRef,
   at: string,
   known: Set<number>,
   delays = FIND_RUN_DELAYS_MS,
@@ -420,7 +425,7 @@ async function findRun(
       return undefined;
     }
     const ids = runs
-      .filter((r) => workingCommentOf(r.title) === commentId && !known.has(r.id))
+      .filter((r) => sameRef(workingCommentOf(r.title), comment) && !known.has(r.id))
       .map((r) => r.id);
     if (ids.length) return Math.max(...ids);
   }

@@ -110,7 +110,7 @@ export class Conversation {
         workflow: task,
         runId: String(run.id),
         try: tryNumber,
-        workingComment: Number(run.inputs["working-comment"]) || undefined,
+        workingComment: run.inputs["working-comment"],
         claude: agents[task]?.shift() ?? {},
       });
       await job.begin();

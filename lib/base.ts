@@ -16,7 +16,10 @@ import {
   isYoungUnclaimed,
   UNCLAIMED,
   workingBody,
+  refOf,
+  sameRef,
   workingComments,
+  type CommentRef,
   type WorkingComment,
   type Mark,
 } from "./reply.ts";
@@ -58,7 +61,7 @@ export type Run = {
   /** Which try of the task this run is: 1, or more when the cleanup of a failed run started it. */
   try: number;
   /** The working comment the router posted or handed over for this run; none for a run started by hand. */
-  workingComment?: number;
+  workingComment?: CommentRef;
 };
 
 /** The run attempt's name, as its tags carry it. */
@@ -125,7 +128,7 @@ export async function begin(
   // The router posted the working comment as it started the run, and the subject as first read
   // shows it. A run started by hand posts its own, and so does a re-run by hand whose first
   // attempt's end deleted the one it was handed; without one the run still works.
-  const handed = workingComments(view).find((c) => c.commentId === run.workingComment);
+  const handed = workingComments(view).find((c) => sameRef(refOf(c), run.workingComment));
   state.workingCommentId = handed?.commentId;
   if (handed?.thread !== undefined) state.workingCommentThread = handed.thread;
   if (state.workingCommentId === undefined) {
@@ -206,6 +209,10 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   const readRuns = (view?: SubjectView): Promise<RunAtWork[]> =>
     view ? runsAtWork(options.asf, run.subject, view) : activeRuns(options.asf, run.subject);
   const { workingCommentId, workingCommentThread } = state;
+  const ownRef =
+    workingCommentId === undefined
+      ? undefined
+      : { id: workingCommentId, review: workingCommentThread !== undefined };
 
   /**
    * Under the subject's lock, so the router can't hand a working comment to a new run between the
@@ -240,14 +247,14 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
     const comments = view ? workingComments(view) : [];
     // The run deletes its own while it owns it, also unclaimed; without the subject it deletes it
     // all the same: a gap beats a comment left behind.
-    const own = comments.find((c) => c.commentId === workingCommentId);
+    const own = comments.find((c) => sameRef(refOf(c), ownRef));
     const owned = !view || (own !== undefined && (isOwnedBy(own.run, run.runId) || own.run === UNCLAIMED));
     if (workingCommentId !== undefined && owned && !keeps) {
       await attempt(() => gh.deleteComment(run.subject.repo, workingCommentId, workingCommentThread));
     }
     if (view && active) {
       for (const leftover of comments) {
-        if (leftover.commentId !== workingCommentId && isOver(leftover, view, active)) {
+        if (!sameRef(refOf(leftover), ownRef) && isOver(leftover, view, active)) {
           await attempt(() => gh.deleteComment(run.subject.repo, leftover.commentId, leftover.thread));
         }
       }
@@ -265,7 +272,7 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
     if (owner === undefined) {
       return (
         !isYoungUnclaimed(comment, view.readAt) &&
-        !active.some((other) => other.workingComment === comment.commentId)
+        !active.some((other) => sameRef(other.workingComment, refOf(comment)))
       );
     }
     return owner === run.runId || !named(active).some((other) => other.id === owner);
@@ -407,6 +414,4 @@ export const runTag = (run: Run, state: State, mark: Mark | null): string =>
  * working comment the router handed it, which it hasn't claimed yet.
  */
 const isSelf = (other: RunAtWork, run: Run): boolean =>
-  isStarting(other)
-    ? run.workingComment !== undefined && other.workingComment === run.workingComment
-    : other.id === run.runId;
+  isStarting(other) ? sameRef(other.workingComment, run.workingComment) : other.id === run.runId;

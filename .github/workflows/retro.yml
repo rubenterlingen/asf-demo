@@ -19,7 +19,7 @@ on:
         required: false
         default: "1"
       working-comment:
-        description: The ID of the working comment the router posted for the run; empty when started by hand.
+        description: The working comment the router posted for the run, by its ID, after `r` for a reply in a review thread; empty when started by hand.
         required: false
         default: ""
 
