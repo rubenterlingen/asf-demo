@@ -18,6 +18,10 @@ _Avoid_: the bot
 The repository whose tickets ASF works on. ASF itself runs elsewhere.
 _Avoid_: client repo, host repo
 
+**Agent file**:
+Any file an agent reads: a task prompt, a skill, `AGENTS.md`, `CLAUDE.md`, or a doc one of them points to. Every change to one is written with the `writing-for-agents` skill.
+_Avoid_: prompt file, agent docs
+
 **Agent token**:
 The token a run's agent works with on the target repo: only its task's permissions, never a push. The agent commits; the run's end pushes the run's own branch.
 _Avoid_: GH token, installation token (that is the App's full token, which only a run's begin and end hold)
