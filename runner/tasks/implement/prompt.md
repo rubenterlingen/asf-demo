@@ -4,9 +4,9 @@ Human input no run has handled yet:
 
 {{CHANGES}}
 
-Input that comes in during the build gets its answer from the comment response after this run.
+The input listed above is what this run builds, so the PR handles it: a question in it that the build doesn't answer goes in the PR body. Input that comes in during the build gets its answer from the comment response after this run.
 
-Your reply ends the run: post it after every other change, and end it with `{{REPLY_TAG}}`. It's required, because it tells the humans the run is over. The run's one reply is step 6's PR line, and only that line.
+Your reply ends the run: post it after every other change, and end it with `{{REPLY_TAG}}`. It's required, because it tells the humans the run is over. The run's one reply is step 6's.
 
 1. Read the ticket: `gh issue view {{NUMBER}} --json title,body,labels,comments`.
 2. Look for an open PR from this branch: `gh pr list --head agent/{{NUMBER}} --state open --json number,url`. With one, read its comments and reviews: `gh pr view <number> --comments` and `gh api repos/{{REPO}}/pulls/<number>/comments`. Every piece of human input there that no later commit or reply has dealt with is part of what you build, beside the plan.

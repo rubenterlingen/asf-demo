@@ -34,7 +34,7 @@ inputs:
     description: The Copilot model, for agent `copilot`; empty means `auto`, Copilot's own pick.
     default: ""
   effort:
-    description: "How hard the agent thinks: `low`, `medium` or `high`; empty or anything else means `medium`."
+    description: How hard the agent thinks, from `vars.ASF_EFFORT`; see the README.
     default: ""
   copilot-github-token:
     description: A fine-grained token with Copilot Requests, for agent `copilot`.

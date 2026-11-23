@@ -704,11 +704,14 @@ test("implement runs its own prompt on a ticket, with 5 iterations, as a task th
   );
   assert.match(
     prompt,
-    /`gh issue comment 7 --body "I opened #<number>\."`, or `"I updated #<number>\."`/,
-    "implement's reply is the PR line",
+    /\n6\. Reply on the ticket with the PR line alone: `gh issue comment 7 --body "I opened #<number>\."`, or `"I updated #<number>\."`/,
+    "implement's reply is the PR line, and answers no questions",
+  );
+  assert.match(
+    prompt,
+    /The input listed above is what this run builds, so the PR handles it: a question in it that the build doesn't answer goes in the PR body\./,
   );
   assert.match(prompt, /Input that comes in during the build gets its answer from the comment response/);
-  assert.doesNotMatch(prompt, /Answer only/, "implement's reply answers no questions");
   assert.doesNotMatch(prompt, /planned|needs-human/, "implement builds the ticket in whatever state it is");
   assert.doesNotMatch(prompt, /\{\{/);
 });
@@ -757,16 +760,13 @@ test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptib
   assert.match(prompt, /--remove-label agent:plan --add-label planned/);
   assert.match(
     prompt,
-    /`gh issue edit 7 --remove-label agent:plan --remove-label agent:implement`, then `gh issue edit 7 --add-label agent:implement`/,
-    "a go hands off as comment response does: adding the label starts implement",
+    /`gh issue edit 7 --remove-label agent:implement`, then `gh issue edit 7 --add-label agent:implement`/,
+    "a go hands off as comment response does: adding the label starts implement, even when it was on",
   );
+  // Step 8 replies by step 6's decision, one case each, in this order.
   assert.match(
     prompt,
-    /`gh issue comment 7 --body "I wrote the plan in the ticket body, and I'm starting the implementation\."`/,
-  );
-  assert.match(
-    prompt,
-    /`gh issue comment 7 --body "I wrote the plan in the ticket body\. Say go when you want me to build it\."`/,
+    /\n {3}- A go: `gh issue comment 7 --body "I wrote the plan in the ticket body, and I'm starting the implementation\."`\.\n {3}- Unsure: "I wrote the plan in the ticket body\." and one short question, as the `grilling` skill writes one, on whether to build it now: `gh issue comment 7 --body-file <file>`\.\n {3}- Not a go: `gh issue comment 7 --body "I wrote the plan in the ticket body\. Say go when you want me to build it\."`\.\n/,
   );
   assert.match(
     prompt,
