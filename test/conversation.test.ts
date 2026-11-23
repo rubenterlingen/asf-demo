@@ -1,6 +1,7 @@
 // What a person sees on a ticket or PR in the main scenarios, end to end: the page after each
 // thing that happens, compared with the snapshots in test/snapshots/. `npm run test:snapshots`
 // rewrites them after a deliberate change.
+import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { BOT_LOGIN } from "./support/fake-github.ts";
 import { Conversation, matchSnapshot } from "./support/conversation.ts";
@@ -202,6 +203,23 @@ test("a retry that can't be sent ends in the fallback reply", async () => {
   await talk.settle({ implement: [fails] });
 
   matchSnapshot("dropped-retry", talk.timeline);
+});
+
+test("a reply in a review thread is answered in that thread, with nothing more on the PR", async () => {
+  const talk = pr("agent");
+
+  await talk.label("ruben", "agent:review");
+  await talk.settle({
+    review: [reviewed("1 Standards finding.", "**1 · Standards**: `data` says nothing; name it `pages`.")],
+  });
+  const [finding] = world.gh.subject(8).reviews.flatMap((r) => r.comments);
+  assert.ok(finding);
+  await talk.replyInThread("ruben", finding, "Why `pages`?");
+  await talk.settle({
+    "comment-response": [{ threadReply: { to: finding.id, body: "It holds the pages the API returned." } }],
+  });
+
+  matchSnapshot("thread-answered", talk.timeline);
 });
 
 test("after a failed review, try again restarts it", async () => {
