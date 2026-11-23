@@ -19,7 +19,7 @@ The repository whose tickets ASF works on. ASF itself runs elsewhere.
 _Avoid_: client repo, host repo
 
 **Agent file**:
-Any file an agent reads: a task prompt, a skill, `AGENTS.md`, `CLAUDE.md`, or a doc one of them points to. Every change to one is written with the `writing-for-agents` skill.
+Any file written for an agent to read: instructions, rules, skills, prompts, custom agents or commands, for any tool (such as `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `.cursor/rules/`), and the docs they point to. Every change to one is written with the `writing-for-agents` skill.
 _Avoid_: prompt file, agent docs
 
 **Agent token**:

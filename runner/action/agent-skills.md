@@ -21,4 +21,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. The factory'
 
 ### Agent files
 
-An agent file is any file an agent reads: a task prompt, a skill, `AGENTS.md`, `CLAUDE.md`, or a doc one of them points to. Write every change to an agent file with the `writing-for-agents` skill.
+An agent file is any file written for an agent to read: instructions, rules, skills, prompts, custom agents or commands, for any tool (such as `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `.cursor/rules/`), and the docs they point to.
+
+- Follow the repo's own agent files, whichever tool they're written for, as its conventions.
+- Write every change to an agent file with the `writing-for-agents` skill.
