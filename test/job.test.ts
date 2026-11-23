@@ -1675,7 +1675,7 @@ test("each task's agent gets a token with only its own permissions, for gh and f
   const rows: Record<string, Record<string, string>> = {
     smoke: { issues: "write" },
     triage: { issues: "write", pull_requests: "write" },
-    review: { pull_requests: "write", contents: "read" },
+    review: { pull_requests: "write", contents: "read", issues: "read" },
     plan: { contents: "read", issues: "write", pull_requests: "write" },
     implement: { contents: "read", issues: "write", pull_requests: "write" },
     "comment-response": { contents: "read", issues: "write", pull_requests: "write" },

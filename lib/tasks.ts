@@ -106,7 +106,7 @@ export const TASKS = {
     group: "review",
     work: "reviewing this",
     working: "Reviewing…",
-    agentToken: { pull_requests: "write", contents: "read" },
+    agentToken: { pull_requests: "write", contents: "read", issues: "read" },
   },
   smoke: {
     interruptible: false,

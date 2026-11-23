@@ -23,7 +23,7 @@ and git alike, with only its task's permissions (`lib/tasks.ts`, `agentToken`), 
 |---|---|
 | smoke | Issues: write |
 | triage | Issues, Pull requests: write |
-| review | Pull requests: write, Contents: read |
+| review | Pull requests: write, Contents: read, Issues: read (the closed ticket's plan) |
 | plan, implement, comment response, retro | Contents: read, Issues and Pull requests: write |
 
 The agent commits; the run's end pushes the run's branch alone, when it has new commits, after a
