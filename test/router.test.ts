@@ -528,7 +528,7 @@ test("a work task's end takes agent:working off before the comment response it s
   const job = await begin("implement");
   await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "While it runs.").id });
   await finish(job);
-  await finish(await begin("comment-response"));
+  await finish(await begin("comment-response", 7, { reply: "It's in." }));
 
   assert.deepEqual(started(), [
     `implement · ${REPO}#7 · completed`,
@@ -621,7 +621,7 @@ test("new input on an interruptible run keeps its working comment: the new run t
   await first.cancelRun();
   await first.end();
   const afterFirst = world.gh.working(7);
-  const second = await begin("comment-response");
+  const second = await begin("comment-response", 7, { reply: "One and two." });
   const duringSecond = world.gh.working(7);
   await finish(second);
 
@@ -1169,7 +1169,7 @@ test("the chain guard stops a loop of the App's pushes and reviews, until a huma
 test("triage on a PR starts a comment response and a review side by side", async () => {
   const subject = pr("agent");
   await world.route({ number: 8, event: "pull_request", action: "labeled", label: "agent" });
-  const triage = await begin("triage", 8);
+  const triage = await begin("triage", 8, { reply: "I'll answer the open comments and review this PR." });
   // The agent replies, then adds both labels; the cleanup sends input-pending on.
   subject.labels.push("agent:input-pending", "agent:review");
   const review = await world.route({
@@ -1490,7 +1490,7 @@ test("a working comment no run claimed is swept once it's old and no run at work
   const handed = world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working (unclaimed) -->");
   handed.createdAt = "2026-01-01T00:00:00Z";
   world.gh.addRun(8001, "implement", 7).title += ` · comment ${String(handed.id)}`;
-  const job = world.job({ number: 7, task: "plan", interruptible: true });
+  const job = world.job({ number: 7, task: "plan", interruptible: true, claude: { reply: "Planned." } });
   await job.begin();
   // Posted moments before the end reads the subject: a run's start may still claim it.
   const young = world.gh.comment(7, BOT_LOGIN, "Thinking…\n\n<!-- asf-working (unclaimed) -->");

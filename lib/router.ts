@@ -250,9 +250,10 @@ async function routeOnce(
   if (afterClose) {
     if (hasDone(view, task)) return ended(`Ignored: ${where} has had its ${task}.`);
     if (active.some((run) => run.task === task)) return ended(`Ignored: a ${task} is at work on ${where}.`);
-    const signals = await afterClose.gate(target, router.trackers, event.subject);
-    if (!signals.length) return ended(`Ignored: nothing went wrong on ${where}, so it gets no ${task}.`);
-    return start(task, event, router, at, ` (${signals.join(", ")})`);
+    const gate = await afterClose.gate(target, router.trackers, event.subject);
+    if ("ignored" in gate) return ended(`Ignored: ${gate.ignored}`);
+    if (!gate.signals.length) return ended(`Ignored: nothing went wrong on ${where}, so it gets no ${task}.`);
+    return start(task, event, router, at, ` (${gate.signals.join(", ")})`);
   }
   // A review at work goes on: only a push replaces it. So taking agent:review off and on again
   // restarts only a review that isn't at work, however late the label lands.

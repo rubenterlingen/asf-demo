@@ -12,5 +12,8 @@ export const INPUT_PENDING = "agent:input-pending";
 /** On a PR, closed or open: it gets a retro when it closes, whatever went wrong or didn't. */
 export const RETRO = "agent:retro";
 
+/** On a PR, or a ticket it closes: a check's throwaway, which gets no retro when it closes. */
+export const THROWAWAY = "throwaway";
+
 /** On a retro ticket, beside `agent`: a retro's proposal. */
 export const RETRO_TICKET = "retro";

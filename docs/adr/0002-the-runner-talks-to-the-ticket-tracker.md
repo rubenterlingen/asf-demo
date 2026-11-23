@@ -9,7 +9,7 @@ A target repo's tickets may live in GitHub Issues or in Jira (#87), so the facto
 
 ## Consequences
 
-- A run's reply lands when its End runs, seconds after the agent stops, rather than while it works. End posts the outbox before anything else, whatever the run's result, so a reply still stands when the run fails after it; an outbox End can't read fails the run, and none of it is posted.
+- A run's reply lands when its End runs, seconds after the agent stops, rather than while it works. End posts the outbox before anything else, whatever the run's result, so a reply still stands when the run fails after it; an outbox End can't read fails the run, and none of it is posted, as does one without the reply the task's prompt asks for, from a run that signalled completion (`mustReply` in `lib/tasks.ts`).
 - End posts in the order the prompts used to: the body, the label changes, then the replies, as a reply ends the run; triage's reply goes before its labels, as a label starts the next task (`repliesFirst` in `lib/tasks.ts`).
 - On GitHub a PR's comments and labels are its issue's, so End posts on a PR through the GitHub Issues tracker too, and a reply in a review thread through the git host.
 - One write stays with the agent: the review posts its own review, with Pull requests: write, as it retries without inline comments when the git host rejects one.

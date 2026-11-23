@@ -3,7 +3,7 @@
 // before the agent starts is in lib/prepare.ts.
 import type { GitHub, Permissions } from "./github.ts";
 import type { Mark } from "./reply.ts";
-import { RETRO_BRANCH, retroGate } from "./retro.ts";
+import { RETRO_BRANCH, retroGate, type Gate } from "./retro.ts";
 import type { SubjectRef } from "./subject.ts";
 import type { Trackers } from "./trackers.ts";
 
@@ -22,6 +22,12 @@ export type TaskInfo = {
   takesInput?: false;
   /** Triage: its reply can hand the input on to a comment response, which its end then starts. */
   handsOff?: true;
+  /**
+   * The prompt asks the agent for a reply in its outbox: a run that signals completion without
+   * one hasn't done its work, and fails, so the cleanup's "I've finished …" never hides it.
+   * Implement's reply is optional, as End posts its PR line, and review posts its own review.
+   */
+  mustReply?: true;
   /**
    * Triage: End posts its reply before its labels, as a label starts the next task. Every other
    * task's reply ends its run, after its other changes.
@@ -46,14 +52,14 @@ export type TaskInfo = {
   /**
    * A task that looks back on a PR after it closed: any PR, whoever closed it, and one run per PR
    * that didn't fail, which the chain guard and needs-human never hold back. `gate` says what went
-   * wrong on the PR; when nothing did, the task doesn't start. A failed run tries again up to the
-   * chain guard's limit of tries, whatever the PR's chain count. The task works on its own branch,
-   * `<branchPrefix><number>`, from the default branch, and a PR from any branch under the prefix
-   * gets no run of it.
+   * wrong on the PR, or why the PR gets no run at all; when nothing did, the task doesn't start. A
+   * failed run tries again up to the chain guard's limit of tries, whatever the PR's chain count.
+   * The task works on its own branch, `<branchPrefix><number>`, from the default branch, and a PR
+   * from any branch under the prefix gets no run of it.
    */
   afterClose?: {
     branchPrefix: string;
-    gate: (gh: GitHub, trackers: Trackers, subject: SubjectRef) => Promise<string[]>;
+    gate: (gh: GitHub, trackers: Trackers, subject: SubjectRef) => Promise<Gate>;
   };
   /** The prompt shows the subject's conversation (lib/conversation.ts) as `{{CONVERSATION}}`. */
   conversation?: true;
@@ -93,6 +99,7 @@ export const TASKS = {
     interruptible: true,
     conversation: true,
     group: "respond",
+    mustReply: true,
     work: "answering you",
     working: "Thinking…",
     agentToken: READS,
@@ -104,6 +111,7 @@ export const TASKS = {
     repliesFirst: true,
     labelsUnless: ["agent:plan", "agent:implement"],
     group: "respond",
+    mustReply: true,
     work: "triaging this",
     working: "Thinking…",
     agentToken: { pull_requests: "read" },
@@ -112,6 +120,7 @@ export const TASKS = {
     interruptible: true,
     conversation: true,
     group: "work",
+    mustReply: true,
     work: "planning this",
     working: "Thinking…",
     agentToken: { contents: "read" },
@@ -128,6 +137,7 @@ export const TASKS = {
   smoke: {
     interruptible: false,
     group: "work",
+    mustReply: true,
     work: "the smoke test",
     working: "Thinking…",
     chainGuard: false,
@@ -138,6 +148,7 @@ export const TASKS = {
     interruptible: false,
     takesInput: false,
     group: "retro",
+    mustReply: true,
     work: "looking back at this PR",
     working: "Thinking…",
     tryAgain: "Add `agent:retro` to try again.",
@@ -168,6 +179,9 @@ export const handsOff = (task: string): boolean => info(task).handsOff ?? false;
 
 /** The labels whose presence makes End skip a task's label changes; none for most tasks. */
 export const labelsUnlessOf = (task: string): readonly string[] => info(task).labelsUnless ?? [];
+
+/** Whether a task's prompt asks for a reply in the outbox, without which its run fails. */
+export const mustReply = (task: string): boolean => info(task).mustReply ?? false;
 
 /** Whether End posts a task's replies before its other changes. */
 export const repliesFirst = (task: string): boolean => info(task).repliesFirst ?? false;

@@ -323,6 +323,30 @@ test("agent:retro by someone who doesn't direct the factory starts nothing", asy
   assert.deepEqual(started(), []);
 });
 
+test("a throwaway PR gets no retro, whatever went wrong on it: agent:retro too", async () => {
+  const pr = humanPr();
+  pr.labels.push("throwaway", "agent:retro");
+  world.gh.addCommit(20, "c2", "FAILURE");
+
+  const exit = await closed();
+
+  assert.equal(exit.code, 0, exit.output);
+  assert.match(exit.output, /Ignored: .*#20 is a throwaway\./);
+  assert.deepEqual(started(), []);
+});
+
+test("a PR that closes a throwaway ticket gets no retro, whatever went wrong on it", async () => {
+  factoryPr();
+  world.gh.subject(7).labels.push("throwaway");
+  world.gh.subject(8).state = "CLOSED";
+
+  const exit = await closed(8);
+
+  assert.equal(exit.code, 0, exit.output);
+  assert.match(exit.output, /Ignored: #7, which .*#8 closes, is a throwaway\./);
+  assert.deepEqual(started(), []);
+});
+
 test("a retro PR never gets a retro, whatever went wrong on it", async () => {
   const pr = world.gh.addSubject(21, "pr", "agent/retro-20");
   pr.labels.push("agent", "agent:review", "agent:retro");
@@ -492,6 +516,7 @@ test("a retro's run collects the PR, the tickets it closes and their runs' logs 
       promptLog: log,
       commit: { file: "AGENTS.md", content: "Mail through lib/mail.ts." },
       pr: "Retro of #8: mail through lib/mail.ts\n\nRetro of #8.",
+      reply: "I'm opening a retro PR.",
     },
   });
 
@@ -709,6 +734,26 @@ test("retro runs its own prompt on the closed PR, under a working comment, and i
     (await world.route({ number: 20, event: "pull_request", action: "labeled", label: "agent:retro" }))
       .output,
     /has had its retro/,
+  );
+});
+
+test("a retro that signals completion without its reply fails, files none of its tickets, and tries again", async () => {
+  humanPr().labels.push("agent:retro");
+  const job = world.job({
+    number: 20,
+    workflow: "retro",
+    claude: { outbox: { "tickets/target/1.md": "Add a check\n\nIt catches this." } },
+  });
+
+  const { end } = await job.all();
+
+  assert.equal(end.code, 1);
+  assert.match(end.output, /retro wrote no reply in \.asf\/replies, which its prompt asks for/);
+  assert.deepEqual(world.gh.replies(20), []);
+  assert.equal(world.gh.subjects.size, 1, "no retro ticket filed");
+  assert.deepEqual(
+    world.gh.workflowRuns.filter((run) => "working-comment" in run.inputs).map((run) => run.inputs.try),
+    ["2"],
   );
 });
 
