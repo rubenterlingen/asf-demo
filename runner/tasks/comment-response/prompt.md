@@ -35,4 +35,4 @@ Each fact about the repo that a reply states rests on files you opened in this r
    - Every other entry: a comment on the {{KIND}}, `gh issue comment {{NUMBER}} --body-file <file>`.
 
    When every entry got its answer in its thread, those answers are the run's replies, and the {{KIND}} gets none. When no entry got a draft, post one line on the {{KIND}} saying what you did.
-5. Print <promise>COMPLETE</promise> on a line of its own.
+5. After your last write, print only <promise>COMPLETE</promise> and stop.

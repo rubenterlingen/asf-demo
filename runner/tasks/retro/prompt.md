@@ -37,4 +37,4 @@ Your reply ends the run: post it on PR #{{NUMBER}} after every other change, and
    This step is done when every factory proposal has its retro ticket, new or with the URL added.
 
 6. Reply on PR #{{NUMBER}} with one line, about this repo only: `gh issue comment {{NUMBER}} --body-file <file>`. Name the retro tickets of step 3 and the PR of step 4, as "I filed #<a>, #<b> and #<c>, and opened #<pr> for #<a> and #<b>.", "I filed #<a>." without a PR, or "I added this to #<a>." for a ticket that was open already; with no proposal for this repo, "Nothing to improve from this PR." This step is done when the reply is posted.
-7. Print <promise>COMPLETE</promise> on a line of its own.
+7. After your last write, print only <promise>COMPLETE</promise> and stop.

@@ -195,9 +195,14 @@ export class World {
     git(seed, "push", "-q", "origin", "main");
   }
 
-  /** The fake agent on PATH, as `claude` and as `copilot`. */
+  /**
+   * The fake agent on PATH, as `claude` and as `copilot`, and a fake `gh`: it echoes its stdin to
+   * stdout, names its arguments on stderr, and exits with 3.
+   */
   private installFakeClaude(): void {
     mkdirSync(this.bin);
+    writeFileSync(join(this.bin, "gh"), `#!/bin/sh\ncat\necho "gh got: $*" >&2\nexit 3\n`);
+    chmodSync(join(this.bin, "gh"), 0o755);
     for (const name of ["claude", "copilot"]) {
       const bin = join(this.bin, name);
       writeFileSync(
