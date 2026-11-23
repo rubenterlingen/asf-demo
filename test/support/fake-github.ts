@@ -140,6 +140,12 @@ export type WorkflowRun = {
 
 export class FakeGitHub {
   readonly subjects = new Map<number, Subject>();
+  private factoryFake: FakeGitHub | undefined;
+  /** asf-demo's tickets, beside the target repo's: where a retro's factory tickets go. */
+  get factory(): FakeGitHub {
+    this.factoryFake ??= new FakeGitHub(ASF_REPO);
+    return this.factoryFake;
+  }
   /** Roles per login, as GitHub's collaborator permission endpoint reports them. */
   readonly roles = new Map<string, string>();
   /** Author associations per login, as GraphQL's authorAssociation reports them: NONE by default. */
@@ -589,6 +595,14 @@ export class FakeGitHub {
     let match: RegExpExecArray | null;
 
     if (method === "POST" && path === "/graphql") return { status: 200, body: this.graphql(body, viewer) };
+    // asf-demo's own tickets, where a retro files the factory's: a fake of their own.
+    if (
+      this.repo !== ASF_REPO &&
+      path.startsWith(`/repos/${ASF_REPO}/`) &&
+      !path.startsWith(`/repos/${ASF_REPO}/actions/`)
+    ) {
+      return this.factory.route(method, rawPath, token, body, query, version);
+    }
     if (method === "DELETE" && path === "/installation/token") {
       this.tokens.set(token, false);
       return { status: 204 };
@@ -816,19 +830,32 @@ export class FakeGitHub {
       return { status: 201, body: issue(subject) };
     }
     if (at("/issues") && method === "GET") {
-      // Newest first, updated at or after `since`, PRs too, as GitHub lists them.
+      // Newest first, updated at or after `since`, PRs too, as GitHub lists them: open ones by
+      // default, and only those with every label of `labels`.
       const since = Date.parse(query.get("since") ?? "") || 0;
+      const state = query.get("state") ?? "open";
+      const labels = query.get("labels")?.split(",") ?? [];
       const subjects = [...this.subjects.values()]
         .filter((s) => Date.parse(s.closedAt ?? s.createdAt) >= since || Date.parse(s.createdAt) >= since)
+        .filter((s) => state === "all" || (state === "open") === (s.state === "OPEN"))
+        .filter((s) => labels.every((label) => s.labels.includes(label)))
         .reverse();
       return { status: 200, body: subjects.map(issue) };
     }
     if ((match = at("/issues/(\\d+)")) && method === "PATCH") {
       const subject = this.subjects.get(Number(match[1]));
       if (!subject) return { status: 404, body: {} };
-      const patch = body as { state?: string; state_reason?: string };
-      if (patch.state === "closed") this.close(subject.number, patch.state_reason);
-      this.writes.push(`close ${String(subject.number)}`);
+      const patch = body as { state?: string; state_reason?: string; body?: string };
+      if (patch.body !== undefined) {
+        subject.body = patch.body;
+        subject.lastEditedAt = this.now();
+        subject.editor = viewer;
+        this.writes.push(`edit body ${String(subject.number)}`);
+      }
+      if (patch.state === "closed") {
+        this.close(subject.number, patch.state_reason);
+        this.writes.push(`close ${String(subject.number)}`);
+      }
       return { status: 200, body: issue(subject) };
     }
     if ((match = at("/issues/(\\d+)/events")) && method === "GET") {
@@ -854,7 +881,13 @@ export class FakeGitHub {
     }
     if (at("/pulls") && method === "GET") {
       const [, ref] = /^[^:]+:(.+)$/.exec(query.get("head") ?? "") ?? [];
-      const pulls = [...this.subjects.values()].filter((s) => s.kind === "pr" && s.headRef === ref);
+      const state = query.get("state") ?? "open";
+      const pulls = [...this.subjects.values()].filter(
+        (s) =>
+          s.kind === "pr" &&
+          (ref === undefined || s.headRef === ref) &&
+          (state === "all" || (state === "open") === (s.state === "OPEN")),
+      );
       return { status: 200, body: pulls.map(pull) };
     }
     if ((match = at("/pulls/(\\d+)"))) {
@@ -1098,6 +1131,26 @@ export class FakeGitHub {
         const tickets = subject.closes.flatMap((n) => this.subjects.get(n) ?? []);
         return { data: { repository: { pullRequest: view.retro(subject, tickets) } } };
       }
+      case "AsfTicketHistory": {
+        const subject = this.subjects.get(variables.number as number);
+        return {
+          data: { repository: { issue: subject?.kind === "ticket" ? view.ticketHistory(subject) : null } },
+        };
+      }
+      case "AsfClosing": {
+        const subject = this.subjects.get(variables.number as number);
+        const closes = subject?.kind === "pr" ? subject.closes : [];
+        return {
+          data: {
+            repository: {
+              pullRequest:
+                subject?.kind === "pr"
+                  ? { closingIssuesReferences: { nodes: closes.map((number) => ({ number })) } }
+                  : null,
+            },
+          },
+        };
+      }
       case "AsfMoreRetroComments": {
         const subject = [...this.subjects.values()].find((s) => s.nodeId === variables.id);
         return {
@@ -1281,21 +1334,24 @@ class GraphView {
           },
         })),
       },
-      closingIssuesReferences: nodes(
-        tickets.map((t) => ({
-          id: t.nodeId,
-          number: t.number,
-          title: t.title,
-          body: t.body,
-          author: { login: t.author },
-          authorAssociation: this.associations.get(t.author) ?? "NONE",
-          url: t.url,
-          lastEditedAt: t.lastEditedAt,
-          labels: nodes(t.labels.map((name) => ({ name }))),
-          comments: this.page(t.comments, undefined, this.entry),
-          timelineItems: nodes(t.labelHistory.map(labelItem)),
-        })),
-      ),
+      closingIssuesReferences: nodes(tickets.map((t) => ({ number: t.number }))),
+    };
+  }
+
+  /** A ticket as a retro reads it from the ticket tracker. */
+  ticketHistory(t: Subject) {
+    const nodes = (items: unknown[]) => this.page(items, undefined, (item) => item);
+    return {
+      id: t.nodeId,
+      title: t.title,
+      body: t.body,
+      author: { login: t.author },
+      authorAssociation: this.associations.get(t.author) ?? "NONE",
+      url: t.url,
+      lastEditedAt: t.lastEditedAt,
+      labels: nodes(t.labels.map((name) => ({ name }))),
+      comments: this.page(t.comments, undefined, this.entry),
+      timelineItems: nodes(t.labelHistory.map(labelItem)),
     };
   }
 

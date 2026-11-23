@@ -2,7 +2,6 @@
 // identity and the agent's credentials, and the skills and instructions in the home folder (never
 // in the checkout). After the agent, End pushes the run's branch from that checkout.
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
 import { appendFile, cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -84,7 +83,7 @@ export async function prepare(workspace: Workspace): Promise<{ branch: string }>
   const url = cloneUrl(workspace.serverUrl, workspace.subject);
   // Blobless rather than shallow: the agent needs history, as implement's review against origin/main does.
   await git(workspace.home, "clone", "-q", "--filter=blob:none", url, workspace.checkout);
-  // .asf/ holds what the agent hands End, as the PR's title and body: never a commit's.
+  // .asf/ is the agent's outbox (lib/outbox.ts): never a commit's.
   await appendFile(join(workspace.checkout, ".git/info/exclude"), ".sandcastle/\n.asf/\n");
 
   const branch = branchFor(workspace);
@@ -142,16 +141,4 @@ export async function pushBranch(push: Push): Promise<boolean> {
   if (fresh === "0") return false;
   await git("push", "--no-verify", "-q", cloneUrl(push.serverUrl, push.subject), `${ref}:${ref}`);
   return true;
-}
-
-/**
- * The PR the agent wrote to `.asf/pr.md` in the checkout: its first line is the title, the rest
- * the body. Undefined when there is none, or its title is empty.
- */
-export async function readPrFile(checkout: string): Promise<{ title: string; body: string } | undefined> {
-  const file = join(checkout, ".asf/pr.md");
-  if (!existsSync(file)) return undefined;
-  const [first = "", ...rest] = (await readFile(file, "utf8")).split("\n");
-  const title = first.replace(/^#+\s*/, "").trim();
-  return title ? { title, body: rest.join("\n").trim() } : undefined;
 }

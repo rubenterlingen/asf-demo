@@ -1,30 +1,11 @@
 // The only module that talks to GitHub. Its methods are what ASF does, not HTTP verbs.
 import { createSign } from "node:crypto";
 import type { ConversationEntry } from "./conversation.ts";
-import type { Input, Snapshot } from "./input.ts";
-import type { Reply } from "./reply.ts";
-import type { Entry, RetroSources } from "./retro.ts";
-import type { Kind, SubjectRef, TargetRepo } from "./subject.ts";
+import type { Input } from "./input.ts";
+import type { Entry, PrSources } from "./retro.ts";
+import type { SubjectRef, TargetRepo } from "./subject.ts";
 import { repoPath } from "./subject.ts";
-
-export type SubjectView = {
-  kind: Kind;
-  /** False for a closed ticket and a closed or merged PR. */
-  open: boolean;
-  labels: string[];
-  /** A PR's head branch. */
-  headRef: string | undefined;
-  /** A PR whose head branch is in a fork. */
-  fromFork: boolean;
-  /** The human input on the subject. */
-  snapshot: Snapshot;
-  /** The App's comments, reviews and review comments: its replies. */
-  replies: Reply[];
-  /** The body, comments, reviews and review comments, as they stood when GitHub answered. */
-  conversation: ConversationEntry[];
-  /** When GitHub answered the read, by its own clock: what changed before then is in this view. */
-  readAt: string;
-};
+import type { SubjectView, TicketHistory, TicketRef, TicketTracker } from "./tracker.ts";
 
 export class GitHubError extends Error {
   readonly status: number;
@@ -289,6 +270,18 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     return list;
   }
 
+  /** A PR's or ticket's comments, as a retro reads them, page by page. */
+  async function allComments(node: { id: string; comments: Page<EntryNode> }): Promise<Entry[]> {
+    const nodes = await allPages(node.comments, async (after) => {
+      const more = await graphql<{ node: { comments: Page<EntryNode> } }>(MORE_RETRO_COMMENTS, {
+        id: node.id,
+        after,
+      });
+      return more.node.comments;
+    });
+    return nodes.map(toEntry);
+  }
+
   /** mayDirect's answers, per repo and login. */
   const roles = new Map<string, Promise<boolean>>();
 
@@ -390,10 +383,11 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     },
 
     /**
-     * A PR and the tickets it closes, as a retro looks back on them. Their comments are read in
-     * full; the other lists up to 100 each (the newest 100 commits), and `truncated` names those with more.
+     * A PR as a retro looks back on it, with the numbers of the tickets it closes. Its comments are
+     * read in full; the other lists up to 100 each (the newest 100 commits), and `truncated` names
+     * those with more.
      */
-    async readRetroSources(ref: SubjectRef): Promise<RetroSources> {
+    async readRetroSources(ref: SubjectRef): Promise<PrSources> {
       const data = await graphql<{ repository: { pullRequest: RetroNode | null } }>(RETRO_QUERY, {
         owner: ref.repo.owner,
         name: ref.repo.name,
@@ -401,16 +395,6 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       });
       const pr = data.repository.pullRequest;
       if (!pr) throw new GitHubError(`${repoPath(ref.repo)}#${String(ref.number)} isn't a PR`, 404);
-      const comments = async (node: { id: string; comments: Page<EntryNode> }) =>
-        (
-          await allPages(node.comments, async (after) => {
-            const more = await graphql<{ node: { comments: Page<EntryNode> } }>(MORE_RETRO_COMMENTS, {
-              id: node.id,
-              after,
-            });
-            return more.node.comments;
-          })
-        ).map(toEntry);
       const truncated: string[] = [];
       const noteTruncated = (list: { pageInfo: { hasNextPage: boolean } }, name: string) => {
         if (list.pageInfo.hasNextPage) truncated.push(name);
@@ -419,27 +403,6 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       noteTruncated(pr.reviewThreads, "review threads");
       if (pr.commits.pageInfo.hasPreviousPage) truncated.push("commits: only the newest 100 are in");
       noteTruncated(pr.closingIssuesReferences, "tickets it closes");
-      const tickets = [];
-      for (const ticket of pr.closingIssuesReferences.nodes) {
-        noteTruncated(ticket.timelineItems, `label history of ticket #${String(ticket.number)}`);
-        tickets.push({
-          number: ticket.number,
-          title: ticket.title,
-          body: ticket.body,
-          author: ticket.author?.login ?? "ghost",
-          association: ticket.authorAssociation,
-          url: ticket.url,
-          lastEditedAt: ticket.lastEditedAt,
-          labels: ticket.labels.nodes.map((label) => label.name),
-          comments: await comments(ticket),
-          labelHistory: ticket.timelineItems.nodes.map((item) => ({
-            action: item.__typename === "LabeledEvent" ? ("added" as const) : ("removed" as const),
-            label: item.label.name,
-            actor: item.actor?.login ?? "ghost",
-            createdAt: item.createdAt,
-          })),
-        });
-      }
       return {
         number: pr.number,
         title: pr.title,
@@ -451,7 +414,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
         association: pr.authorAssociation,
         headRef: pr.headRefName,
         labels: pr.labels.nodes.map((label) => label.name),
-        comments: await comments(pr),
+        comments: await allComments(pr),
         reviews: pr.reviews.nodes.map((review) => ({
           ...toEntry(review),
           state: review.state,
@@ -484,8 +447,47 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
             ),
           };
         }),
-        tickets,
+        closes: pr.closingIssuesReferences.nodes.map((ticket) => ticket.number),
         truncated,
+      };
+    },
+
+    /** The numbers of the tickets a PR closes, by GitHub's closing references: up to 10. */
+    async closingTickets(ref: SubjectRef): Promise<number[]> {
+      const data = await graphql<{
+        repository: { pullRequest: { closingIssuesReferences: Nodes<{ number: number }> } | null };
+      }>(CLOSING_QUERY, { owner: ref.repo.owner, name: ref.repo.name, number: ref.number });
+      return data.repository.pullRequest?.closingIssuesReferences.nodes.map((t) => t.number) ?? [];
+    },
+
+    /**
+     * A ticket as a retro looks back on it: its comments in full, with their authors' association,
+     * and up to 100 label changes; `labelHistoryCut` when it has more.
+     */
+    async readTicketHistory(ref: SubjectRef): Promise<TicketHistory> {
+      const data = await graphql<{ repository: { issue: TicketNode | null } }>(TICKET_HISTORY_QUERY, {
+        owner: ref.repo.owner,
+        name: ref.repo.name,
+        number: ref.number,
+      });
+      const ticket = data.repository.issue;
+      if (!ticket) throw new GitHubError(`${repoPath(ref.repo)}#${String(ref.number)} isn't a ticket`, 404);
+      return {
+        title: ticket.title,
+        body: ticket.body,
+        author: ticket.author?.login ?? "ghost",
+        association: ticket.authorAssociation,
+        url: ticket.url,
+        lastEditedAt: ticket.lastEditedAt,
+        labels: ticket.labels.nodes.map((label) => label.name),
+        comments: await allComments(ticket),
+        labelHistory: ticket.timelineItems.nodes.map((item) => ({
+          action: item.__typename === "LabeledEvent" ? ("added" as const) : ("removed" as const),
+          label: item.label.name,
+          actor: item.actor?.login ?? "ghost",
+          createdAt: item.createdAt,
+        })),
+        labelHistoryCut: ticket.timelineItems.pageInfo.hasNextPage,
       };
     },
 
@@ -611,6 +613,31 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       return { number: opened.number, url: opened.html_url, createdAt: opened.created_at };
     },
 
+    /** The open tickets in `repo` with `label`, newest first, up to 100. */
+    async openTicketsWith(
+      repo: TargetRepo,
+      label: string,
+    ): Promise<{ number: number; title: string; body: string; url: string }[]> {
+      type Rest = {
+        number: number;
+        title: string;
+        body: string | null;
+        html_url: string;
+        pull_request?: unknown;
+      };
+      const query = `state=open&labels=${encodeURIComponent(label)}&per_page=100`;
+      const tickets = await call<Rest[]>("GET", `/repos/${repoPath(repo)}/issues?${query}`);
+      return tickets
+        .filter((t) => t.pull_request === undefined)
+        .map((t) => ({ number: t.number, title: t.title, body: t.body ?? "", url: t.html_url }));
+    },
+
+    /** The open PRs in `repo`, up to 100. */
+    async openPulls(repo: TargetRepo): Promise<Pull[]> {
+      const pulls = await call<RestPull[]>("GET", `/repos/${repoPath(repo)}/pulls?state=open&per_page=100`);
+      return pulls.map(restPull);
+    },
+
     /** Closes a ticket as completed or not planned; one that's closed already is fine. */
     async closeTicket(subject: SubjectRef, reason: "completed" | "not_planned"): Promise<void> {
       await call("PATCH", issuePath(subject), { state: "closed", state_reason: reason });
@@ -684,6 +711,11 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       pull: { title: string; body: string; head: string; base: string },
     ): Promise<number> {
       return (await call<{ number: number }>("POST", `/repos/${repoPath(repo)}/pulls`, pull)).number;
+    },
+
+    /** Replaces a ticket's body; on a PR, its description. */
+    async editBody(subject: SubjectRef, body: string): Promise<void> {
+      await call("PATCH", issuePath(subject), { body });
     },
 
     async editPullBody(subject: SubjectRef, body: string): Promise<void> {
@@ -877,6 +909,45 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
   return client;
 }
 
+/** The descriptions of the labels a ticket can be filed with, for a repo that lacks them. */
+const LABEL_DESCRIPTIONS: Partial<Record<string, string>> = { retro: "A retro's proposal" };
+
+/**
+ * GitHub Issues as the ticket tracker, through `gh`: a ticket's key is its issue number. A PR's
+ * comments and labels are its issue's too, so End posts on a PR through this same tracker.
+ */
+export function githubIssues(gh: GitHub): TicketTracker {
+  const issue = (ticket: TicketRef): SubjectRef => {
+    if (!/^[1-9]\d*$/.test(ticket.key)) {
+      throw new Error(`GitHub Issues has no ticket '${ticket.key}': its keys are issue numbers.`);
+    }
+    return { repo: ticket.repo, number: Number(ticket.key) };
+  };
+  return {
+    read: async (ticket) => gh.readSubject(issue(ticket)),
+    comment: async (ticket, body) => gh.createComment(issue(ticket), body),
+    deleteComment: async (ticket, id) => gh.deleteComment(issue(ticket).repo, id),
+    addLabel: async (ticket, label) => gh.addLabel(issue(ticket), label),
+    removeLabel: async (ticket, label) => gh.removeLabel(issue(ticket), label),
+    editBody: async (ticket, body) => gh.editBody(issue(ticket), body),
+    readHistory: async (ticket) => gh.readTicketHistory(issue(ticket)),
+    create: async (repo, ticket) => {
+      for (const label of ticket.labels)
+        await gh.ensureLabel(repo, label, "ededed", LABEL_DESCRIPTIONS[label] ?? "");
+      return { repo, key: String((await gh.openTicket(repo, ticket)).number) };
+    },
+    openTickets: async (repo, label) =>
+      (await gh.openTicketsWith(repo, label)).map((t) => ({
+        ticket: { repo, key: String(t.number) },
+        title: t.title,
+        body: t.body,
+        url: t.url,
+      })),
+    reference: (ticket, from) =>
+      `${repoPath(ticket.repo) === repoPath(from) ? "" : repoPath(ticket.repo)}#${ticket.key}`,
+  };
+}
+
 /** A comment as the REST API lists it: a retro's entry's author, body and time, and its ID. */
 export type CommentEntry = Pick<Entry, "author" | "body" | "createdAt"> & { id: number };
 
@@ -1000,7 +1071,6 @@ type CheckNode =
   | { __typename: "StatusContext"; context: string; state: string; targetUrl: string | null };
 type TicketNode = {
   id: string;
-  number: number;
   title: string;
   body: string;
   author: { login: string } | null;
@@ -1050,7 +1120,7 @@ type RetroNode = {
       };
     }[];
   };
-  closingIssuesReferences: Nodes<TicketNode>;
+  closingIssuesReferences: Nodes<{ number: number }>;
 };
 
 const toEntry = (node: EntryNode): Entry => ({
@@ -1125,13 +1195,25 @@ const RETRO_QUERY = `query AsfRetroSources($owner: String!, $name: String!, $num
         statusCheckRollup { state contexts(first: 100) { ${HAS_MORE} nodes { __typename
           ... on CheckRun { name conclusion detailsUrl }
           ... on StatusContext { context state targetUrl } } } } } } }
-      closingIssuesReferences(first: 10) { ${HAS_MORE} nodes { id number title body url lastEditedAt author { login } authorAssociation
-        labels(first: 100) { nodes { name } }
-        comments(first: 100) { ${PAGE} nodes { ${ENTRY} } }
-        timelineItems(first: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) { ${HAS_MORE} nodes { __typename
-          ... on LabeledEvent { ${LABEL_CHANGE} }
-          ... on UnlabeledEvent { ${LABEL_CHANGE} } } } } }
+      closingIssuesReferences(first: 10) { ${HAS_MORE} nodes { number } }
     }
+  }
+}`;
+
+const CLOSING_QUERY = `query AsfClosing($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) { closingIssuesReferences(first: 10) { nodes { number } } }
+  }
+}`;
+
+const TICKET_HISTORY_QUERY = `query AsfTicketHistory($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) { id title body url lastEditedAt author { login } authorAssociation
+      labels(first: 100) { nodes { name } }
+      comments(first: 100) { ${PAGE} nodes { ${ENTRY} } }
+      timelineItems(first: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) { ${HAS_MORE} nodes { __typename
+        ... on LabeledEvent { ${LABEL_CHANGE} }
+        ... on UnlabeledEvent { ${LABEL_CHANGE} } } } }
   }
 }`;
 

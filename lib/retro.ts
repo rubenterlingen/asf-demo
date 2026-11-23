@@ -4,6 +4,7 @@ import type { GitHub } from "./github.ts";
 import { NEEDS_HUMAN, RETRO } from "./labels.ts";
 import { readTag, type Tag } from "./reply.ts";
 import type { SubjectRef } from "./subject.ts";
+import { ticketRef, type TicketTracker } from "./tracker.ts";
 
 /**
  * A comment, review or review comment; `byApp` when the App wrote it. `association` is GitHub's
@@ -51,6 +52,9 @@ export type ClosedTicket = {
   comments: Entry[];
   labelHistory: LabelChange[];
 };
+
+/** The PR as the git host gives it to a retro, with the numbers of the tickets it closes. */
+export type PrSources = Omit<RetroSources, "tickets"> & { closes: number[] };
 
 /**
  * Everything a retro looks back on: the PR, and the tickets it closes. `truncated` names the lists
@@ -148,9 +152,26 @@ async function sift(
   };
 }
 
-/** A closed PR and the tickets it closes, with only the words a retro sees. */
-export async function readRetro(gh: GitHub, subject: SubjectRef): Promise<SiftedSources> {
-  return sift(await gh.readRetroSources(subject), (login) => gh.mayDirect(subject.repo, login));
+/**
+ * A closed PR, from the git host, and the tickets it closes, from the ticket tracker, with only
+ * the words a retro sees.
+ */
+export async function readRetro(
+  gh: GitHub,
+  tracker: TicketTracker,
+  subject: SubjectRef,
+): Promise<SiftedSources> {
+  const { closes, ...pr } = await gh.readRetroSources(subject);
+  const tickets: ClosedTicket[] = [];
+  const truncated = [...pr.truncated];
+  for (const number of closes) {
+    const { labelHistoryCut, ...ticket } = await tracker.readHistory(
+      ticketRef({ repo: subject.repo, number }),
+    );
+    if (labelHistoryCut) truncated.push(`label history of ticket #${String(number)}`);
+    tickets.push({ number, ...ticket });
+  }
+  return sift({ ...pr, tickets, truncated }, (login) => gh.mayDirect(subject.repo, login));
 }
 
 /** The tags of the App's replies on the PR, its review threads and its tickets: the factory's runs there. */
@@ -225,5 +246,5 @@ export function retroSignals(sources: SiftedSources): string[] {
 }
 
 /** The retro's gate: what went wrong on the closed PR. A PR without a signal costs no agent run. */
-export const retroGate = async (gh: GitHub, subject: SubjectRef): Promise<string[]> =>
-  retroSignals(await readRetro(gh, subject));
+export const retroGate = async (gh: GitHub, tracker: TicketTracker, subject: SubjectRef): Promise<string[]> =>
+  retroSignals(await readRetro(gh, tracker, subject));

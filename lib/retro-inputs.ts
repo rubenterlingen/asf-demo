@@ -1,6 +1,6 @@
-// The folder of inputs a retro's run collects for its agent, before the agent starts, and the
-// token it files retro tickets with. Apart from lib/retro.ts, as the router and the webhook
-// receiver have no use for it.
+// The folder of inputs a retro's run collects for its agent, before the agent starts: what it looks
+// back on, and the retro work still open, which its proposals mustn't repeat. Apart from
+// lib/retro.ts, as the router and the webhook receiver have no use for it.
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { downloadLog } from "./artifacts.ts";
@@ -19,6 +19,10 @@ import {
   type SiftedTicket,
 } from "./retro.ts";
 import { describeSubject, type SubjectRef } from "./subject.ts";
+import type { OpenTicket, TicketTracker } from "./tracker.ts";
+import type { Pull } from "./github.ts";
+import type { TrackerOf } from "./outbox.ts";
+import { RETRO_TICKET } from "./labels.ts";
 import { element, escapeText, inline, type Attrs } from "./xml.ts";
 
 /**
@@ -135,6 +139,27 @@ function renderTicket(ticket: SiftedTicket): string {
   )}\n`;
 }
 
+/** The open retro tickets, of the target's tracker and the factory's, and the open retro PRs. */
+function renderOpenWork(tickets: { tracker: string; ticket: OpenTicket }[], pulls: Pull[]): string {
+  const entries = [
+    ...tickets.map(({ tracker, ticket }) =>
+      element(
+        "retro_ticket",
+        { tracker, key: ticket.ticket.key, url: ticket.url },
+        [inline("title", ticket.title), element("body", {}, escapeText(ticket.body.trim()))].join("\n"),
+      ),
+    ),
+    ...pulls.map((pull) =>
+      element(
+        "retro_pr",
+        { number: pull.number, head_ref: pull.headRef, url: pull.url },
+        element("body", {}, escapeText(pull.body.trim())),
+      ),
+    ),
+  ];
+  return `${element("open_retro_work", {}, entries.join("\n") || undefined)}\n`;
+}
+
 /** Whether the sift left anything out of a PR or ticket. */
 const leftAny = ({ left, textLeftOut }: Sift): boolean =>
   textLeftOut || left.comments + left.reviews + left.reviewComments > 0;
@@ -145,9 +170,31 @@ const leftAny = ({ left, textLeftOut }: Sift): boolean =>
  * go in (lib/retro.ts); a log Actions no longer has, and a list cut at the read's limit, are
  * listed in the README.
  */
-export async function gatherInputs(gh: GitHub, asf: Asf, subject: SubjectRef, dir: string): Promise<void> {
-  const sources = await readRetro(gh, subject);
+export async function gatherInputs(
+  gh: GitHub,
+  tracker: TicketTracker,
+  asf: Asf,
+  subject: SubjectRef,
+  dir: string,
+  factory: () => Promise<TrackerOf>,
+): Promise<void> {
+  const sources = await readRetro(gh, tracker, subject);
   await mkdir(join(dir, "logs"), { recursive: true });
+  const own = await factory();
+  const openTickets = [
+    ...(await tracker.openTickets(subject.repo, RETRO_TICKET)).map((ticket) => ({
+      tracker: "target",
+      ticket,
+    })),
+    ...(await own.tracker.openTickets(own.repo, RETRO_TICKET)).map((ticket) => ({
+      tracker: "factory",
+      ticket,
+    })),
+  ];
+  const openPulls = (await gh.openPulls(subject.repo)).filter((pull) =>
+    pull.headRef.startsWith(RETRO_BRANCH),
+  );
+  await writeFile(join(dir, "open-retro-work.md"), renderOpenWork(openTickets, openPulls));
   await writeFile(join(dir, "pr.md"), renderPr(sources));
   await writeFile(join(dir, "ci.md"), renderCi(sources));
   for (const ticket of sources.tickets) {
@@ -176,6 +223,7 @@ export async function gatherInputs(gh: GitHub, asf: Asf, subject: SubjectRef, di
     "",
     "- `pr.md`: the PR's body, comments, reviews and review threads.",
     "- `ci.md`: the CI results of each of its commits.",
+    `- \`open-retro-work.md\`: the open retro tickets, in this repo's ticket tracker (\`tracker="target"\`) and in ${asf.repo}'s (\`tracker="factory"\`), and this repo's open retro PRs.`,
     ...(tickets.length ? tickets : ["- It closes no ticket."]),
     ...(sifted
       ? [
@@ -195,19 +243,15 @@ export async function gatherInputs(gh: GitHub, asf: Asf, subject: SubjectRef, di
   await writeFile(join(dir, "README.md"), readme);
 }
 
-/**
- * The retro's preparation: the inputs, and a token that can only write asf-demo's issues, for the
- * retro tickets.
- */
-export const prepareRetro: Preparation = async ({ gh, asf, subject, dir, mint }) => {
-  await gatherInputs(gh, asf, subject, dir);
+/** The retro's preparation: the inputs, which hold the open retro work of both ticket trackers. */
+export const prepareRetro: Preparation = async ({ gh, tracker, asf, subject, dir, factory }) => {
+  await gatherInputs(gh, tracker, asf, subject, dir, factory);
   return {
     promptArgs: {
       INPUTS: dir,
       ASF_REPO: asf.repo,
-      RETRO_BRANCH,
       BRANCH: `${RETRO_BRANCH}${String(subject.number)}`,
     },
-    secrets: { ASF_TICKETS_TOKEN: await mint(asf.repo, { issues: "write" }) },
+    secrets: {},
   };
 };

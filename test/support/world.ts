@@ -18,7 +18,7 @@ import { APP_KEYS, ASF_REPO, CLIENT_ID, ACTIONS_TOKEN, FakeGitHub } from "./fake
 import { FakeRedis, REDIS_TOKEN } from "./fake-redis.ts";
 import type { AgentName } from "../../lib/agent.ts";
 import { parseEvent } from "../../lib/event.ts";
-import { connectAsApp } from "../../lib/github.ts";
+import { connectAsApp, githubIssues } from "../../lib/github.ts";
 import type { ReceiverConfig } from "../../lib/receiver.ts";
 import { routeEvent } from "../../lib/router.ts";
 import { parseRepo } from "../../lib/subject.ts";
@@ -168,6 +168,7 @@ export class World {
       const asf = await connectAsApp({ ...credentials, repo: parseRepo(ASF_REPO) });
       const router = {
         target: target.gh,
+        tracker: githubIssues(target.gh),
         asf: { gh: asf.gh, repo: ASF_REPO },
         ref: "main",
         appLogin: target.login,

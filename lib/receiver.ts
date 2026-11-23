@@ -2,7 +2,7 @@
 // answers, and then routes the event in process: the routing goes on after the answer.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { parseEvent, type Event } from "./event.ts";
-import { connectAsApp } from "./github.ts";
+import { connectAsApp, githubIssues } from "./github.ts";
 import { LockTimeout, redisFromEnv, type Redis } from "./lock.ts";
 import { routeEvent } from "./router.ts";
 import { describeSubject, parseRepo } from "./subject.ts";
@@ -119,6 +119,7 @@ async function routeDelivery(
     const [target, asf] = await Promise.all([inTarget, inAsf]);
     const router = {
       target: target.gh,
+      tracker: githubIssues(target.gh),
       asf: { gh: asf.gh, repo: config.asfRepo },
       ref: config.ref,
       appLogin: target.login,

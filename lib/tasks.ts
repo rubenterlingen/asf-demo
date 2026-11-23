@@ -5,6 +5,7 @@ import type { GitHub, Permissions } from "./github.ts";
 import type { Mark } from "./reply.ts";
 import { RETRO_BRANCH, retroGate } from "./retro.ts";
 import type { SubjectRef } from "./subject.ts";
+import type { TicketTracker } from "./tracker.ts";
 
 export type Group = "work" | "respond" | "review" | "retro";
 
@@ -21,6 +22,16 @@ export type TaskInfo = {
   takesInput?: false;
   /** Triage: its reply can hand the input on to a comment response, which its end then starts. */
   handsOff?: true;
+  /**
+   * Triage: End posts its reply before its labels, as a label starts the next task. Every other
+   * task's reply ends its run, after its other changes.
+   */
+  repliesFirst?: true;
+  /**
+   * Triage: End makes its label changes only while none of these is on the subject, as one put on
+   * since the run began is a task that started meanwhile, and goes on.
+   */
+  labelsUnless?: readonly string[];
   /**
    * The tasks that talk and hand off share the respond group; the tasks they hand off to, the work
    * group. Review and retro have a group of their own each, so they run beside the others.
@@ -40,7 +51,10 @@ export type TaskInfo = {
    * `<branchPrefix><number>`, from the default branch, and a PR from any branch under the prefix
    * gets no run of it.
    */
-  afterClose?: { branchPrefix: string; gate: (gh: GitHub, subject: SubjectRef) => Promise<string[]> };
+  afterClose?: {
+    branchPrefix: string;
+    gate: (gh: GitHub, tracker: TicketTracker, subject: SubjectRef) => Promise<string[]>;
+  };
   /** The prompt shows the subject's conversation (lib/conversation.ts) as `{{CONVERSATION}}`. */
   conversation?: true;
   /**
@@ -51,7 +65,8 @@ export type TaskInfo = {
   chainGuard?: false;
   /**
    * The agent's token, for its `gh` calls and its git credential: only these permissions on the
-   * target repo. Begin and End keep the App's full token: End pushes the run's branch.
+   * target repo. Begin and End keep the App's full token: End pushes the run's branch, and posts
+   * the agent's outbox (lib/outbox.ts), so the agent's writes to the ticket or PR need none.
    */
   agentToken: Permissions;
   /**
@@ -61,8 +76,8 @@ export type TaskInfo = {
   pr?: { reply: boolean };
 };
 
-/** The agent's token for a task that changes the repo's files: End pushes what it commits. */
-const WORKS: Permissions = { contents: "read", issues: "write", pull_requests: "write" };
+/** The agent's token for a task that reads the repo's files and PRs: End posts and pushes for it, and the prompt holds what it needs of the ticket tracker. */
+const READS: Permissions = { contents: "read", pull_requests: "read" };
 
 export const TASKS = {
   implement: {
@@ -71,7 +86,7 @@ export const TASKS = {
     group: "work",
     work: "implementing this",
     working: "Building…",
-    agentToken: WORKS,
+    agentToken: READS,
     pr: { reply: true },
   },
   "comment-response": {
@@ -80,16 +95,18 @@ export const TASKS = {
     group: "respond",
     work: "answering you",
     working: "Thinking…",
-    agentToken: WORKS,
+    agentToken: READS,
   },
   triage: {
     interruptible: true,
     conversation: true,
     handsOff: true,
+    repliesFirst: true,
+    labelsUnless: ["agent:plan", "agent:implement"],
     group: "respond",
     work: "triaging this",
     working: "Thinking…",
-    agentToken: { issues: "write", pull_requests: "write" },
+    agentToken: { pull_requests: "read" },
   },
   plan: {
     interruptible: true,
@@ -97,7 +114,7 @@ export const TASKS = {
     group: "work",
     work: "planning this",
     working: "Thinking…",
-    agentToken: WORKS,
+    agentToken: { contents: "read" },
   },
   review: {
     interruptible: true,
@@ -106,7 +123,7 @@ export const TASKS = {
     group: "review",
     work: "reviewing this",
     working: "Reviewing…",
-    agentToken: { pull_requests: "write", contents: "read", issues: "read" },
+    agentToken: { pull_requests: "write", contents: "read" },
   },
   smoke: {
     interruptible: false,
@@ -114,7 +131,7 @@ export const TASKS = {
     work: "the smoke test",
     working: "Thinking…",
     chainGuard: false,
-    agentToken: { issues: "write" },
+    agentToken: { metadata: "read" },
   },
   // On a closed PR, where a reply starts nothing: agent:retro tries again.
   retro: {
@@ -125,7 +142,7 @@ export const TASKS = {
     working: "Thinking…",
     tryAgain: "Add `agent:retro` to try again.",
     afterClose: { branchPrefix: RETRO_BRANCH, gate: retroGate },
-    agentToken: WORKS,
+    agentToken: READS,
     pr: { reply: false },
   },
 } as const satisfies Record<string, TaskInfo>;
@@ -148,6 +165,12 @@ export const showsConversation = (task: string): boolean => info(task).conversat
 
 /** Whether a task's reply can hand its input on to a comment response. */
 export const handsOff = (task: string): boolean => info(task).handsOff ?? false;
+
+/** The labels whose presence makes End skip a task's label changes; none for most tasks. */
+export const labelsUnlessOf = (task: string): readonly string[] => info(task).labelsUnless ?? [];
+
+/** Whether End posts a task's replies before its other changes. */
+export const repliesFirst = (task: string): boolean => info(task).repliesFirst ?? false;
 
 /** The mark a successful run's replies carry: a task that takes no input answers none. */
 export const replyMark = (task: string): Mark | null => (takesInput(task) ? null : "answers-no-input");

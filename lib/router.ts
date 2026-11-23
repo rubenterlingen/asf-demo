@@ -2,7 +2,8 @@
 // webhook receiver calls it for GitHub's events, and a run's end step for its own input-pending
 // and retry, each in process and under the subject's lock.
 import { isInputEvent, type Event } from "./event.ts";
-import type { Asf, GitHub, SubjectView } from "./github.ts";
+import type { Asf, GitHub } from "./github.ts";
+import { ticketRef, type SubjectView, type TicketTracker } from "./tracker.ts";
 import { INPUT_PENDING, NEEDS_HUMAN, WORKING } from "./labels.ts";
 import { LockTimeout, NO_LOCK, RedisError, withLock, type Hold, type Redis } from "./lock.ts";
 import { unhandledThread } from "./input.ts";
@@ -45,8 +46,10 @@ import {
 } from "./tasks.ts";
 
 export type RouterContext = {
-  /** The App's client for the event's target repo. */
+  /** The App's client for the event's target repo: the git host, and the router's writes. */
   target: GitHub;
+  /** The target repo's ticket tracker, which the router reads the subject from. */
+  tracker: TicketTracker;
   /** asf-demo, with a client that may start, cancel and list its runs. */
   asf: Asf;
   /** The ref of asf-demo that tasks run from. */
@@ -153,7 +156,7 @@ async function routeOnce(
 ): Promise<Routed> {
   const { target } = router;
   const where = describeSubject(event.subject);
-  const asRead = await target.readSubject(event.subject);
+  const asRead = await router.tracker.read(ticketRef(event.subject));
 
   const rejected = await rejection(event, asRead, target, router.appLogin);
   if (rejected) return ended(rejected);
@@ -223,7 +226,7 @@ async function routeOnce(
   if (afterClose) {
     if (hasDone(view, task)) return ended(`Ignored: ${where} has had its ${task}.`);
     if (active.some((run) => run.task === task)) return ended(`Ignored: a ${task} is at work on ${where}.`);
-    const signals = await afterClose.gate(target, event.subject);
+    const signals = await afterClose.gate(target, router.tracker, event.subject);
     if (!signals.length) return ended(`Ignored: nothing went wrong on ${where}, so it gets no ${task}.`);
     return start(task, event, router, at, ` (${signals.join(", ")})`);
   }
