@@ -27,7 +27,7 @@ Your reply ends the run: write it whenever you've done the task, as it tells the
 
 4. With tickets from step 3 that you can make yourself and that no open retro PR takes, make them for one retro PR.
    - Make each change, and commit it to this branch, `{{BRANCH}}`: files outside `.github/workflows/` only, as the App can't push those. The run pushes the branch after you.
-   - Write the PR to `.asf/pr.md` at the repo's root: its first line is the title, `Retro of #{{NUMBER}}: <the first change>`, then a blank line, then the body. The body's first line is `Retro of #{{NUMBER}}.`, then a `Closes {{ticket:target/<n>}}` line for each ticket it does, then each change, numbered in order of severity, most important first. The review of this PR reads those tickets as its spec.
+   - Write the PR to `.asf/pr.md`: its first line is the title, `Retro of #{{NUMBER}}: <the first change>`, then a blank line, then the body. The body's first line is `Retro of #{{NUMBER}}.`, then a `Closes {{ticket:target/<n>}}` line for each ticket it does, then each change, numbered in order of severity, most important first. The review of this PR reads those tickets as its spec.
    - The run opens the PR after you, with `agent` and `agent:review`, which starts its review.
 
    This step is done when every ticket you could make is committed, and `.asf/pr.md` closes each one, or there is none to make.

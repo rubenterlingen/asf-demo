@@ -72,8 +72,8 @@ test("a ticket run works on agent/<n>, and ends with the agent's reply", async (
   );
   assert.match(
     readFileSync(join(job.home, ".claude/CLAUDE.md"), "utf8"),
-    /go in your outbox, `\.asf\/` at the repo's root/,
-    "the agent knows where its replies and labels go",
+    new RegExp(`go in your outbox, \`${join(job.checkout, ".asf").replaceAll("/", "\\/")}\``),
+    "the agent knows where its replies and labels go: the target's checkout, not ASF's",
   );
 });
 
@@ -992,7 +992,7 @@ test("implement runs its own prompt on a ticket, with 5 iterations, as a task th
   );
   assert.match(
     prompt,
-    /\n6\. Write the PR to `\.asf\/pr\.md` at the repo's root: its first line is the ticket's title, .*The body's first line is `Closes #7`.* replies with the PR line\./,
+    /\n6\. Write the PR to `\.asf\/pr\.md`: its first line is the ticket's title, .*The body's first line is `Closes #7`.* replies with the PR line\./,
     "the run's end opens the PR and replies",
   );
   assert.doesNotMatch(prompt, /gh pr create|gh pr edit|git push/);

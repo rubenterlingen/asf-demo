@@ -92,9 +92,9 @@ export async function prepare(workspace: Workspace): Promise<{ branch: string }>
 
   // The same skills and instructions where each agent looks: Claude Code, then Copilot CLI.
   const skills = join(workspace.asfRoot, ".agents/skills");
-  const instructions = (
-    await readFile(join(workspace.asfRoot, "runner/action/agent-skills.md"), "utf8")
-  ).replaceAll("{{ASF}}", workspace.asfRoot);
+  const instructions = (await readFile(join(workspace.asfRoot, "runner/action/agent-skills.md"), "utf8"))
+    .replaceAll("{{ASF}}", workspace.asfRoot)
+    .replaceAll("{{OUTBOX}}", join(workspace.checkout, ".asf"));
   for (const [dir, file] of [
     [".claude", "CLAUDE.md"],
     [".copilot", "copilot-instructions.md"],
