@@ -216,7 +216,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
 
   async function readReviews(
     subject: SubjectNode,
-  ): Promise<{ reviews: InputNode[]; reviewComments: InputNode[] }> {
+  ): Promise<{ reviews: ReviewNode[]; reviewComments: InputNode[] }> {
     if (!subject.reviews) return { reviews: [], reviewComments: [] };
     const reviews = await allPages(subject.reviews, async (after) => {
       const data = await graphql<{ node: { reviews: Page<ReviewNode> } }>(MORE_REVIEWS, {
@@ -279,19 +279,25 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
         const inputs: Input[] = [];
         for (const node of nodes) {
           if (node.viewerDidAuthor || !(await mayDirect(node.author?.login))) continue;
+          const thread = threadOf(node);
           inputs.push({
             id: String(node.databaseId),
             nodeId: node.id,
             url: node.url,
             createdAt: node.createdAt,
             updatedAt: node.updatedAt,
+            ...(thread === undefined ? {} : { thread }),
           });
         }
         return inputs;
       };
 
       const comments = await readComments(subject);
-      const { reviews, reviewComments } = await readReviews(subject);
+      const read = await readReviews(subject);
+      const { reviewComments } = read;
+      // A review with no body of its own around review comments, as GitHub makes for one comment
+      // or a reply in a thread, says nothing beyond its comments.
+      const reviews = read.reviews.filter((review) => review.body.trim() || !review.comments.nodes.length);
       return {
         kind: subject.__typename === "PullRequest" ? "pr" : "ticket",
         open: subject.state === "OPEN",
@@ -313,9 +319,17 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
           ...comments
             .filter((node) => node.viewerDidAuthor)
             .map((node) => ({ body: node.body, createdAt: node.createdAt, commentId: node.databaseId })),
-          ...[...reviews, ...reviewComments]
+          ...reviews
             .filter((node) => node.viewerDidAuthor)
             .map((node) => ({ body: node.body, createdAt: node.createdAt })),
+          ...reviewComments
+            .filter((node) => node.viewerDidAuthor)
+            .map((node) => ({
+              body: node.body,
+              createdAt: node.createdAt,
+              commentId: node.databaseId,
+              thread: threadOf(node) ?? node.databaseId,
+            })),
         ],
         readAt: date,
       };
@@ -425,14 +439,25 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       return (await call<{ id: number }>("GET", `/users/${encodeURIComponent(login)}`)).id;
     },
 
-    async createComment(subject: SubjectRef, body: string): Promise<number> {
-      return (await call<{ id: number }>("POST", `${issuePath(subject)}/comments`, { body })).id;
+    /**
+     * Posts a comment on the subject, or with `thread` a reply in that review thread of a PR, by
+     * its first comment's ID; returns the new comment's ID.
+     */
+    async createComment(subject: SubjectRef, body: string, thread?: number): Promise<number> {
+      const path =
+        thread === undefined
+          ? `${issuePath(subject)}/comments`
+          : `/repos/${repoPath(subject.repo)}/pulls/${String(subject.number)}/comments/${String(thread)}/replies`;
+      return (await call<{ id: number }>("POST", path, { body })).id;
     },
 
-    /** Replaces a comment's body; false when the comment is gone. */
-    async updateComment(repo: TargetRepo, id: number, body: string): Promise<boolean> {
+    /**
+     * Replaces a comment's body, a review comment's with `thread`, the review thread it is in;
+     * false when the comment is gone.
+     */
+    async updateComment(repo: TargetRepo, id: number, body: string, thread?: number): Promise<boolean> {
       try {
-        await call("PATCH", `/repos/${repoPath(repo)}/issues/comments/${String(id)}`, { body });
+        await call("PATCH", commentPath(repo, id, thread), { body });
         return true;
       } catch (error) {
         if (error instanceof GitHubError && error.status === 404) return false;
@@ -440,10 +465,10 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       }
     },
 
-    /** Deletes a comment; one that's gone already is fine. */
-    async deleteComment(repo: TargetRepo, id: number): Promise<void> {
+    /** Deletes a comment, a review comment's with `thread`; one that's gone already is fine. */
+    async deleteComment(repo: TargetRepo, id: number, thread?: number): Promise<void> {
       try {
-        await call("DELETE", `/repos/${repoPath(repo)}/issues/comments/${String(id)}`);
+        await call("DELETE", commentPath(repo, id, thread));
       } catch (error) {
         if (!(error instanceof GitHubError && error.status === 404)) throw error;
       }
@@ -663,8 +688,17 @@ type InputNode = {
   updatedAt: string;
   viewerDidAuthor: boolean;
   author: { login: string } | null;
+  /** A review comment that replies in a thread: the thread's first comment. */
+  replyTo?: { databaseId: number } | null;
 };
 type ReviewNode = InputNode & { comments: Page<InputNode> };
+
+/** A review comment's thread, by its first comment's ID; undefined for the first comment, or a comment that isn't one. */
+const threadOf = (node: InputNode): number | undefined => node.replyTo?.databaseId;
+
+/** A comment's REST path: a review comment's when it is in a review `thread`. */
+const commentPath = (repo: TargetRepo, id: number, thread?: number): string =>
+  `/repos/${repoPath(repo)}/${thread === undefined ? "issues" : "pulls"}/comments/${String(id)}`;
 type SubjectNode = {
   __typename: "Issue" | "PullRequest";
   id: string;
@@ -759,7 +793,8 @@ const toEntry = (node: EntryNode): Entry => ({
 const PAGE = "pageInfo { hasNextPage endCursor }";
 const INPUT = "id databaseId url body createdAt updatedAt viewerDidAuthor author { login }";
 const COMMENTS = `${PAGE} nodes { ${INPUT} }`;
-const REVIEWS = `${PAGE} nodes { ${INPUT} comments(first: 100) { ${PAGE} nodes { ${INPUT} } } }`;
+const REVIEW_COMMENT = `${INPUT} replyTo { databaseId }`;
+const REVIEWS = `${PAGE} nodes { ${INPUT} comments(first: 100) { ${PAGE} nodes { ${REVIEW_COMMENT} } } }`;
 const SUBJECT = "id url state labels(first: 100) { nodes { name } } lastEditedAt editor { login }";
 
 const SUBJECT_QUERY = `query AsfSubject($owner: String!, $name: String!, $number: Int!) {
@@ -795,7 +830,7 @@ const MORE_REVIEWS = `query AsfMoreReviews($id: ID!, $after: String!) {
 }`;
 
 const MORE_REVIEW_COMMENTS = `query AsfMoreReviewComments($id: ID!, $after: String!) {
-  node(id: $id) { ... on PullRequestReview { comments(first: 100, after: $after) { ${PAGE} nodes { ${INPUT} } } } }
+  node(id: $id) { ... on PullRequestReview { comments(first: 100, after: $after) { ${PAGE} nodes { ${REVIEW_COMMENT} } } } }
 }`;
 
 const ENTRY = "author { login } authorAssociation viewerDidAuthor body createdAt url";

@@ -8,6 +8,8 @@ export type Input = {
   url: string;
   createdAt: string;
   updatedAt: string;
+  /** A review comment's thread, by the ID of the thread's first comment. */
+  thread?: number;
 };
 
 /** All human input on a subject as it is now. */
@@ -38,6 +40,7 @@ type Item = {
   /** Null for the body edit, which is always an edit. */
   createdAt: string | null;
   updatedAt: string;
+  thread?: number;
 };
 
 function items(now: Snapshot): Item[] {
@@ -58,16 +61,29 @@ function items(now: Snapshot): Item[] {
 const stamps = (seen: Snapshot): Map<string, string> =>
   new Map(items(seen).map((item) => [item.key, item.updatedAt]));
 
+/** The input changed at or after `handled` (in ms; none means all of it). */
+function unhandled(handled: number | undefined, now: Snapshot): Item[] {
+  return items(now).filter((item) => handled === undefined || Date.parse(item.updatedAt) >= handled);
+}
+
 /** The input no reply has handled yet: changed at or after `handled` (in ms; none means all of it). */
 export function changesSince(handled: number | undefined, now: Snapshot): Change[] {
   const since = (time: string) => handled === undefined || Date.parse(time) >= handled;
-  return items(now)
-    .filter((item) => since(item.updatedAt))
-    .map((item) => ({
-      kind: item.kind,
-      state: item.createdAt !== null && since(item.createdAt) ? "new" : "edited",
-      where: item.url,
-    }));
+  return unhandled(handled, now).map((item) => ({
+    kind: item.kind,
+    state: item.createdAt !== null && since(item.createdAt) ? "new" : "edited",
+    where: item.url,
+  }));
+}
+
+/**
+ * The review thread that holds all the input no reply has handled yet, by its first comment's ID;
+ * undefined when there is none, or when the input is in more than one place.
+ */
+export function unhandledThread(handled: number | undefined, now: Snapshot): number | undefined {
+  const threads = new Set(unhandled(handled, now).map((item) => item.thread));
+  const [thread] = threads;
+  return threads.size === 1 ? thread : undefined;
 }
 
 /** When a human last gave input that is still there, in ms; undefined when there is none. */

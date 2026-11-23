@@ -1504,6 +1504,120 @@ test("a working comment no run claimed is swept once it's old and no run at work
   );
 });
 
+/** PR #8 from `agent/7`, with a finding of the App's review in a thread of its own. */
+const prWithFinding = () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
+  return world.gh.reviewComment(8, BOT_LOGIN, "**1 · Standards**: a long name.");
+};
+
+test("a reply in a review thread gets its working comment in that thread, which the run deletes at its end", async () => {
+  const finding = prWithFinding();
+  const reply = world.gh.reviewComment(8, "ruben", "Why is it long?", { replyTo: finding.id });
+
+  const exit = await world.route({ number: 8, event: "pull_request_review_comment", comment_id: reply.id });
+  const during = world.gh.threadWorking(8);
+  const onPr = world.gh.working(8);
+  const job = await begin("comment-response", 8, {
+    threadReply: { to: finding.id, body: "It says what it fetches." },
+  });
+  await finish(job);
+
+  assert.match(exit.output, /Started comment-response/);
+  const [run] = world.gh.workflowRuns;
+  assert.ok(run);
+  assert.deepEqual(during, [`${String(finding.id)} ${String(run.id)} Thinking…`]);
+  assert.deepEqual(onPr, [], "nothing on the PR");
+  assert.deepEqual(world.gh.threadWorking(8), [], "the run deleted it at its end");
+  assert.deepEqual(world.gh.threadReplies(8), [`${String(finding.id)} It says what it fetches.`]);
+  assert.deepEqual(world.gh.replies(8), [], "the answer in the thread is the run's reply");
+});
+
+test("input in more than one place keeps the working comment on the PR: a PR comment beside a thread reply", async () => {
+  const finding = prWithFinding();
+  world.gh.comment(8, "ruben", "And the tests?");
+  const reply = world.gh.reviewComment(8, "ruben", "Why is it long?", { replyTo: finding.id });
+
+  const exit = await world.route({ number: 8, event: "pull_request_review_comment", comment_id: reply.id });
+
+  assert.match(exit.output, /Started comment-response/);
+  const [run] = world.gh.workflowRuns;
+  assert.deepEqual(world.gh.working(8), [`${String(run?.id)} Thinking…`]);
+  assert.deepEqual(world.gh.threadWorking(8), []);
+});
+
+test("input pending in two threads gets its working comment on the PR", async () => {
+  const finding = prWithFinding();
+  world.gh.reviewComment(8, "ruben", "Why is it long?", { replyTo: finding.id });
+  world.gh.reviewComment(8, "ruben", "And this line?", { line: 20 });
+  world.gh.subject(8).labels.push("agent:input-pending");
+
+  const exit = await world.route({ number: 8, event: "input-pending", action: null, actor: BOT_LOGIN });
+
+  assert.match(exit.output, /Started comment-response/);
+  assert.equal(world.gh.working(8).length, 1);
+  assert.deepEqual(world.gh.threadWorking(8), []);
+});
+
+test("a second reply in the thread takes over the thread's working comment, which the new run deletes", async () => {
+  const finding = prWithFinding();
+  const one = world.gh.reviewComment(8, "ruben", "Why is it long?", { replyTo: finding.id });
+  await world.route({ number: 8, event: "pull_request_review_comment", comment_id: one.id });
+  const first = await begin("comment-response", 8);
+  const two = world.gh.reviewComment(8, "ruben", "And so slow?", { replyTo: finding.id });
+
+  await world.route({ number: 8, event: "pull_request_review_comment", comment_id: two.id });
+  await first.cancelRun();
+  await first.end();
+  const afterFirst = world.gh.threadWorking(8);
+  const second = await begin("comment-response", 8, {
+    threadReply: { to: finding.id, body: "Both, below." },
+  });
+  await finish(second);
+
+  const [, run] = world.gh.workflowRuns;
+  assert.ok(run);
+  assert.deepEqual(afterFirst, [`${String(finding.id)} ${String(run.id)} Thinking…`]);
+  assert.deepEqual(world.gh.working(8), []);
+  assert.deepEqual(world.gh.threadWorking(8), []);
+  assert.equal(
+    world.gh.writes.filter((w) => w.startsWith("reply ")).length,
+    2,
+    "one working comment, one answer",
+  );
+});
+
+test("a PR comment while a thread's run works moves the working comment to the PR", async () => {
+  const finding = prWithFinding();
+  const one = world.gh.reviewComment(8, "ruben", "Why is it long?", { replyTo: finding.id });
+  await world.route({ number: 8, event: "pull_request_review_comment", comment_id: one.id });
+  await begin("comment-response", 8);
+
+  await world.route({ number: 8, comment_id: world.gh.comment(8, "ruben", "And the tests?").id });
+
+  const [, run] = world.gh.workflowRuns;
+  assert.deepEqual(world.gh.working(8), [`${String(run?.id)} Thinking…`]);
+  assert.deepEqual(world.gh.threadWorking(8), []);
+});
+
+test("a run's end sweeps a working comment left over in a thread, as on the PR", async () => {
+  const finding = prWithFinding();
+  const left = world.gh.reviewComment(
+    8,
+    BOT_LOGIN,
+    "Thinking…\n\n<!-- asf-working 8001 task=comment-response -->",
+    {
+      replyTo: finding.id,
+    },
+  );
+  world.gh.addRun(8001, "comment-response", 8, { status: "completed" });
+
+  await world.job({ number: 8, task: "review", interruptible: true }).all();
+
+  assert.deepEqual(world.gh.threadWorking(8), []);
+  assert.ok(world.gh.writes.includes(`delete ${String(left.id)}`));
+});
+
 test("a run GitHub still titles by its workflow's name, right after its start, is at work by the working comment it claimed", async () => {
   ticket();
   await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });

@@ -5,7 +5,16 @@ import { isInputEvent, type Event } from "./event.ts";
 import type { Asf, GitHub, SubjectView } from "./github.ts";
 import { INPUT_PENDING, NEEDS_HUMAN, WORKING } from "./labels.ts";
 import { LockTimeout, NO_LOCK, RedisError, withLock, type Hold, type Redis } from "./lock.ts";
-import { hasDone, PAUSE_TAG, UNCLAIMED, workingBody, workingComments, type WorkingComment } from "./reply.ts";
+import { unhandledThread } from "./input.ts";
+import {
+  handledBefore,
+  hasDone,
+  PAUSE_TAG,
+  UNCLAIMED,
+  workingBody,
+  workingComments,
+  type WorkingComment,
+} from "./reply.ts";
 import { ROUTES } from "./routes.ts";
 import { CHAIN_LIMIT, chainRuns } from "./chain.ts";
 import {
@@ -194,7 +203,7 @@ async function routeOnce(
       const comment = workingComments(view).find((c) => owns(waiting, c));
       if (comment) {
         const body = workingBody(workingText(waiting.task), comment.run, { task: waiting.task, waits: true });
-        await target.updateComment(event.subject.repo, comment.commentId, body);
+        await target.updateComment(event.subject.repo, comment.commentId, body, comment.thread);
       }
       return ended(
         `Waiting: ${waiting.task} is running on ${where}, so the input waits for it (${INPUT_PENDING}).`,
@@ -298,19 +307,29 @@ async function start(
   const takesOver = TASKS[task].interruptible || event.event === "retry";
   const before = takesOver ? active.filter((r) => groupOf(r.task) === groupOf(task)) : [];
   const text = workingText(task);
-  // Rewriting the comment it takes over checks it's still there, before the run is handed it.
-  const kept = workingComments(view)
+  const thread = threadFor(task, event, view);
+  // The comment it takes over, while that is where this run's input is; a retry's stays where it
+  // is. Rewriting it checks it's still there, before the run is handed it.
+  const taken = workingComments(view)
     .filter((c) => before.some((run) => owns(run, c)))
     .at(-1);
+  const kept = taken && (event.event === "retry" || taken.thread === thread) ? taken : undefined;
   const keeps =
-    kept && (await target.updateComment(subject.repo, kept.commentId, workingBody(text, kept.run, { task })));
+    kept &&
+    (await target.updateComment(
+      subject.repo,
+      kept.commentId,
+      workingBody(text, kept.run, { task }),
+      kept.thread,
+    ));
+  const place = kept && keeps ? kept.thread : thread;
   const commentId =
     kept && keeps
       ? kept.commentId
-      : await target.createComment(subject, workingBody(text, UNCLAIMED, { task }));
+      : await target.createComment(subject, workingBody(text, UNCLAIMED, { task }), place);
   const file = `${task}.yml`;
   if (!(await hold.confirm())) {
-    if (!keeps) await target.deleteComment(subject.repo, commentId).catch(() => undefined);
+    if (!keeps) await target.deleteComment(subject.repo, commentId, place).catch(() => undefined);
     return ended(lostLock(subject, task));
   }
   // A work task's agent:working goes on before its run starts, under the lock, so people see the
@@ -328,7 +347,7 @@ async function start(
       "working-comment": String(commentId),
     });
   } catch (error) {
-    if (!keeps) await target.deleteComment(subject.repo, commentId).catch(() => undefined);
+    if (!keeps) await target.deleteComment(subject.repo, commentId, place).catch(() => undefined);
     if (addedWorking) await target.removeLabel(subject, WORKING).catch(() => undefined);
     throw error;
   }
@@ -343,10 +362,16 @@ async function start(
   } else {
     // A failed claim leaves the comment to its earlier owner's end, or to the sweep.
     await target
-      .updateComment(subject.repo, commentId, workingBody(text, ownerName({ id: runId }), { task }))
+      .updateComment(subject.repo, commentId, workingBody(text, ownerName({ id: runId }), { task }), place)
       .catch((error: unknown) => {
         console.error("Claiming the working comment failed:", error);
       });
+  }
+  // The comment this run didn't take over, in the place its input left, goes: the new one says it.
+  if (taken && taken !== kept) {
+    await target.deleteComment(subject.repo, taken.commentId, taken.thread).catch((error: unknown) => {
+      console.error("Deleting the working comment this run moved from failed:", error);
+    });
   }
   const replaces = running.some((r) => r.task === task) ? ", in place of its run in progress" : "";
   return {
@@ -354,6 +379,16 @@ async function start(
     started: true,
     answers: takesInput(task),
   };
+}
+
+/**
+ * The review thread a run's working comment goes in, by the thread's first comment, or undefined
+ * for the subject itself: the thread that holds all the input the run starts on, when the input
+ * starts it and the task takes it.
+ */
+function threadFor(task: TaskName, event: Event, view: SubjectView): number | undefined {
+  const onInput = isInputEvent(event) || event.event === "input-pending" || event.event === "retry";
+  return onInput && takesInput(task) ? unhandledThread(handledBefore(view), view.snapshot) : undefined;
 }
 
 /** How long to wait before each look for a run GitHub started without saying its ID. */
