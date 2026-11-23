@@ -6,12 +6,19 @@
 // agent log, for a permission the agent was refused: such a run can still reply as if it worked.
 import { logArtifact } from "./artifacts.ts";
 import { addCheck, cell, errorLines, pause, resultCell, seconds, type Checked } from "./checks.ts";
-import type { CommentEntry, GitHub, LabelEvent, Pull } from "./github.ts";
+import {
+  subjectOf,
+  type CommentEntry,
+  type GitHub,
+  type IssueRef,
+  type LabelEvent,
+  type Pull,
+} from "./github.ts";
 import { INPUT_PENDING } from "./labels.ts";
 import { readTag, WAITS_LINE } from "./reply.ts";
 import { RETRO_BRANCH } from "./retro.ts";
 import { permissionDenials } from "./run-log.ts";
-import { describeSubject, type SubjectRef, type TargetRepo } from "./subject.ts";
+import { describeSubject, type TargetRepo } from "./subject.ts";
 import { unzip } from "./zip.ts";
 
 /** The label on each pass's ticket, which the live test makes when the repo lacks it. */
@@ -100,7 +107,7 @@ export type LiveReport = Checked & {
 };
 
 /** The ticket or PR, and when it opened. */
-type Opened = SubjectRef & { url: string; openedAt: string };
+type Opened = IssueRef & { url: string; openedAt: string };
 
 type Pass = {
   options: LiveTestOptions;
@@ -185,7 +192,7 @@ async function talk(pass: Pass, ticket: Opened): Promise<string> {
     ticket.openedAt,
     LABEL_WITHIN_S,
   );
-  if (!agentAt) throw new Error(`${describeSubject(ticket)}'s timeline doesn't show agent added.`);
+  if (!agentAt) throw new Error(`${describeSubject(subjectOf(ticket))}'s timeline doesn't show agent added.`);
   act(pass, "added agent", "ticket", agentAt);
 
   await answer(pass, {
@@ -870,7 +877,7 @@ export function summary(report: LiveReport, repo: TargetRepo): string {
   const where =
     report.ticket === undefined
       ? `${repo.owner}/${repo.name}`
-      : describeSubject({ repo, number: report.ticket });
+      : describeSubject(subjectOf({ repo, number: report.ticket }));
   const time = (s: number | undefined) => (s === undefined ? "" : `${String(Math.round(s))} s`);
   const lines = [
     `## Live test on ${where}`,

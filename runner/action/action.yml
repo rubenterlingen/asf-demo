@@ -58,7 +58,7 @@ inputs:
     description: The target repo, as owner/name.
     required: true
   number:
-    description: The ticket or PR number in the target repo.
+    description: The ticket's or PR's number in the target repo, or a Jira ticket's key, as POR-1.
     required: true
   interruptible:
     description: "`true` when new input restarts the task; `false` when it waits for the run to finish; the router then sets `agent:working`, and the run's end takes it off. No default."

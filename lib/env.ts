@@ -6,7 +6,7 @@ import { connect, connectAsApp, githubIssues, type Asf, type Permissions } from 
 import type { TrackerOf } from "./outbox.ts";
 import type { Run } from "./base.ts";
 import { parseRef } from "./reply.ts";
-import { parseRepo } from "./subject.ts";
+import { parseKey, parseRepo } from "./subject.ts";
 
 export function required(name: string): string {
   const value = process.env[name];
@@ -26,7 +26,7 @@ export function readRun(): Run {
   }
   return {
     task: required("ASF_TASK"),
-    subject: { repo: parseRepo(required("ASF_REPO")), number: Number(required("ASF_NUMBER")) },
+    subject: { repo: parseRepo(required("ASF_REPO")), key: parseKey(required("ASF_NUMBER")) },
     interruptible: interruptible === "true",
     runId: Number(required("GITHUB_RUN_ID")),
     attempt: Number(required("GITHUB_RUN_ATTEMPT")),

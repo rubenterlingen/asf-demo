@@ -14,7 +14,6 @@ import { begin } from "../../lib/base.ts";
 import { prepareRun } from "../../lib/prepare.ts";
 import { githubIssues } from "../../lib/github.ts";
 import { describeSubject, repoPath } from "../../lib/subject.ts";
-import { ticketRef } from "../../lib/tracker.ts";
 import { agentTokenOf } from "../../lib/tasks.ts";
 import { prepare } from "../../lib/workspace.ts";
 
@@ -27,7 +26,7 @@ const agentToken = await mintToken(repoPath(run.subject.repo), agentTokenOf(run.
 await exportSecret("GH_TOKEN", agentToken);
 
 const tracker = githubIssues(gh);
-const view = await tracker.read(ticketRef(run.subject));
+const view = await tracker.read(run.subject);
 const { branch } = await prepare({
   task: run.task,
   subject: run.subject,

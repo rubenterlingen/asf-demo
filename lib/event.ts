@@ -1,11 +1,14 @@
-// The event the router receives: from the webhook receiver, made from GitHub's delivery, or from
-// the base's end of a run (`input-pending`, `retry`).
-import { parseRepo, type Kind, type SubjectRef } from "./subject.ts";
+// The event the router receives: from the webhook receiver, made from GitHub's or Jira's delivery
+// (lib/receiver.ts, lib/jira-webhook.ts), or from the base's end of a run (`input-pending`, `retry`).
+import { isKey, parseRepo, type Kind, type SubjectRef } from "./subject.ts";
 
 export type Event = {
   subject: SubjectRef;
   kind: Kind;
-  /** GitHub's webhook event name, `input-pending`, or `retry`. */
+  /**
+   * GitHub's webhook event name, `input-pending`, or `retry`. Jira's events come in GitHub's names:
+   * a ticket's labels and edits as `issues`, its comments as `issue_comment`.
+   */
   event: string;
   /** GitHub's action for the event, such as `created` or `labeled`. */
   action: string | null;
@@ -49,11 +52,11 @@ export function parseEvent(json: string): Event {
   const kind = text("kind");
   if (kind !== "ticket" && kind !== "pr")
     throw new Error(`The event's kind must be ticket or pr, not '${kind}'.`);
-  const number = Number(payload.number);
-  if (!Number.isInteger(number) || number < 1)
-    throw new Error("The event's number must be a ticket or PR number.");
+  // A GitHub number comes as a number, a Jira key as a string.
+  const key = String(payload.number);
+  if (!isKey(key)) throw new Error("The event's number must be a ticket or PR number, or a Jira key.");
   return {
-    subject: { repo: parseRepo(text("repo")), number },
+    subject: { repo: parseRepo(text("repo")), key },
     kind,
     event: text("event"),
     action: optional("action"),

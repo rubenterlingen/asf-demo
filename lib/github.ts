@@ -3,9 +3,8 @@ import { createSign } from "node:crypto";
 import type { ConversationEntry } from "./conversation.ts";
 import type { Input } from "./input.ts";
 import type { Entry, PrSources } from "./retro.ts";
-import type { SubjectRef, TargetRepo } from "./subject.ts";
-import { repoPath } from "./subject.ts";
-import type { SubjectView, TicketHistory, TicketRef, TicketTracker } from "./tracker.ts";
+import { GITHUB_KEY, repoPath, type SubjectRef, type TargetRepo } from "./subject.ts";
+import type { SubjectView, TicketHistory, TicketTracker } from "./tracker.ts";
 
 export class GitHubError extends Error {
   readonly status: number;
@@ -173,9 +172,23 @@ export type Permissions = Record<string, "read" | "write">;
 /** ASF's own repo, as owner/name, where the task workflows run, and a client for it. */
 export type Asf = { gh: GitHub; repo: string };
 
+/** An issue or PR as GitHub's API names it: by its number. */
+export type IssueRef = { repo: TargetRepo; number: number };
+
+/** The subject as GitHub names it; a key that isn't a GitHub number, as Jira's `POR-1`, throws. */
+export function issueRef(subject: SubjectRef): IssueRef {
+  if (!GITHUB_KEY.test(subject.key)) {
+    throw new Error(`GitHub Issues has no ticket '${subject.key}': its keys are issue numbers.`);
+  }
+  return { repo: subject.repo, number: Number(subject.key) };
+}
+
+/** An issue or PR as the rest of the factory names it: by its number, as its key. */
+export const subjectOf = (ref: IssueRef): SubjectRef => ({ repo: ref.repo, key: String(ref.number) });
+
 export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
   const { call, download, graphql, graphqlAt, request } = api(apiUrl, token);
-  const issuePath = (subject: SubjectRef) =>
+  const issuePath = (subject: IssueRef) =>
     `/repos/${repoPath(subject.repo)}/issues/${String(subject.number)}`;
 
   async function allPages<T>(first: Page<T>, next: (after: string) => Promise<Page<T>>): Promise<T[]> {
@@ -306,7 +319,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       return allowed;
     },
 
-    async readSubject(ref: SubjectRef): Promise<SubjectView> {
+    async readSubject(ref: IssueRef): Promise<SubjectView> {
       const { data, date } = await graphqlAt(SUBJECT_QUERY, {
         owner: ref.repo.owner,
         name: ref.repo.name,
@@ -383,11 +396,11 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     },
 
     /**
-     * A PR as a retro looks back on it, with the numbers of the tickets it closes. Its comments are
+     * A PR as a retro looks back on it, with the keys of the tickets it closes. Its comments are
      * read in full; the other lists up to 100 each (the newest 100 commits), and `truncated` names
      * those with more.
      */
-    async readRetroSources(ref: SubjectRef): Promise<PrSources> {
+    async readRetroSources(ref: IssueRef): Promise<PrSources> {
       const data = await graphql<{ repository: { pullRequest: RetroNode | null } }>(RETRO_QUERY, {
         owner: ref.repo.owner,
         name: ref.repo.name,
@@ -447,24 +460,24 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
             ),
           };
         }),
-        closes: pr.closingIssuesReferences.nodes.map((ticket) => ticket.number),
+        closes: pr.closingIssuesReferences.nodes.map((ticket) => String(ticket.number)),
         truncated,
       };
     },
 
-    /** The numbers of the tickets a PR closes, by GitHub's closing references: up to 10. */
-    async closingTickets(ref: SubjectRef): Promise<number[]> {
+    /** The keys of the tickets a PR closes, by GitHub's closing references: up to 10. */
+    async closingTickets(ref: IssueRef): Promise<string[]> {
       const data = await graphql<{
         repository: { pullRequest: { closingIssuesReferences: Nodes<{ number: number }> } | null };
       }>(CLOSING_QUERY, { owner: ref.repo.owner, name: ref.repo.name, number: ref.number });
-      return data.repository.pullRequest?.closingIssuesReferences.nodes.map((t) => t.number) ?? [];
+      return data.repository.pullRequest?.closingIssuesReferences.nodes.map((t) => String(t.number)) ?? [];
     },
 
     /**
      * A ticket as a retro looks back on it: its comments in full, with their authors' association,
      * and up to 100 label changes; `labelHistoryCut` when it has more.
      */
-    async readTicketHistory(ref: SubjectRef): Promise<TicketHistory> {
+    async readTicketHistory(ref: IssueRef): Promise<TicketHistory> {
       const data = await graphql<{ repository: { issue: TicketNode | null } }>(TICKET_HISTORY_QUERY, {
         owner: ref.repo.owner,
         name: ref.repo.name,
@@ -499,7 +512,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
      * Posts a comment on the subject, or with `thread` a reply in that review thread of a PR, by
      * its first comment's ID; returns the new comment's ID.
      */
-    async createComment(subject: SubjectRef, body: string, thread?: number): Promise<number> {
+    async createComment(subject: IssueRef, body: string, thread?: number): Promise<number> {
       const path =
         thread === undefined
           ? `${issuePath(subject)}/comments`
@@ -535,7 +548,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
      * clock when it answered.
      */
     async commentsSince(
-      subject: SubjectRef,
+      subject: IssueRef,
       since: string,
     ): Promise<{ comments: CommentEntry[]; readAt: string }> {
       type Rest = { id: number; body: string; user: { login: string } | null; created_at: string };
@@ -551,7 +564,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     },
 
     /** When `label` was last added to a subject, by GitHub's clock; undefined when the last 20 labels added to it don't have it. */
-    async labeledAt(subject: SubjectRef, label: string): Promise<string | undefined> {
+    async labeledAt(subject: IssueRef, label: string): Promise<string | undefined> {
       type Labeled = { createdAt: string; label: { name: string } };
       const data = await graphql<{
         repository: { issueOrPullRequest: { timelineItems: { nodes: Labeled[] } } | null };
@@ -565,12 +578,12 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
         .at(-1)?.createdAt;
     },
 
-    async labels(subject: SubjectRef): Promise<string[]> {
+    async labels(subject: IssueRef): Promise<string[]> {
       const labels = await call<{ name: string }[]>("GET", `${issuePath(subject)}/labels`);
       return labels.map((label) => label.name);
     },
 
-    async addLabel(subject: SubjectRef, label: string): Promise<void> {
+    async addLabel(subject: IssueRef, label: string): Promise<void> {
       await call("POST", `${issuePath(subject)}/labels`, { labels: [label] });
     },
 
@@ -578,7 +591,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
      * Removes a label; a label that isn't there is fine. Returns whether this call removed it, so
      * of two callers at once only one takes it.
      */
-    async removeLabel(subject: SubjectRef, label: string): Promise<boolean> {
+    async removeLabel(subject: IssueRef, label: string): Promise<boolean> {
       try {
         await call("DELETE", `${issuePath(subject)}/labels/${encodeURIComponent(label)}`);
         return true;
@@ -639,12 +652,12 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     },
 
     /** Closes a ticket as completed or not planned; one that's closed already is fine. */
-    async closeTicket(subject: SubjectRef, reason: "completed" | "not_planned"): Promise<void> {
+    async closeTicket(subject: IssueRef, reason: "completed" | "not_planned"): Promise<void> {
       await call("PATCH", issuePath(subject), { state: "closed", state_reason: reason });
     },
 
     /** Posts a comment, and returns it as GitHub made it. */
-    async addComment(subject: SubjectRef, body: string): Promise<CommentEntry> {
+    async addComment(subject: IssueRef, body: string): Promise<CommentEntry> {
       return restComment(await call<RestComment>("POST", `${issuePath(subject)}/comments`, { body }));
     },
 
@@ -671,7 +684,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     },
 
     /** The labels added to and taken off a subject, oldest first, up to 100 events. */
-    async labelChanges(subject: SubjectRef): Promise<LabelEvent[]> {
+    async labelChanges(subject: IssueRef): Promise<LabelEvent[]> {
       type Rest = {
         event: string;
         label?: { name: string };
@@ -714,21 +727,21 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     },
 
     /** Replaces a ticket's body; on a PR, its description. */
-    async editBody(subject: SubjectRef, body: string): Promise<void> {
+    async editBody(subject: IssueRef, body: string): Promise<void> {
       await call("PATCH", issuePath(subject), { body });
     },
 
-    async editPullBody(subject: SubjectRef, body: string): Promise<void> {
+    async editPullBody(subject: IssueRef, body: string): Promise<void> {
       await call("PATCH", `/repos/${repoPath(subject.repo)}/pulls/${String(subject.number)}`, { body });
     },
 
-    async pull(subject: SubjectRef): Promise<Pull> {
+    async pull(subject: IssueRef): Promise<Pull> {
       const path = `/repos/${repoPath(subject.repo)}/pulls/${String(subject.number)}`;
       return restPull(await call<RestPull>("GET", path));
     },
 
     /** Closes a PR without merging it. */
-    async closePull(subject: SubjectRef): Promise<void> {
+    async closePull(subject: IssueRef): Promise<void> {
       const path = `/repos/${repoPath(subject.repo)}/pulls/${String(subject.number)}`;
       await call("PATCH", path, { state: "closed" });
     },
@@ -743,7 +756,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     },
 
     /** A PR's reviews, oldest first, up to 100; a review's time is when it was submitted. */
-    async reviews(subject: SubjectRef): Promise<CommentEntry[]> {
+    async reviews(subject: IssueRef): Promise<CommentEntry[]> {
       type Rest = { id: number; body: string | null; user: { login: string } | null; submitted_at: string };
       const path = `/repos/${repoPath(subject.repo)}/pulls/${String(subject.number)}/reviews?per_page=100`;
       return (await call<Rest[]>("GET", path)).map((r) => ({
@@ -755,13 +768,13 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     },
 
     /** A PR's review comments, oldest first, up to 100. */
-    async reviewComments(subject: SubjectRef): Promise<ReviewComment[]> {
+    async reviewComments(subject: IssueRef): Promise<ReviewComment[]> {
       const path = `/repos/${repoPath(subject.repo)}/pulls/${String(subject.number)}/comments?per_page=100`;
       return (await call<RestReviewComment[]>("GET", path)).map(restReviewComment);
     },
 
     /** Replies in the thread of review comment `id` on a PR. */
-    async replyInThread(subject: SubjectRef, id: number, body: string): Promise<ReviewComment> {
+    async replyInThread(subject: IssueRef, id: number, body: string): Promise<ReviewComment> {
       const path = `/repos/${repoPath(subject.repo)}/pulls/${String(subject.number)}/comments/${String(id)}/replies`;
       return restReviewComment(await call<RestReviewComment>("POST", path, { body }));
     },
@@ -917,15 +930,12 @@ const LABEL_DESCRIPTIONS: Partial<Record<string, string>> = { retro: "A retro's 
  * comments and labels are its issue's too, so End posts on a PR through this same tracker.
  */
 export function githubIssues(gh: GitHub): TicketTracker {
-  const issue = (ticket: TicketRef): SubjectRef => {
-    if (!/^[1-9]\d*$/.test(ticket.key)) {
-      throw new Error(`GitHub Issues has no ticket '${ticket.key}': its keys are issue numbers.`);
-    }
-    return { repo: ticket.repo, number: Number(ticket.key) };
-  };
+  const issue = issueRef;
   return {
     read: async (ticket) => gh.readSubject(issue(ticket)),
+    mayDirect: async (ticket, login) => gh.mayDirect(issue(ticket).repo, login),
     comment: async (ticket, body) => gh.createComment(issue(ticket), body),
+    updateComment: async (ticket, id, body) => gh.updateComment(issue(ticket).repo, id, body),
     deleteComment: async (ticket, id) => gh.deleteComment(issue(ticket).repo, id),
     addLabel: async (ticket, label) => gh.addLabel(issue(ticket), label),
     removeLabel: async (ticket, label) => gh.removeLabel(issue(ticket), label),

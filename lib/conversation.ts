@@ -63,11 +63,11 @@ const isWorking = (entry: ConversationEntry): boolean =>
   entry.byApp && readTag(entry.body).kind === "working";
 
 /**
- * The conversation of ticket or PR `number` as one `<conversation>`. Entries come in time order;
+ * The conversation of ticket or PR `key` as one `<conversation>`, under its `number`. Entries come in time order;
  * the comments of a review thread come together, where the thread's first comment falls. The
  * factory's replies come without their hidden tags, with the tag's task and mark as attributes.
  */
-export function renderConversation(entries: ConversationEntry[], kind: string, number: number): string {
+export function renderConversation(entries: ConversationEntry[], kind: string, key: string): string {
   const shown = entries.filter((entry) => !isWorking(entry));
   const at = (entry: ConversationEntry) => Date.parse(entry.createdAt);
   const threads = new Map<number, ConversationEntry[]>();
@@ -91,5 +91,5 @@ export function renderConversation(entries: ConversationEntry[], kind: string, n
     .sort((a, b) => a.at - b.at)
     .map((block) => block.text)
     .join("\n");
-  return element("conversation", { kind, number }, text);
+  return element("conversation", { kind, number: key }, text);
 }

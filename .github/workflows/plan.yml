@@ -11,7 +11,7 @@ on:
         description: The target repo, as owner/name.
         required: true
       number:
-        description: The ticket number in that repo.
+        description: The ticket's number in that repo, or its Jira key, as POR-1.
         required: true
       try:
         description: Which try of the task this is; a failed run's cleanup starts the next.

@@ -18,7 +18,7 @@ import {
   type SiftedSources,
   type SiftedTicket,
 } from "./retro.ts";
-import { describeSubject, type SubjectRef } from "./subject.ts";
+import { describeSubject, subjectName, type SubjectRef } from "./subject.ts";
 import type { OpenTicket, TicketTracker } from "./tracker.ts";
 import type { Pull } from "./github.ts";
 import type { TrackerOf } from "./outbox.ts";
@@ -124,7 +124,7 @@ function renderTicket(ticket: SiftedTicket): string {
   return `${element(
     "ticket",
     {
-      number: ticket.number,
+      key: ticket.key,
       url: ticket.url,
       labels: ticket.labels.join(",") || undefined,
       last_edited: ticket.lastEditedAt ?? undefined,
@@ -198,13 +198,13 @@ export async function gatherInputs(
   await writeFile(join(dir, "pr.md"), renderPr(sources));
   await writeFile(join(dir, "ci.md"), renderCi(sources));
   for (const ticket of sources.tickets) {
-    await writeFile(join(dir, `ticket-${String(ticket.number)}.md`), renderTicket(ticket));
+    await writeFile(join(dir, `ticket-${ticket.key}.md`), renderTicket(ticket));
   }
 
   const logs: string[] = [];
   const missing: string[] = [];
   for (const run of factoryRuns(sources)) {
-    const line = `- ${run.run}: ${run.task ?? "a task"} on #${String(run.on)}`;
+    const line = `- ${run.run}: ${run.task ?? "a task"} on ${subjectName(run.on)}`;
     if (await downloadLog(asf, run.run, join(dir, "logs", run.run)))
       logs.push(`${line}: \`logs/${run.run}/\``);
     else missing.push(`${line}: no log: Actions keeps them 30 days, and a run that stopped early has none`);
@@ -212,7 +212,7 @@ export async function gatherInputs(
 
   const tickets = sources.tickets.map(
     (t) =>
-      `- \`ticket-${String(t.number)}.md\`: ticket #${String(t.number)}, which the PR closes: its body and plan, comments and label history.`,
+      `- \`ticket-${t.key}.md\`: ticket ${subjectName(t.key)}, which the PR closes: its body and plan, comments and label history.`,
   );
   const sifted = leftAny(sources) || sources.tickets.some(leftAny);
   const readme = [
@@ -250,7 +250,7 @@ export const prepareRetro: Preparation = async ({ gh, tracker, asf, subject, dir
     promptArgs: {
       INPUTS: dir,
       ASF_REPO: asf.repo,
-      BRANCH: `${RETRO_BRANCH}${String(subject.number)}`,
+      BRANCH: `${RETRO_BRANCH}${subject.key}`,
     },
     secrets: {},
   };

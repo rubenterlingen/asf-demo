@@ -9,7 +9,7 @@ import { renderConversation } from "./conversation.ts";
 import { changesSince, hasNewInput, type Change, type Snapshot } from "./input.ts";
 import { parseEvent } from "./event.ts";
 import { LockTimeout, type Redis } from "./lock.ts";
-import { routeEvent, underLock, type RouterContext } from "./router.ts";
+import { commentsOn, routeEvent, underLock, type RouterContext } from "./router.ts";
 import {
   handledBefore,
   hasReplied,
@@ -40,7 +40,7 @@ import {
 } from "./runs.ts";
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
 import { postOutbox, readOutbox, type TrackerOf } from "./outbox.ts";
-import { ticketRef, type SubjectView, type TicketTracker } from "./tracker.ts";
+import type { SubjectView, TicketTracker } from "./tracker.ts";
 import { pushBranch, type Push } from "./workspace.ts";
 import {
   afterCloseOf,
@@ -132,7 +132,7 @@ export async function begin(
     changes: changesSince(handledBefore(view), view.snapshot),
   };
   if (showsConversation(run.task))
-    state.conversation = renderConversation(view.conversation, view.kind, run.subject.number);
+    state.conversation = renderConversation(view.conversation, view.kind, run.subject.key);
   if (handsOff(run.task)) {
     try {
       const others = (await runsAtWork(asf, run.subject, view)).filter((r) => !isSelf(r, run));
@@ -150,7 +150,7 @@ export async function begin(
   if (state.workingCommentId === undefined) {
     try {
       state.workingCommentId = await tracker.comment(
-        ticketRef(run.subject),
+        run.subject,
         workingBody(workingText(run.task), ownerName({ id: run.runId }), { task: run.task }),
       );
     } catch (error) {
@@ -221,10 +221,7 @@ async function deliver(
     reply = `I opened #${String(number)}.`;
   }
   if (pr.reply) {
-    await options.tracker.comment(
-      ticketRef(run.subject),
-      `${reply}\n\n${runTag(run, state, replyMark(run.task))}`,
-    );
+    await options.tracker.comment(run.subject, `${reply}\n\n${runTag(run, state, replyMark(run.task))}`);
   }
 }
 
@@ -234,7 +231,7 @@ async function deliver(
  */
 export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   const { gh, tracker } = options;
-  const ticket = ticketRef(run.subject);
+  const ticket = run.subject;
   let { result } = options;
   const errors: unknown[] = [];
   /** Runs one part of the wrap-up; on an error, records it and returns `fallback`. */
@@ -279,7 +276,7 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   /** The router's event for this subject, as every source sends it. */
   const event = (fields: Record<string, unknown>) => ({
     repo: repoPath(run.subject.repo),
-    number: run.subject.number,
+    number: run.subject.key,
     kind: state.kind,
     action: null,
     actor: options.appLogin,
@@ -300,7 +297,7 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
 
   /** Deletes a working comment: one in a review thread is the git host's. */
   const deleteWorking = (id: number, thread: number | undefined) =>
-    thread === undefined ? tracker.deleteComment(ticket, id) : gh.deleteComment(run.subject.repo, id, thread);
+    commentsOn(tracker, gh, ticket).delete(id, thread);
 
   /**
    * Under the subject's lock, so the router can't hand a working comment to a new run between the

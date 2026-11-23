@@ -4,11 +4,11 @@
 // lib/tasks.ts, as the router and the webhook receiver have no use for it.
 import { readState, writeState, type Run } from "./base.ts";
 import { connectFactoryTracker, exportSecret } from "./env.ts";
-import type { Asf, GitHub } from "./github.ts";
+import { issueRef, type Asf, type GitHub } from "./github.ts";
 import type { TrackerOf } from "./outbox.ts";
 import { prepareRetro } from "./retro-inputs.ts";
 import type { SubjectRef } from "./subject.ts";
-import { ticketRef, type SubjectView, type TicketTracker } from "./tracker.ts";
+import type { SubjectView, TicketTracker } from "./tracker.ts";
 import { element, escapeText, inline } from "./xml.ts";
 import { isTask, type TaskName } from "./tasks.ts";
 
@@ -44,13 +44,13 @@ const prepareTriage: Preparation = ({ view }) =>
  */
 const prepareReview: Preparation = async ({ gh, tracker, subject }) => {
   const tickets = [];
-  for (const number of await gh.closingTickets(subject)) {
-    const view = await tracker.read(ticketRef({ repo: subject.repo, number }));
+  for (const key of await gh.closingTickets(issueRef(subject))) {
+    const view = await tracker.read({ repo: subject.repo, key });
     const body = view.conversation.find((entry) => entry.kind === "ticket body");
     tickets.push(
       element(
         "ticket",
-        { number, url: body?.url },
+        { number: key, url: body?.url },
         [inline("title", body?.title ?? ""), element("body", {}, escapeText((body?.body ?? "").trim()))].join(
           "\n",
         ),

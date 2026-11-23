@@ -1,7 +1,7 @@
 // The ticket tracker, as the runner talks to it: Begin reads the run's ticket, End posts its
 // working comment's end, its replies, labels and the ticket's body. The agent never talks to it
-// (docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md). GitHub Issues is its one
-// implementation so far (lib/github.ts, githubIssues).
+// (docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md). Its implementations are GitHub
+// Issues (lib/github.ts, githubIssues) and Jira (lib/jira.ts); lib/trackers.ts picks a subject's.
 import type { ConversationEntry } from "./conversation.ts";
 import type { Snapshot } from "./input.ts";
 import type { Reply } from "./reply.ts";
@@ -32,13 +32,7 @@ export type SubjectView = {
  * A ticket by its tracker's own key, which is opaque: `42` in GitHub Issues, `PAY-123` in Jira.
  * GitHub Issues numbers a PR as one of its issues, so there a PR's number is a key too.
  */
-export type TicketRef = { repo: TargetRepo; key: string };
-
-/** The subject's ticket ref: its number is its key. */
-export const ticketRef = (subject: SubjectRef): TicketRef => ({
-  repo: subject.repo,
-  key: String(subject.number),
-});
+export type TicketRef = SubjectRef;
 
 /**
  * A ticket as a retro looks back on it: every comment, with how its author relates to the repo
@@ -68,8 +62,15 @@ export type OpenTicket = { ticket: TicketRef; title: string; body: string; url: 
 export type TicketTracker = {
   /** The ticket as it stands: its labels, its human input, the factory's replies, its conversation. */
   read(ticket: TicketRef): Promise<SubjectView>;
+  /**
+   * Whether `actor`, as the tracker names a person (a GitHub login, a Jira account ID), may direct
+   * the factory on the ticket: give it human input, and the go.
+   */
+  mayDirect(ticket: TicketRef, actor: string): Promise<boolean>;
   /** Posts a comment, as a working comment or a reply; returns its ID. */
   comment(ticket: TicketRef, body: string): Promise<number>;
+  /** Replaces a comment's body, as the router rewrites a working comment; false when it's gone. */
+  updateComment(ticket: TicketRef, id: number, body: string): Promise<boolean>;
   /** Deletes a comment; one that's gone already is fine. */
   deleteComment(ticket: TicketRef, id: number): Promise<void>;
   addLabel(ticket: TicketRef, label: string): Promise<void>;

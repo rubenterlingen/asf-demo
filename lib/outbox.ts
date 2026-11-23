@@ -8,9 +8,10 @@ import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { GitHub } from "./github.ts";
+import { commentsOn } from "./router.ts";
 import { RETRO_TICKET } from "./labels.ts";
 import type { SubjectRef, TargetRepo } from "./subject.ts";
-import { ticketRef, type TicketRef, type TicketTracker } from "./tracker.ts";
+import type { TicketRef, TicketTracker } from "./tracker.ts";
 
 /** Where a retro ticket goes: the target repo's ticket tracker, or the factory's own. */
 export type TicketFolder = "target" | "factory";
@@ -167,7 +168,7 @@ export async function postOutbox(
     labelsUnless?: readonly string[];
   },
 ): Promise<{ pr?: { title: string; body: string } }> {
-  const ticket = ticketRef(subject);
+  const ticket = subject;
   const references = new Map<string, string>();
   const trackers: Partial<Record<TicketFolder, TrackerOf>> = { target: { tracker, repo: subject.repo } };
   for (const retro of outbox.tickets) {
@@ -195,7 +196,7 @@ export async function postOutbox(
     for (const { body: text, thread } of outbox.replies) {
       const body = resolve(text);
       if (thread === undefined) await tracker.comment(ticket, body);
-      else await gh.createComment(subject, body, thread);
+      else await commentsOn(tracker, gh, subject).create(body, thread);
     }
   };
   if (repliesFirst) await replies();
