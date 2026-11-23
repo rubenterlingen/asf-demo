@@ -125,6 +125,8 @@ took after the label, by GitHub's clock, and each check's result. Smoke runs don
 chain guard, so the daily runs never pause #44. #44 must stay open, without other labels: another
 label would start another task.
 
+Last live check: 2026-11-23.
+
 ## Live test
 
 `.github/workflows/live-test.yml` has a test account go through whole conversations with the
