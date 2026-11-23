@@ -155,7 +155,7 @@ export type TrackerOf = { tracker: TicketTracker; repo: TargetRepo };
 export async function postOutbox(
   outbox: Outbox,
   {
-    trackers: targetTrackers,
+    trackers,
     gh,
     subject,
     factory,
@@ -172,13 +172,13 @@ export async function postOutbox(
   },
 ): Promise<{ pr?: { title: string; body: string } }> {
   const ticket = subject;
-  const tracker = targetTrackers.of(subject);
+  const tracker = trackers.of(subject);
   const references = new Map<string, string>();
-  const trackers: Partial<Record<TicketFolder, TrackerOf>> = {
-    target: { tracker: targetTrackers.default(subject.repo), repo: subject.repo },
+  const folders: Partial<Record<TicketFolder, TrackerOf>> = {
+    target: { tracker: trackers.default(subject.repo), repo: subject.repo },
   };
   for (const retro of outbox.tickets) {
-    const where = (trackers[retro.folder] ??= await factory());
+    const where = (folders[retro.folder] ??= await factory());
     let filed: TicketRef;
     if (retro.on === undefined) {
       filed = await where.tracker.create(where.repo, {
@@ -214,7 +214,7 @@ export async function postOutbox(
   if (held) console.log(`Left the labels as they are: ${held} is on, and its task goes on.`);
   for (const { action, label, key } of held ? [] : outbox.labels) {
     const on = key === undefined ? ticket : { repo: subject.repo, key };
-    const where = targetTrackers.of(on);
+    const where = trackers.of(on);
     if (action === "add") await where.addLabel(on, label);
     else await where.removeLabel(on, label);
   }

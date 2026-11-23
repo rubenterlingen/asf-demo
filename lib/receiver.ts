@@ -1,5 +1,5 @@
-// The webhook receiver: GitHub sends the App's events to /webhooks/github, and Jira its admin
-// webhook's to /webhooks/jira. It checks they come from GitHub or Jira, answers, and then routes
+// The webhook receiver: GitHub sends the App's events to /api/github, and Jira its admin
+// webhook's to /api/jira (web/app/api/). It checks they come from GitHub or Jira, answers, and then routes
 // the events in process: the routing goes on after the answer.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { parseEvent, type Event } from "./event.ts";
@@ -22,7 +22,7 @@ export type ReceiverConfig = {
   apiUrl: string;
   /** Where the subjects' locks are. */
   redis: Redis;
-  /** Jira's webhook secret; without it, /webhooks/jira refuses every delivery. */
+  /** Jira's webhook secret; without it, /api/jira refuses every delivery. */
   jiraSecret?: string;
   /** Where Jira's credentials are (lib/jira.ts jiraCredentialsFromEnv). */
   env?: NodeJS.ProcessEnv;
@@ -148,9 +148,8 @@ async function routeDelivery(
   installationId: number | undefined,
   config: ReceiverConfig,
 ): Promise<string> {
-  const [first] = events;
-  if (!first) return "";
-  const event = first;
+  const [event] = events;
+  if (!event) return "";
   const timer = stopwatch();
   const credentials = { apiUrl: config.apiUrl, clientId: config.clientId, privateKey: config.privateKey };
   // Both tokens at once: an ignored event pays for minting and revoking asf-demo's.
