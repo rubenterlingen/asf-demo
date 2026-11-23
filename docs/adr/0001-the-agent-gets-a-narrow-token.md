@@ -10,5 +10,6 @@ Every target repo, its files, its code and its people may be hostile, so the age
 ## Consequences
 
 - Known gap until the sandbox (#74): the agent runs unsandboxed on the runner, so it can change ASF's checkout, and what End runs, before End runs. Until then only Ruben's own repos are connected.
+- The agent follows a target's own agent files, whichever tool they're written for: they're how the people on that repo want the work done. A hostile one is contained by the narrow token and the sandbox (#74), not by skipping its files (#76, not planned).
 - A task's agent token is a row in `lib/tasks.ts`; a task the table doesn't know gets only Metadata: read.
 - The App can't push files under `.github/workflows/`, so the prompts keep workflow changes out of the commits.

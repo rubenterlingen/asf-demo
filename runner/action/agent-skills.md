@@ -18,3 +18,10 @@ The five default triage labels, and `needs-human` for a factory that is stuck. S
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. The factory's own language (ticket, reply, human input) is in `{{ASF}}/GLOSSARY.md`. See `{{ASF}}/docs/agents/domain.md`.
+
+### Agent files
+
+An agent file is any file written for an agent to read: instructions, rules, skills, prompts, custom agents or commands, for any tool (such as `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `.cursor/rules/`), and the docs they point to.
+
+- Follow the repo's own agent files, whichever tool they're written for, as its conventions.
+- Write every change to an agent file with the `writing-for-agents` skill.
