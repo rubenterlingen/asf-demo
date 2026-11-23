@@ -18,7 +18,7 @@ Your task's reply and `<promise>COMPLETE</promise>` say the task is done. When y
 
 ### Ticket tracker
 
-Tickets live in the GitHub Issues of the repo you're working in. See `{{ASF}}/docs/agents/issue-tracker.md`.
+Tickets live in the GitHub Issues of the repo you're working in. Read them as `{{ASF}}/docs/agents/issue-tracker.md` says; what you write on this run's ticket or PR goes in your outbox.
 
 ### Triage labels
 

@@ -115,10 +115,10 @@ function toOutbox(path: string, content: string): void {
   writeFileSync(`.asf/${path}`, content);
 }
 
-/** Posts to the run's ticket or PR (`issues` or `pulls`), with the run's GH_TOKEN. */
-async function post(kind: "issues" | "pulls", path: string, body: unknown): Promise<void> {
+/** Posts to the run's PR, with the run's GH_TOKEN: a review is the agent's own write. */
+async function post(path: string, body: unknown): Promise<void> {
   const { GITHUB_API_URL, GH_TOKEN, ASF_REPO, ASF_NUMBER } = process.env;
-  const url = `${GITHUB_API_URL ?? ""}/repos/${ASF_REPO ?? ""}/${kind}/${ASF_NUMBER ?? ""}/${path}`;
+  const url = `${GITHUB_API_URL ?? ""}/repos/${ASF_REPO ?? ""}/pulls/${ASF_NUMBER ?? ""}/${path}`;
   const response = await fetch(url, {
     method: "POST",
     headers: { authorization: `Bearer ${GH_TOKEN ?? ""}` },
@@ -145,7 +145,7 @@ if (scenario.threadReply) {
 }
 
 if (scenario.review) {
-  await post("pulls", "reviews", {
+  await post("reviews", {
     event: "COMMENT",
     body: [scenario.review.body, tag()].filter(Boolean).join("\n\n"),
     comments: scenario.review.comments.map((comment) => ({ ...comment, side: "RIGHT" })),
