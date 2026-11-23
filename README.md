@@ -46,6 +46,8 @@ asf-demo's Actions variables choose how every task runs:
 - `ASF_EFFORT`: how hard the agent thinks, on either CLI: `low`, `medium` or `high`. Unset,
   empty or anything else means `medium`.
 
+__ASF_EFFORT__ changes only *how much reasoning* the agent spends per run (<b>low</b>, <b>medium</b> or <b>high</b>); the task, the prompt and the CLI stay the same.
+
 The runner enables corepack, so a target repo whose `package.json` names its `packageManager`
 (pnpm, yarn) has it on PATH; the agent installs the dependencies itself.
 
