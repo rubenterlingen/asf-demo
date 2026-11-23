@@ -11,17 +11,16 @@ Memory of the chief-of-staff session for ASF (`rubenterlingen/asf-demo`). Every 
 - [open-threads](open-threads.md): what's in flight or waiting.
 
 ## Subsystems
-- [subsystem-run-base](subsystem-run-base.md): begin, run, end; the status comment and its marker.
-- [subsystem-router](subsystem-router.md): dispatch.yml, routing and task tables, chain guard.
-- [subsystem-tasks](subsystem-tasks.md): implement, plan, comment response, smoke.
+- [subsystem-run-base](subsystem-run-base.md): begin, run, end; replies and the working comment.
+- [subsystem-router](subsystem-router.md): routing in the receiver, runs at work, chain guard.
+- [subsystem-tasks](subsystem-tasks.md): implement, plan, comment response, review, retro, smoke.
 - [subsystem-receiver](subsystem-receiver.md): the webhook receiver on Vercel.
 
 ## Measurements
-- [timings](timings.md): where the time goes from a comment to 👀 and to the reply.
+- [timings](timings.md): where the time goes from a comment to the working comment and the reply.
 
 ## Specs
-- [spec-pr35-round2](spec-pr35-round2.md): no marker, subject 👀, triage, no Agree box.
-
+- [spec-pr35-round2](spec-pr35-round2.md): no marker, subject 👀, triage, no Agree box (👀 later dropped, #41).
 - [spec-pr-review](spec-pr-review.md): review task (#6) and triage on PRs.
 
 ## Decisions

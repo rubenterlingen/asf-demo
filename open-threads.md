@@ -1,6 +1,6 @@
 # Open threads
 
-As of 2026-11-20 21:45 UTC:
+Started 2026-11-20; dated entries below, newest last. Stale ones stay, superseded by later entries.
 
 - asf-demo PR #30 (status comment voice, asf-demo#29): merged on 2026-11-20 (supersedes "awaits merge").
 - Skills PR (`chief-of-staff`, `to-spec`, `to-tickets`, `implement-spec` via `npx skills add`) waits for #30, because one code branch is available. On 2026-11-20 22:00 UTC #30 merged; a subagent opened asf-demo PR #31 (`npx skills add mattpocock/skills`, pinned at `abeeaf9`), awaiting merge. Superseded 2026-11-21: #31 merged (45d8c39).
@@ -38,3 +38,5 @@ As of 2026-11-20 21:45 UTC:
 - 2026-11-23: #61 (live test) filed and building in parallel with #59 (/home/user/asf-livetest). PR order: #59 first, then #61. Ruben to create asf-tester + ASF_TESTER_TOKEN.
 - 2026-11-23: #62 merged (703224f, #59 threads). Live: thread reply on PR #64 → Thinking… in the thread at +3 s, answer in the thread at +29 s, working comment deleted, nothing on the PR. #63/#64 closed. Live test (#61) branch being merged with main (fake-github conflict) by its builder; its PR next.
 - 2026-11-23: #65 merged (fbd0196): live test. All of this round merged and live-tested except the live test's first real run (needs asf-tester + ASF_TESTER_TOKEN). Next: #40 to the factory; #54/#55 retro tickets; #45 guardrails later.
+- 2026-11-23: #54/#55 grilled (implement and plan say gently when the ask already holds, no PR; comment response and plan check facts in the files; run.ts passes only referenced prompt args). Building in a subagent (one PR); #40 measured in parallel (result goes to [timings](timings.md)). Both hit the usage limit and resumed at 08:57 UTC.
+- 2026-11-23 weekly lint: subsystem pages got dated superseding sections for fbd0196; still open: live test's first run (asf-tester + ASF_TESTER_TOKEN), #45 later, #10 (note: retro missed the triple answer on #48), #33, #36, portfolio PR #97, PR #99, #87.

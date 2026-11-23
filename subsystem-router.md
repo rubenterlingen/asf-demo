@@ -8,3 +8,9 @@ As of `asf-demo@c3d1e1c` (2026-11-20): `.github/workflows/dispatch.yml` → `run
 - `input-pending` skips the running check (the sender is still finishing).
 - Chain guard: 3 runs of a task without human input → `needs-human`; `needs-human` blocks only the App's events.
 - `rejection()` and `acknowledge()` are shared with the receiver (PR #26); the router no longer adds 👀 itself. See [subsystem-receiver](subsystem-receiver.md).
+
+## As of `asf-demo@fbd0196` (2026-11-23), supersedes the above
+- `dispatch.yml` is deleted (#41). The receiver routes in process inside `after()` under a per-subject Upstash Redis lock; the end step routes `input-pending` and `retry`. See [subsystem-receiver](subsystem-receiver.md), [decision-speed-routing](decision-speed-routing.md).
+- Runs at work = the runs list + claimed working comments (by id) + young unclaimed ones (#51). The router sets `agent:working` before a work task starts and clears it when stale.
+- `needs-human` comes only from the chain guard (#38); smoke is exempt from the guard. An `agent` label added by the App starts no triage.
+- No 👀 any more: the working comment is the acknowledgement.

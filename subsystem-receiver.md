@@ -7,3 +7,6 @@ As of `asf-demo@d307ed4` (PR #26, #16), live since 2026-11-20 ~21:06 UTC at `htt
 - The App subscribes to Issues, Issue comment, Pull request, Pull request review, Pull request review comment.
 - Portfolio's forwarder (`asf.yml`) was removed on 2026-11-20. 👀 now arrives in seconds; the router run starts ~10 s after a comment.
 - `web/vercel.json` (PR #28): Next.js, `npm ci`, `maxDuration` 10 s.
+
+## As of `asf-demo@fbd0196` (2026-11-23), supersedes the above
+- No 👀 and no `repository_dispatch`: the receiver routes in process (#41) and starts task workflows with `workflow_dispatch` (API 2026-03-10, returns `workflow_run_id`). `maxDuration` is 300 s on Fluid compute. Redis env: `KV_REST_API_URL`/`KV_REST_API_TOKEN`.
