@@ -121,7 +121,8 @@ export async function begin(
     seen: view.snapshot,
     changes: changesSince(handledBefore(view), view.snapshot),
   };
-  if (showsConversation(run.task)) state.conversation = renderConversation(view.conversation);
+  if (showsConversation(run.task))
+    state.conversation = renderConversation(view.conversation, view.kind, run.subject.number);
   if (handsOff(run.task)) {
     try {
       const others = (await runsAtWork(asf, run.subject, view)).filter((r) => !isSelf(r, run));

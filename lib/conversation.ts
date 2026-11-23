@@ -1,6 +1,8 @@
-// A ticket's or PR's conversation as a run's prompt shows it: the body, the comments, the reviews and
-// the review threads, in time order. Text from someone who may not direct the factory stays out of it.
+// A ticket's or PR's conversation as a run's prompt shows it, as XML (lib/xml.ts): the body, the
+// comments, the reviews and the review threads, in time order. Only the entries of people who may
+// direct the factory, and the body and the factory's own replies, come with their text.
 import { readTag } from "./reply.ts";
+import { element, escapeText, inline } from "./xml.ts";
 
 export type ConversationEntry = {
   kind: "ticket body" | "PR body" | "comment" | "review" | "review comment";
@@ -21,19 +23,32 @@ export type ConversationEntry = {
   thread?: { id: number; path: string; line: number | null };
 };
 
-/** What heads an entry: its kind, with a review's decision and commit. */
-const label = (entry: ConversationEntry): string =>
-  `${entry.kind}${entry.decision ? ` (${entry.decision})` : ""}${entry.commit ? ` on ${entry.commit.slice(0, 7)}` : ""}`;
+const TAGS = {
+  "ticket body": "body",
+  "PR body": "body",
+  comment: "comment",
+  review: "review",
+  "review comment": "review_comment",
+} as const;
 
-/** An entry as the prompt shows it: its full text when it came from the body, the factory or someone who may direct, else a link. */
+/** An entry as a tag: its text when it is the body, the factory's or from someone who may direct, else only its link. */
 function renderEntry(entry: ConversationEntry): string {
-  const { author, url } = entry;
   const full = entry.kind.endsWith("body") || entry.byApp || entry.mayDirect;
-  if (!full) return `${label(entry)} by @${author} (may not direct): ${url}`;
-  const role = entry.byApp ? "the factory" : entry.mayDirect ? "may direct" : "may not direct";
-  const head = `--- ${label(entry)} by @${author} (${role}), ${entry.createdAt}, ${url}`;
-  const title = entry.title === undefined ? "" : `\nTitle: ${entry.title}`;
-  return `${head}${title}\n\n${readTag(entry.body).text.trim() || "(empty)"}`;
+  const attrs = {
+    author: entry.author,
+    factory: entry.byApp ? true : undefined,
+    may_direct: entry.mayDirect,
+    ...(entry.kind === "review" ? { state: entry.decision ?? "commented", commit: entry.commit } : {}),
+    url: entry.url,
+    created: entry.createdAt,
+    ...(full ? {} : { omitted: true }),
+  };
+  if (!full) return element(TAGS[entry.kind], attrs);
+  const parts = [
+    ...(entry.title === undefined ? [] : [inline("title", entry.title)]),
+    escapeText(readTag(entry.body).text.trim()),
+  ];
+  return element(TAGS[entry.kind], attrs, parts.filter(Boolean).join("\n"));
 }
 
 /** The factory's working comments say only that it is at work: they stay out. */
@@ -41,11 +56,11 @@ const isWorking = (entry: ConversationEntry): boolean =>
   entry.byApp && readTag(entry.body).kind === "working";
 
 /**
- * The conversation as one fenced block labelled as human input. Entries come in time order; the
- * comments of a review thread come together, where the thread's first comment falls. The factory's
- * replies come without their hidden tags.
+ * The conversation of ticket or PR `number` as one `<conversation>`. Entries come in time order;
+ * the comments of a review thread come together, where the thread's first comment falls. The
+ * factory's replies come without their hidden tags.
  */
-export function renderConversation(entries: ConversationEntry[]): string {
+export function renderConversation(entries: ConversationEntry[], kind: string, number: number): string {
   const shown = entries.filter((entry) => !isWorking(entry));
   const at = (entry: ConversationEntry) => Date.parse(entry.createdAt);
   const threads = new Map<number, ConversationEntry[]>();
@@ -57,17 +72,17 @@ export function renderConversation(entries: ConversationEntry[]): string {
     const comments = (threads.get(entry.thread.id) ?? []).sort((a, b) => at(a) - at(b));
     if (comments[0] !== entry) return [];
     const { id, path, line } = entry.thread;
-    const where = line === null ? path : `${path}:${String(line)}`;
-    const text = [`Review thread ${String(id)} on ${where}`, ...comments.map(renderEntry)].join("\n\n");
+    const text = element(
+      "review_thread",
+      { id, path, line: line ?? undefined },
+      comments.map(renderEntry).join("\n"),
+    );
     return [{ at: at(entry), text }];
   });
   // Array.prototype.sort is stable: entries of one moment keep the order they came in.
   const text = blocks
     .sort((a, b) => a.at - b.at)
     .map((block) => block.text)
-    .join("\n\n");
-  // A fence longer than any run of backticks inside, so a quoted code block can't end it.
-  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map(([run]) => run.length));
-  const fence = "`".repeat(Math.max(3, longest + 1));
-  return `${fence}human-input\n${text}\n${fence}`;
+    .join("\n");
+  return element("conversation", { kind, number }, text);
 }
