@@ -102,3 +102,12 @@ The other 16 s of the job: checkout 1.3 s, setup-node 0.9 s, Begin 3.2 s, packag
 2. **The last turn after the work is done: 4.2 s in plan, 2.4 s in comment response.** The reply is already posted. The agent then writes a summary of several paragraphs that nobody reads, before `<promise>COMPLETE</promise>`. Option: have the prompts say that after the last `gh` write, the agent prints only `<promise>COMPLETE</promise>` and stops.
 
 3. **Writes to GitHub, one after another: 6 s in plan, about 2 s in comment response, besides the writes in the first block.** Plan made two separate `gh issue edit` calls (body, then labels) before its comment. Comment response posted an extra PR comment "so the run closes", after its thread reply. Option: in plan, combine them into one call, `gh issue edit --body-file <file> --remove-label ... --add-label ...`. In comment response, skip the extra PR comment when every answer went into its thread. The prompt since #62 already says so, but this run was on 213bace, before #62.
+
+## First run with the timing log (#68), 2026-11-23
+Plan on throwaway asf-demo#71, run 45151878941, main 8ef35ca, Copilot (Sonnet, effort medium). The plan went straight to a Plan section (no question round). Agent time 22.4 s (09:59:09.5 → 09:59:31.9); the #40 plan run was 28.1 s on a different ticket.
+- CLI start + first turn, up to the first tool call: 6.6 s.
+- Reading the thread: 16.2 → 21.1 s, about 5 s. Three reads of the same issue (`--comments`, `--json …`, then `--json body` to edit it), 2.1 s of it in `gh`. A first compound command (`cd …; gh issue view 71 --comments; …`) logged no `gh` lines: its `gh` didn't run or didn't go through the wrapper. Not yet explained.
+- Checking the README and writing the plan: about 4.3 s (one turn).
+- Writes: 2.9 s, now one `gh issue edit` (body + labels, 1.5 s) and the comment (0.9 s).
+- No closing summary: `<promise>COMPLETE</promise>` 0.8 s after the last write; the CLI took 2 s more to exit.
+So #69 (thread in the prompt) could save about 3–5 s of this 22 s; the CLI start and first turn (6.6 s) are the biggest single block.

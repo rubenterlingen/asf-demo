@@ -3,7 +3,7 @@
 What's in flight or waiting, as of 2026-11-23 10:00 UTC. History up to today: [open-threads-archive](open-threads-archive.md). Add new entries dated, newest last; move closed ones to the archive.
 
 ## In flight
-- asf-demo#68 (timing log, no closing summary, plan's writes in one call): building in a subagent with /implement + writing-for-agents. After merge: measure one real run with the new log, add it to [timings](timings.md).
+- asf-demo#68 merged (8ef35ca, PR #70); first measured run in [timings](timings.md). Throwaway #71 closed.
 - asf-demo#69 (thread in the prompt): waits for #68 and its measured run; Ruben wants a /grill-with-docs on it once #68 is done.
 
 ## Waiting on Ruben
