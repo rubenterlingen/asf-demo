@@ -6,7 +6,7 @@ The human input no run has handled yet, each a link to it:
 
 When that list is "None.", the request is the {{KIND}}'s body: someone just brought you in.
 
-Your replies end the run: post them after every other change, and end each with `{{REPLY_TAG}}`, in a thread too. They're required, because they tell the humans the run is over. Every draft posted in step 4 is a reply, and the run posts at least one. Each draft goes in exactly one place: where its entry was asked.
+Your replies end the run: post them after every other change. They're required, because they tell the humans the run is over. Every draft posted in step 4 is a reply, and the run posts at least one. Each draft goes in exactly one place: where its entry was asked.
 
 1. Read the {{KIND}} and its threads: `gh issue view {{NUMBER}} --comments` for a ticket; `gh pr view {{NUMBER}} --comments` and `gh api repos/{{REPO}}/pulls/{{NUMBER}}/comments` for a PR.
 2. Decide what each entry of the list needs, and draft the replies. This step is done when every entry has its decision.
@@ -28,7 +28,7 @@ Your replies end the run: post them after every other change, and end each with 
    - An unclear comment: draft one short question, as the `grilling` skill writes one.
    - A greeting or a thank-you: draft a one-line reply. On a first reply, say what you can do here: answer, plan, or implement.
 3. Hand off. For each label you noted, on its ticket or PR: remove that label, then add it, as two commands, because adding is what starts the task. For example: `gh issue edit 7 --remove-label agent:implement`, then `gh issue edit 7 --add-label agent:implement`.
-4. Post every draft now, after all other changes, each where its entry was asked:
+4. Post every draft now, after all other changes, each in its entry's place, and end the last one you post with `{{REPLY_TAG}}`, wherever it goes:
    - An entry that is a review comment: in its thread, `gh api repos/{{REPO}}/pulls/{{NUMBER}}/comments/<id>/replies -f body=<reply>`, where `<id>` is the thread's first comment: the entry's `in_reply_to_id`, or its own ID when it has none.
    - Every other entry: a comment on the {{KIND}}, `gh issue comment {{NUMBER}} --body-file <file>`.
 

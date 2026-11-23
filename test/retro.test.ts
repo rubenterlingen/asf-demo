@@ -591,14 +591,17 @@ test("a retro that fails on its last try says agent:retro tries again, as a repl
   );
 });
 
-test("the review of a retro PR, which closes no ticket, takes the PR's body as its plan", async () => {
+test("the review of a retro PR, which closes no ticket, has the PR's body stand in for the plan", async () => {
   world.branch("agent/retro-20");
   world.gh.addSubject(21, "pr", "agent/retro-20");
   const log = join(world.dir, "prompts.txt");
 
   await world.job({ number: 21, workflow: "review", claude: { promptLog: log } }).all();
 
-  assert.match(readFileSync(log, "utf8"), /With none, as on a retro PR, the PR's body is the plan\./);
+  assert.match(
+    readFileSync(log, "utf8"),
+    /Without a ticket, as on a retro PR, the PR's body stands in for the plan\./,
+  );
 });
 
 test("only the words of the factory, people associated with the repo, and those who direct the factory go in; the rest are counted", async () => {

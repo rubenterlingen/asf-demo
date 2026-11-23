@@ -789,7 +789,11 @@ test("comment response answers each input once, where it was asked: a thread rep
     prompt,
     /When every entry got its answer in its thread, those answers are the run's replies, and the pr gets none\./,
   );
-  assert.match(prompt, /end each with `<!-- asf-reply [^`]+ -->`, in a thread too/);
+  assert.match(
+    prompt,
+    /4\. Post every draft now, after all other changes, each in its entry's place, and end the last one you post with `<!-- asf-reply [^`]+ -->`, wherever it goes:/,
+  );
+  assert.doesNotMatch(prompt, /end each with/, "the tag goes on the last answer only");
 });
 
 test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptible task", async () => {

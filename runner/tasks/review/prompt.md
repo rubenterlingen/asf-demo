@@ -4,7 +4,7 @@ Your review is the run's one reply and its only write: post it as the last step,
 
 1. Read the PR: `gh pr view {{NUMBER}} --json title,body,baseRefName,headRefOid,closingIssuesReferences`. This step is done when you know its base branch, its head commit, and the ticket it closes ("Closes #<n>"), or that it closes none.
 2. Find the spec: the plan, and the instructions given on the PR since.
-   - The plan: with a ticket, read it, `gh issue view <n> --json title,body`, and the plan is in its body. With none, as on a retro PR, the PR's body is the plan.
+   - The plan: with a ticket, read it, `gh issue view <n> --json title,body`, and the plan is in its body. Without a ticket, as on a retro PR, the PR's body stands in for the plan.
    - The instructions: read the PR's comments, review comments and thread replies, `gh pr view {{NUMBER}} --comments` and `gh api repos/{{REPO}}/pulls/{{NUMBER}}/comments`. Each one from a person who may direct the factory, whose role `gh api repos/{{REPO}}/collaborators/<login>/permission --jq .role_name` is admin, maintain, write or triage, is part of the spec. A later instruction wins over the plan where they differ.
 
    This step is done when you know the plan and every instruction on the PR, and which of them wins where they differ.
@@ -28,7 +28,7 @@ Your review is the run's one reply and its only write: post it as the last step,
    ```
 
    - Each finding anchored to a changed line is an inline comment there.
-   - The summary is short: the number of findings per axis and the worst one in each, then every finding anchored to no changed line. With no ticket, it says the Spec axis took the PR's body as the plan, as the PR closes no ticket. With no findings, it says so.
+   - The summary is short: the number of findings per axis and the worst one in each, then every finding anchored to no changed line. Without a ticket, it says the PR's body stood in for the plan, as the PR closes no ticket. With no findings, it says so.
    - When GitHub answers 422, it rejected an anchor: post once more with every inline comment moved into the summary and `comments` empty.
 
 6. Print <promise>COMPLETE</promise> on a line of its own.
