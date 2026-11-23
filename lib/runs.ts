@@ -1,5 +1,6 @@
 // The task runs on a subject that GitHub Actions hasn't completed: queued, waiting or in progress.
-import { GitHubError, isActiveStatus, type Asf, type SubjectView } from "./github.ts";
+import { GitHubError, isActiveStatus, type Asf } from "./github.ts";
+import type { SubjectView } from "./tracker.ts";
 import {
   hasAnyAttemptReplied,
   hasReplied,

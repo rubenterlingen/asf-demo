@@ -1,30 +1,11 @@
 // The only module that talks to GitHub. Its methods are what ASF does, not HTTP verbs.
 import { createSign } from "node:crypto";
 import type { ConversationEntry } from "./conversation.ts";
-import type { Input, Snapshot } from "./input.ts";
-import type { Reply } from "./reply.ts";
+import type { Input } from "./input.ts";
 import type { Entry, RetroSources } from "./retro.ts";
-import type { Kind, SubjectRef, TargetRepo } from "./subject.ts";
+import type { SubjectRef, TargetRepo } from "./subject.ts";
 import { repoPath } from "./subject.ts";
-
-export type SubjectView = {
-  kind: Kind;
-  /** False for a closed ticket and a closed or merged PR. */
-  open: boolean;
-  labels: string[];
-  /** A PR's head branch. */
-  headRef: string | undefined;
-  /** A PR whose head branch is in a fork. */
-  fromFork: boolean;
-  /** The human input on the subject. */
-  snapshot: Snapshot;
-  /** The App's comments, reviews and review comments: its replies. */
-  replies: Reply[];
-  /** The body, comments, reviews and review comments, as they stood when GitHub answered. */
-  conversation: ConversationEntry[];
-  /** When GitHub answered the read, by its own clock: what changed before then is in this view. */
-  readAt: string;
-};
+import type { SubjectView, TicketRef, TicketTracker } from "./tracker.ts";
 
 export class GitHubError extends Error {
   readonly status: number;
@@ -686,6 +667,11 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       return (await call<{ number: number }>("POST", `/repos/${repoPath(repo)}/pulls`, pull)).number;
     },
 
+    /** Replaces a ticket's body; on a PR, its description. */
+    async editBody(subject: SubjectRef, body: string): Promise<void> {
+      await call("PATCH", issuePath(subject), { body });
+    },
+
     async editPullBody(subject: SubjectRef, body: string): Promise<void> {
       await call("PATCH", `/repos/${repoPath(subject.repo)}/pulls/${String(subject.number)}`, { body });
     },
@@ -875,6 +861,27 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     },
   };
   return client;
+}
+
+/**
+ * GitHub Issues as the ticket tracker, through `gh`: a ticket's key is its issue number. A PR's
+ * comments and labels are its issue's too, so End posts on a PR through this same tracker.
+ */
+export function githubIssues(gh: GitHub): TicketTracker {
+  const issue = (ticket: TicketRef): SubjectRef => {
+    if (!/^[1-9]\d*$/.test(ticket.key)) {
+      throw new Error(`GitHub Issues has no ticket '${ticket.key}': its keys are issue numbers.`);
+    }
+    return { repo: ticket.repo, number: Number(ticket.key) };
+  };
+  return {
+    read: async (ticket) => gh.readSubject(issue(ticket)),
+    comment: async (ticket, body) => gh.createComment(issue(ticket), body),
+    deleteComment: async (ticket, id) => gh.deleteComment(issue(ticket).repo, id),
+    addLabel: async (ticket, label) => gh.addLabel(issue(ticket), label),
+    removeLabel: async (ticket, label) => gh.removeLabel(issue(ticket), label),
+    editBody: async (ticket, body) => gh.editBody(issue(ticket), body),
+  };
 }
 
 /** A comment as the REST API lists it: a retro's entry's author, body and time, and its ID. */

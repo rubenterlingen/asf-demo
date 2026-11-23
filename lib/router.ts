@@ -2,7 +2,8 @@
 // webhook receiver calls it for GitHub's events, and a run's end step for its own input-pending
 // and retry, each in process and under the subject's lock.
 import { isInputEvent, type Event } from "./event.ts";
-import type { Asf, GitHub, SubjectView } from "./github.ts";
+import type { Asf, GitHub } from "./github.ts";
+import type { SubjectView } from "./tracker.ts";
 import { INPUT_PENDING, NEEDS_HUMAN, WORKING } from "./labels.ts";
 import { LockTimeout, NO_LOCK, RedisError, withLock, type Hold, type Redis } from "./lock.ts";
 import { unhandledThread } from "./input.ts";

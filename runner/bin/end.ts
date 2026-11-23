@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { logArtifact, uploadLog } from "../../lib/artifacts.ts";
 import { connectAsf, connectFromEnv, readRun, required, routeRetryDelays, stepFiles } from "../../lib/env.ts";
 import { end, runName, type Result } from "../../lib/base.ts";
+import { githubIssues } from "../../lib/github.ts";
 import { redisFromEnv } from "../../lib/lock.ts";
 
 const run = readRun();
@@ -24,6 +25,7 @@ try {
   errors.push(
     ...(await end(run, {
       gh,
+      tracker: githubIssues(gh),
       asf,
       router: { target: gh, asf, ref: required("GITHUB_REF"), appLogin: login },
       redis: redisFromEnv(),

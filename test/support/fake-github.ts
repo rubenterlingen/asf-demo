@@ -826,9 +826,17 @@ export class FakeGitHub {
     if ((match = at("/issues/(\\d+)")) && method === "PATCH") {
       const subject = this.subjects.get(Number(match[1]));
       if (!subject) return { status: 404, body: {} };
-      const patch = body as { state?: string; state_reason?: string };
-      if (patch.state === "closed") this.close(subject.number, patch.state_reason);
-      this.writes.push(`close ${String(subject.number)}`);
+      const patch = body as { state?: string; state_reason?: string; body?: string };
+      if (patch.body !== undefined) {
+        subject.body = patch.body;
+        subject.lastEditedAt = this.now();
+        subject.editor = viewer;
+        this.writes.push(`edit body ${String(subject.number)}`);
+      }
+      if (patch.state === "closed") {
+        this.close(subject.number, patch.state_reason);
+        this.writes.push(`close ${String(subject.number)}`);
+      }
       return { status: 200, body: issue(subject) };
     }
     if ((match = at("/issues/(\\d+)/events")) && method === "GET") {

@@ -1,0 +1,61 @@
+// The ticket tracker, as the runner talks to it: Begin reads the run's ticket, End posts its
+// working comment's end, its replies, labels and the ticket's body. The agent never talks to it
+// (docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md). GitHub Issues is its one
+// implementation so far (lib/github.ts, githubIssues).
+import type { ConversationEntry } from "./conversation.ts";
+import type { Snapshot } from "./input.ts";
+import type { Reply } from "./reply.ts";
+import type { Kind, SubjectRef, TargetRepo } from "./subject.ts";
+
+/** A ticket or PR as one read returned it. */
+export type SubjectView = {
+  kind: Kind;
+  /** False for a closed ticket and a closed or merged PR. */
+  open: boolean;
+  labels: string[];
+  /** A PR's head branch. */
+  headRef: string | undefined;
+  /** A PR whose head branch is in a fork. */
+  fromFork: boolean;
+  /** The human input on the subject. */
+  snapshot: Snapshot;
+  /** The App's comments, reviews and review comments: its replies. */
+  replies: Reply[];
+  /** The body, comments, reviews and review comments, as they stood when the read was answered. */
+  conversation: ConversationEntry[];
+  /** When the read was answered, by the tracker's own clock: what changed before then is in this view. */
+  readAt: string;
+};
+
+/**
+ * A ticket by its tracker's own key, which is opaque: `42` in GitHub Issues, `PAY-123` in Jira.
+ * GitHub Issues numbers a PR as one of its issues, so there a PR's number is a key too.
+ */
+export type TicketRef = { repo: TargetRepo; key: string };
+
+/** The subject's ticket ref: its number is its key. */
+export const ticketRef = (subject: SubjectRef): TicketRef => ({
+  repo: subject.repo,
+  key: String(subject.number),
+});
+
+/**
+ * What the runner does on a ticket. A comment's body ends with its hidden tag (lib/reply.ts), as
+ * a reply's and a working comment's do; comment IDs are the tracker's own.
+ */
+export type TicketTracker = {
+  /** The ticket as it stands: its labels, its human input, the factory's replies, its conversation. */
+  read(ticket: TicketRef): Promise<SubjectView>;
+  /** Posts a comment, as a working comment or a reply; returns its ID. */
+  comment(ticket: TicketRef, body: string): Promise<number>;
+  /** Deletes a comment; one that's gone already is fine. */
+  deleteComment(ticket: TicketRef, id: number): Promise<void>;
+  addLabel(ticket: TicketRef, label: string): Promise<void>;
+  /**
+   * Removes a label; a label that isn't there is fine. Returns whether this call removed it, so of
+   * two callers at once only one takes it.
+   */
+  removeLabel(ticket: TicketRef, label: string): Promise<boolean>;
+  /** Replaces the ticket's body, as a plan does. */
+  editBody(ticket: TicketRef, body: string): Promise<void>;
+};

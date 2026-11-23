@@ -12,7 +12,9 @@ import {
 } from "../../lib/env.ts";
 import { begin } from "../../lib/base.ts";
 import { prepareRun } from "../../lib/prepare.ts";
+import { githubIssues } from "../../lib/github.ts";
 import { describeSubject, repoPath } from "../../lib/subject.ts";
+import { ticketRef } from "../../lib/tracker.ts";
 import { agentTokenOf } from "../../lib/tasks.ts";
 import { prepare } from "../../lib/workspace.ts";
 
@@ -24,7 +26,8 @@ const { gh, token, login } = await connectFromEnv(run);
 const agentToken = await mintToken(repoPath(run.subject.repo), agentTokenOf(run.task));
 await exportSecret("GH_TOKEN", agentToken);
 
-const view = await gh.readSubject(run.subject);
+const tracker = githubIssues(gh);
+const view = await tracker.read(ticketRef(run.subject));
 const { branch } = await prepare({
   task: run.task,
   subject: run.subject,
@@ -39,6 +42,6 @@ const { branch } = await prepare({
   asfRoot: ASF_ROOT,
 });
 const asf = connectAsf();
-await begin(run, gh, view, stateFile, asf, branch);
+await begin(run, tracker, view, stateFile, asf, branch);
 await prepareRun(run, { gh, asf, dir: inputs }, stateFile);
 console.log(`${run.task} on ${describeSubject(run.subject)}, branch ${branch}.`);

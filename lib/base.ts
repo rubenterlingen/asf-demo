@@ -1,9 +1,9 @@
-// The base around every run: the labels, the working comment, the push, the closing reply, the
-// retry and pending input. begin() runs before the agent, end() after it.
+// The base around every run: the labels, the working comment, the agent's outbox, the push, the
+// closing reply, the retry and pending input. begin() runs before the agent, end() after it.
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { CHAIN_LIMIT, chainRuns } from "./chain.ts";
-import type { Asf, GitHub, SubjectView } from "./github.ts";
+import type { Asf, GitHub } from "./github.ts";
 import { INPUT_PENDING, NEEDS_HUMAN, WORKING } from "./labels.ts";
 import { renderConversation } from "./conversation.ts";
 import { changesSince, hasNewInput, type Change, type Snapshot } from "./input.ts";
@@ -39,13 +39,16 @@ import {
   type RunAtWork,
 } from "./runs.ts";
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
-import { pushBranch, readPrFile, type Push } from "./workspace.ts";
+import { postOutbox, readOutbox, readPrFile } from "./outbox.ts";
+import { ticketRef, type SubjectView, type TicketTracker } from "./tracker.ts";
+import { pushBranch, type Push } from "./workspace.ts";
 import {
   afterCloseOf,
   guarded,
   handsOff,
   isTask,
   prOf,
+  repliesFirst,
   showsConversation,
   replyMark,
   takesInput,
@@ -111,10 +114,10 @@ export async function writeState(stateFile: string, state: State): Promise<void>
   await writeFile(stateFile, JSON.stringify(state));
 }
 
-/** Starts a run on `view`, the subject as it was read first. */
+/** Starts a run on `view`, the subject as `tracker` read it first. */
 export async function begin(
   run: Run,
-  gh: GitHub,
+  tracker: TicketTracker,
   view: SubjectView,
   stateFile: string,
   asf: Asf,
@@ -145,8 +148,8 @@ export async function begin(
   if (handed?.thread !== undefined) state.workingCommentThread = handed.thread;
   if (state.workingCommentId === undefined) {
     try {
-      state.workingCommentId = await gh.createComment(
-        run.subject,
+      state.workingCommentId = await tracker.comment(
+        ticketRef(run.subject),
         workingBody(workingText(run.task), ownerName({ id: run.runId }), { task: run.task }),
       );
     } catch (error) {
@@ -167,7 +170,10 @@ function fallbackReply(run: Run, result: Result | undefined): string {
 export const ROUTE_RETRY_DELAYS_MS = [5_000, 10_000, 15_000];
 
 export type EndOptions = {
+  /** The git host: the push, the PR, a review thread's comments. */
   gh: GitHub;
+  /** Where the subject's comments and labels are, which the end reads and writes. */
+  tracker: TicketTracker;
   asf: Asf;
   /** Where the run's end routes its own input-pending and retry, in process, as the receiver does. */
   router: RouterContext;
@@ -207,7 +213,12 @@ async function deliver(run: Run, state: State, options: EndOptions): Promise<voi
     for (const label of ["agent", "agent:review"]) await gh.addLabel({ repo, number }, label);
     reply = `I opened #${String(number)}.`;
   }
-  if (pr.reply) await gh.createComment(run.subject, `${reply}\n\n${runTag(run, state, replyMark(run.task))}`);
+  if (pr.reply) {
+    await options.tracker.comment(
+      ticketRef(run.subject),
+      `${reply}\n\n${runTag(run, state, replyMark(run.task))}`,
+    );
+  }
 }
 
 /**
@@ -215,7 +226,8 @@ async function deliver(run: Run, state: State, options: EndOptions): Promise<voi
  * earlier one fails; the errors are returned, so the caller can fail the step.
  */
 export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
-  const { gh } = options;
+  const { gh, tracker } = options;
+  const ticket = ticketRef(run.subject);
   let { result } = options;
   const errors: unknown[] = [];
   /** Runs one part of the wrap-up; on an error, records it and returns `fallback`. */
@@ -232,7 +244,19 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   // the next run's sweep below.
   const state = await readState(options.stateFile);
   if (!state) return errors;
-  // First, so the reply that names the PR is the run's own. Work that doesn't arrive fails the run.
+  // The agent's outbox first, whatever the run's result, as though the agent had posted it as it
+  // worked: its reply stands, also when the run failed after. Then the push, and the PR, so the
+  // reply that names the PR is the run's own. Work that doesn't arrive fails the run.
+  const posted = await attempt(async () => {
+    await postOutbox(await readOutbox(options.workspace.checkout), {
+      tracker,
+      gh,
+      subject: run.subject,
+      repliesFirst: repliesFirst(run.task),
+    });
+    return true;
+  }, false);
+  if (!posted && result === "success") result = "failed";
   if (result === "success") {
     const delivered = await attempt(async () => {
       await deliver(run, state, options);
@@ -264,6 +288,10 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
       ? undefined
       : { id: workingCommentId, review: workingCommentThread !== undefined };
 
+  /** Deletes a working comment: one in a review thread is the git host's. */
+  const deleteWorking = (id: number, thread: number | undefined) =>
+    thread === undefined ? tracker.deleteComment(ticket, id) : gh.deleteComment(run.subject.repo, id, thread);
+
   /**
    * Under the subject's lock, so the router can't hand a working comment to a new run between the
    * read and the deletion. A lock that stays taken, the end does without.
@@ -286,13 +314,13 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   const readAndClearWorkingComments = async <T extends { keeps: boolean; keepsWorking: boolean }>(
     decide: (view?: SubjectView, active?: RunAtWork[]) => Promise<T>,
   ) => {
-    const view = await attempt(() => gh.readSubject(run.subject));
+    const view = await attempt(() => tracker.read(ticket));
     const active = await attempt(() => readRuns(view));
     const decided = await decide(view, active);
     const { keeps } = decided;
     const otherWork = active?.some((other) => !isSelf(other, run) && !TASKS[other.task].interruptible);
     if (!run.interruptible && !decided.keepsWorking && otherWork === false) {
-      await attempt(() => gh.removeLabel(run.subject, WORKING));
+      await attempt(() => tracker.removeLabel(ticket, WORKING));
     }
     const comments = view ? workingComments(view) : [];
     // The run deletes its own while it owns it, also unclaimed; without the subject it deletes it
@@ -300,12 +328,12 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
     const own = comments.find((c) => sameRef(refOf(c), ownRef));
     const owned = !view || (own !== undefined && (isOwnedBy(own.run, run.runId) || own.run === UNCLAIMED));
     if (workingCommentId !== undefined && owned && !keeps) {
-      await attempt(() => gh.deleteComment(run.subject.repo, workingCommentId, workingCommentThread));
+      await attempt(() => deleteWorking(workingCommentId, workingCommentThread));
     }
     if (view && active) {
       for (const leftover of comments) {
         if (!sameRef(refOf(leftover), ownRef) && isOver(leftover, view, active)) {
-          await attempt(() => gh.deleteComment(run.subject.repo, leftover.commentId, leftover.thread));
+          await attempt(() => deleteWorking(leftover.commentId, leftover.thread));
         }
       }
     }
@@ -387,7 +415,7 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
     const failed = result !== "success";
     if (!replied && (failed || view)) {
       const tag = runTag(run, state, failed ? "failed" : replyMark(run.task));
-      await attempt(() => gh.createComment(run.subject, `${fallbackReply(run, result)}\n\n${tag}`));
+      await attempt(() => tracker.comment(ticket, `${fallbackReply(run, result)}\n\n${tag}`));
     }
   };
   // A run that new input stopped, or a newer run replaced, posts nothing: the next run replies.
@@ -431,9 +459,9 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   // that still fails after its tries puts the label back and fails the step: the input waits for
   // the next run's end to send it on.
   const forwardPending = async () => {
-    if (!sends || !(await attempt(() => gh.removeLabel(run.subject, INPUT_PENDING)))) return;
+    if (!sends || !(await attempt(() => tracker.removeLabel(ticket, INPUT_PENDING)))) return;
     if ((await send({ event: "input-pending" })) === undefined) {
-      await attempt(() => gh.addLabel(run.subject, INPUT_PENDING));
+      await attempt(() => tracker.addLabel(ticket, INPUT_PENDING));
     }
   };
 

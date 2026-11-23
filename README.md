@@ -21,10 +21,17 @@ and git alike, with only its task's permissions (`lib/tasks.ts`, `agentToken`), 
 
 | Task | Agent token |
 |---|---|
-| smoke | Issues: write |
-| triage | Issues, Pull requests: write |
+| smoke | Issues: read |
+| triage | Issues, Pull requests: read |
 | review | Pull requests: write, Contents: read, Issues: read (the closed ticket's plan) |
-| plan, implement, comment response, retro | Contents: read, Issues and Pull requests: write |
+| plan, implement, comment response | Contents, Issues and Pull requests: read |
+| retro | Contents, Pull requests: read, Issues: write (its retro tickets) |
+
+The agent writes its replies, label changes and a ticket's new body to its outbox, `.asf/` in the
+checkout, and the run's end posts them through the ticket tracker (`lib/outbox.ts`,
+`lib/tracker.ts`), whatever the run's result, before anything else: a review's review and a
+retro's retro tickets are the agent's only own writes. Why:
+[`docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md`](docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md).
 
 The agent commits; the run's end pushes the run's branch alone, when it has new commits, after a
 run that succeeded. For implement and a retro, the agent writes the PR's title and body to
