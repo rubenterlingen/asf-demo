@@ -7,12 +7,19 @@ import { exportSecret, mintToken } from "./env.ts";
 import type { Asf, GitHub, Permissions } from "./github.ts";
 import { prepareRetro } from "./retro-inputs.ts";
 import type { SubjectRef } from "./subject.ts";
+import { ticketRef, type SubjectView, type TicketTracker } from "./tracker.ts";
+import { element, escapeText, inline } from "./xml.ts";
 import { isTask, type TaskName } from "./tasks.ts";
 
 export type PrepareContext = {
+  /** The git host. */
   gh: GitHub;
+  /** The target repo's ticket tracker. */
+  tracker: TicketTracker;
   asf: Asf;
   subject: SubjectRef;
+  /** The subject as Begin read it first. */
+  view: SubjectView;
   /** A folder of the run's own, for what the agent reads. */
   dir: string;
   /** A token for `repo` (owner/name) with only `permissions`. */
@@ -23,7 +30,40 @@ export type Preparation = (
   context: PrepareContext,
 ) => Promise<{ promptArgs: Record<string, string>; secrets: Record<string, string> }>;
 
-const PREPARATIONS: Partial<Record<TaskName, Preparation>> = { retro: prepareRetro };
+/** Triage's: the labels the ticket had as the run began, as `{{LABELS}}`. */
+const prepareTriage: Preparation = ({ view }) =>
+  Promise.resolve({
+    promptArgs: { LABELS: view.labels.length ? view.labels.map((l) => `\`${l}\``).join(", ") : "none" },
+    secrets: {},
+  });
+
+/**
+ * Review's: the tickets the PR closes, by the git host's closing references, as the ticket tracker
+ * has them, each with its title and body, which holds its plan, as `{{TICKETS}}`.
+ */
+const prepareReview: Preparation = async ({ gh, tracker, subject }) => {
+  const tickets = [];
+  for (const number of await gh.closingTickets(subject)) {
+    const view = await tracker.read(ticketRef({ repo: subject.repo, number }));
+    const body = view.conversation.find((entry) => entry.kind === "ticket body");
+    tickets.push(
+      element(
+        "ticket",
+        { number, url: body?.url },
+        [inline("title", body?.title ?? ""), element("body", {}, escapeText((body?.body ?? "").trim()))].join(
+          "\n",
+        ),
+      ),
+    );
+  }
+  return { promptArgs: { TICKETS: tickets.join("\n") || "None: the PR closes no ticket." }, secrets: {} };
+};
+
+const PREPARATIONS: Partial<Record<TaskName, Preparation>> = {
+  retro: prepareRetro,
+  review: prepareReview,
+  triage: prepareTriage,
+};
 
 /** Runs the task's preparation, if it has one, once begin() has written the run's state. */
 export async function prepareRun(

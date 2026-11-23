@@ -61,7 +61,15 @@ test("a ticket run works on agent/<n>, and ends with the agent's reply", async (
   assert.equal(existsSync(join(job.home, ".claude/skills/grilling/SKILL.md")), true);
   assert.match(job.exported, /^GH_TOKEN=ghs_2$/m, "the agent gets a token of its own");
   assert.match(begin.output, /::add-mask::ghs_2/);
-  assert.match(readFileSync(join(job.home, ".claude/CLAUDE.md"), "utf8"), /docs\/agents\/issue-tracker\.md/);
+  assert.match(
+    readFileSync(join(job.home, ".claude/CLAUDE.md"), "utf8"),
+    /What you need of them is in your prompt; what you write on them goes in your outbox\./,
+    "the agent reads no ticket tracker",
+  );
+  assert.doesNotMatch(
+    readFileSync(join(job.home, ".claude/CLAUDE.md"), "utf8"),
+    /issue-tracker\.md|GitHub Issues/,
+  );
   assert.match(
     readFileSync(join(job.home, ".claude/CLAUDE.md"), "utf8"),
     /go in your outbox, `\.asf\/` at the repo's root/,
@@ -1025,7 +1033,7 @@ test("comment response runs its own prompt on a PR, with the input it answers, a
   assert.match(prompt, /^You're answering human input on pr #8 in rubenterlingen\/portfolio/);
   assert.match(
     prompt,
-    /a failed review's: its hidden tag at the end, which the `<conversation>` leaves out, reads `failed task=review`.*note `agent:review` for this PR/,
+    /a failed review's: its entry in the `<conversation>` has `task="review"` and `mark="failed"`.*note `agent:review` for this PR/,
   );
   assert.match(prompt, new RegExp(`- new comment: ${comment.url}\n`));
   assert.match(
@@ -1141,12 +1149,8 @@ test("triage runs its own prompt on a ticket, as an interruptible task that repl
     prompt,
     /It's one comment, in `\.asf\/replies\/1\.md`, and the run posts it before your labels/,
   );
-  // The fake agent doesn't follow the steps, so the re-read before the label is checked as text.
-  assert.match(prompt, /Read the labels again.*`gh issue view 7 --json labels`/);
-  assert.match(
-    prompt,
-    /5\. Read the labels once more, right before the label: `gh issue view 7 --json labels`/,
-  );
+  assert.match(prompt, /the ticket's labels when this run began: none\./, "the labels are in the prompt");
+  assert.doesNotMatch(prompt, /gh issue/, "the agent reads nothing from the ticket tracker");
   assert.doesNotMatch(prompt, /needs-human/, "a question leaves the subject unstuck");
   assert.doesNotMatch(prompt, /\{\{/);
 });
@@ -1164,7 +1168,7 @@ test("with ASF_AGENT=copilot a task runs on Copilot CLI, with the same prompt, s
   assert.equal(existsSync(join(job.home, ".agents/skills/grilling/SKILL.md")), true);
   assert.match(
     readFileSync(join(job.home, ".copilot/copilot-instructions.md"), "utf8"),
-    /docs\/agents\/issue-tracker\.md/,
+    /goes in your outbox/,
   );
 });
 
@@ -1325,7 +1329,68 @@ test("review runs its own prompt on a PR, as an interruptible task, under a work
     /When GitHub answers 422.*post once more with every inline comment moved into the summary/,
   );
   assert.match(prompt, /gh api repos\/rubenterlingen\/portfolio\/pulls\/8\/reviews/);
+  assert.match(prompt, /None: the PR closes no ticket\./);
+  assert.doesNotMatch(prompt, /gh issue/, "the agent reads nothing from the ticket tracker");
   assert.doesNotMatch(prompt, /\{\{/);
+});
+
+test("review's prompt holds the tickets the PR closes, from the ticket tracker, with their plan", async () => {
+  world.branch("agent/7");
+  const ticket = world.gh.addSubject(7, "ticket");
+  Object.assign(ticket, { title: "Add a page", body: "A page.\n\n## Plan\n\nA <blue> page." });
+  world.gh.addSubject(8, "pr", "agent/7").closes.push(7);
+  const log = `${world.dir}/prompts.txt`;
+
+  await world.job({ number: 8, workflow: "review", claude: { promptLog: log, complete: false } }).all();
+
+  assert.match(
+    readFileSync(log, "utf8"),
+    /<ticket number="7" url="[^"]+\/issues\/7">\n<title>Add a page<\/title>\n<body>\nA page\.\n\n## Plan\n\nA &lt;blue&gt; page\.\n<\/body>\n<\/ticket>/,
+  );
+});
+
+test("a failed review's reply shows in the conversation as one, so a comment response can restart it", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
+  world.gh.comment(
+    8,
+    BOT_LOGIN,
+    "I couldn't finish reviewing this.\n\n<!-- asf-reply 77-1 2026-01-01T00:00:00.000Z failed task=review -->",
+  );
+  const log = `${world.dir}/prompts.txt`;
+
+  await world
+    .job({ number: 8, workflow: "comment-response", claude: { promptLog: log, complete: false } })
+    .all();
+
+  assert.match(
+    readFileSync(log, "utf8"),
+    /<comment author="asf-demo" factory="true" task="review" mark="failed" [^>]*>\nI couldn't finish reviewing this\.\n<\/comment>/,
+  );
+});
+
+test("triage's labels wait for a task label put on while it ran: that task goes on, and its reply still posts", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const job = world.job({
+    number: 7,
+    task: "triage",
+    interruptible: true,
+    claude: {
+      reply: "I'll plan this ticket first: the colour is open.",
+      unlabels: ["agent:plan", "agent:implement"],
+      labels: ["agent:plan"],
+    },
+  });
+
+  await job.begin();
+  world.gh.subject(7).labels.push("agent:implement");
+  await job.run();
+  const end = await job.end();
+
+  assert.equal(end.code, 0, end.output);
+  assert.match(end.output, /Left the labels as they are: agent:implement is on/);
+  assert.deepEqual(world.gh.subject(7).labels, ["agent", "agent:implement"]);
+  assert.deepEqual(world.gh.replies(7), ["I'll plan this ticket first: the colour is open."]);
 });
 
 test("a prompt gets only the arguments its template references: review's has no KIND or CHANGES", async () => {
@@ -1731,7 +1796,7 @@ const conversationIn = (prompt: string): string =>
     .replaceAll(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "<time>")
     .replaceAll(/(issuecomment|discussion_r|pullrequestreview)-?\d+/g, "$1<id>");
 
-test("the prompt holds the conversation as XML: the body, comments from people who may direct in full, the others as omitted links, the factory's replies without their tags", async () => {
+test("the prompt holds the conversation as XML: the body, comments from people who may direct in full, the others as omitted links, the factory's replies with their tag's task in place of the tag", async () => {
   const ticket = world.gh.addSubject(7, "ticket");
   ticket.title = "Add a page";
   ticket.body = "Please add a page.\n\n```sh\nnpm start\n```";
@@ -1764,7 +1829,7 @@ test("the prompt holds the conversation as XML: the body, comments from people w
       "Blue, please.",
       "</comment>",
       `<comment author="stranger" may_direct="false" url="${base}#issuecomment<id>" created="<time>" omitted="true"/>`,
-      `<comment author="asf-demo" factory="true" may_direct="false" url="${base}#issuecomment<id>" created="<time>">`,
+      `<comment author="asf-demo" factory="true" task="plan" may_direct="false" url="${base}#issuecomment<id>" created="<time>">`,
       "❓ Which colour?",
       "</comment>",
       "</conversation>",
@@ -1872,12 +1937,12 @@ test("each task's agent gets a token with only its own permissions, for gh and f
   world.branch("agent/7");
   world.gh.addSubject(8, "pr", "agent/7");
   const rows: Record<string, Record<string, string>> = {
-    smoke: { issues: "read" },
-    triage: { issues: "read", pull_requests: "read" },
-    review: { pull_requests: "write", contents: "read", issues: "read" },
-    plan: { contents: "read", issues: "read", pull_requests: "read" },
-    implement: { contents: "read", issues: "read", pull_requests: "read" },
-    "comment-response": { contents: "read", issues: "read", pull_requests: "read" },
+    smoke: { metadata: "read" },
+    triage: { pull_requests: "read" },
+    review: { pull_requests: "write", contents: "read" },
+    plan: { contents: "read" },
+    implement: { contents: "read", pull_requests: "read" },
+    "comment-response": { contents: "read", pull_requests: "read" },
     retro: { contents: "read", issues: "write", pull_requests: "read" },
   };
 

@@ -47,6 +47,7 @@ import {
   guarded,
   handsOff,
   isTask,
+  labelsUnlessOf,
   prOf,
   repliesFirst,
   showsConversation,
@@ -253,6 +254,7 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
       gh,
       subject: run.subject,
       repliesFirst: repliesFirst(run.task),
+      labelsUnless: labelsUnlessOf(run.task),
     });
     return true;
   }, false);

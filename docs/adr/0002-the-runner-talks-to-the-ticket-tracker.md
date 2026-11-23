@@ -1,6 +1,6 @@
 # The runner, not the agent, talks to the ticket tracker
 
-A target repo's tickets may live in GitHub Issues or in Jira (#87), so the factory talks to the ticket tracker through one interface, `lib/tracker.ts`, and only the runner does: Begin reads the ticket, and End posts the replies, the label changes and the ticket's new body that the agent wrote to its outbox, `.asf/` in the checkout, as it already posts the PR from `.asf/pr.md`. The agent holds no token that writes to the tracker, so its prompts stay the same for every tracker, a tracker's credential never reaches the agent, and #79's tool set can later go on the same interface.
+A target repo's tickets may live in GitHub Issues or in Jira (#87), so the factory talks to the ticket tracker through one interface, `lib/tracker.ts`, and only the runner does: Begin reads the ticket and puts what the agent needs of it in the prompt, and End posts the replies, the label changes and the ticket's new body that the agent wrote to its outbox, `.asf/` in the checkout, as it already posts the PR from `.asf/pr.md`. The agent holds no token that writes to the tracker, so its prompts stay the same for every tracker, a tracker's credential never reaches the agent, and #79's tool set can later go on the same interface.
 
 ## Considered Options
 
@@ -13,4 +13,5 @@ A target repo's tickets may live in GitHub Issues or in Jira (#87), so the facto
 - End posts in the order the prompts used to: the body, the label changes, then the replies, as a reply ends the run; triage's reply goes before its labels, as a label starts the next task (`repliesFirst` in `lib/tasks.ts`).
 - On GitHub a PR's comments and labels are its issue's, so End posts on a PR through the GitHub Issues tracker too, and a reply in a review thread through the git host.
 - Two writes stay with the agent for now: the review posts its own review, with Pull requests: write, and a retro files its own retro tickets, with Issues: write, as its retro PR closes the tickets it files.
+- The agent reads nothing from the tracker either: its prompt holds the conversation, triage's labels and the tickets a reviewed PR closes. Triage can no longer check the labels again right before it labels, so End leaves its label changes out when a task label went on meanwhile (`labelsUnless` in `lib/tasks.ts`). Every ticket read in `lib` goes through the interface; a retro reads more of a ticket than `read` returns, through `readHistory`.
 - A ticket's key is an opaque string, as Jira's `PAY-123`; in GitHub Issues it is the issue's number. The rest of the factory still knows subjects by their number.

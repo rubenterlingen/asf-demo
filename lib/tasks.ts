@@ -5,6 +5,7 @@ import type { GitHub, Permissions } from "./github.ts";
 import type { Mark } from "./reply.ts";
 import { RETRO_BRANCH, retroGate } from "./retro.ts";
 import type { SubjectRef } from "./subject.ts";
+import type { TicketTracker } from "./tracker.ts";
 
 export type Group = "work" | "respond" | "review" | "retro";
 
@@ -27,6 +28,11 @@ export type TaskInfo = {
    */
   repliesFirst?: true;
   /**
+   * Triage: End makes its label changes only while none of these is on the subject, as one put on
+   * since the run began is a task that started meanwhile, and goes on.
+   */
+  labelsUnless?: readonly string[];
+  /**
    * The tasks that talk and hand off share the respond group; the tasks they hand off to, the work
    * group. Review and retro have a group of their own each, so they run beside the others.
    */
@@ -45,7 +51,10 @@ export type TaskInfo = {
    * `<branchPrefix><number>`, from the default branch, and a PR from any branch under the prefix
    * gets no run of it.
    */
-  afterClose?: { branchPrefix: string; gate: (gh: GitHub, subject: SubjectRef) => Promise<string[]> };
+  afterClose?: {
+    branchPrefix: string;
+    gate: (gh: GitHub, tracker: TicketTracker, subject: SubjectRef) => Promise<string[]>;
+  };
   /** The prompt shows the subject's conversation (lib/conversation.ts) as `{{CONVERSATION}}`. */
   conversation?: true;
   /**
@@ -67,8 +76,8 @@ export type TaskInfo = {
   pr?: { reply: boolean };
 };
 
-/** The agent's token for a task that reads the repo's files, tickets and PRs: End posts and pushes for it. */
-const READS: Permissions = { contents: "read", issues: "read", pull_requests: "read" };
+/** The agent's token for a task that reads the repo's files and PRs: End posts and pushes for it, and the prompt holds what it needs of the ticket tracker. */
+const READS: Permissions = { contents: "read", pull_requests: "read" };
 
 export const TASKS = {
   implement: {
@@ -93,10 +102,11 @@ export const TASKS = {
     conversation: true,
     handsOff: true,
     repliesFirst: true,
+    labelsUnless: ["agent:plan", "agent:implement"],
     group: "respond",
     work: "triaging this",
     working: "Thinking…",
-    agentToken: { issues: "read", pull_requests: "read" },
+    agentToken: { pull_requests: "read" },
   },
   plan: {
     interruptible: true,
@@ -104,7 +114,7 @@ export const TASKS = {
     group: "work",
     work: "planning this",
     working: "Thinking…",
-    agentToken: READS,
+    agentToken: { contents: "read" },
   },
   review: {
     interruptible: true,
@@ -113,7 +123,7 @@ export const TASKS = {
     group: "review",
     work: "reviewing this",
     working: "Reviewing…",
-    agentToken: { pull_requests: "write", contents: "read", issues: "read" },
+    agentToken: { pull_requests: "write", contents: "read" },
   },
   smoke: {
     interruptible: false,
@@ -121,7 +131,7 @@ export const TASKS = {
     work: "the smoke test",
     working: "Thinking…",
     chainGuard: false,
-    agentToken: { issues: "read" },
+    agentToken: { metadata: "read" },
   },
   // On a closed PR, where a reply starts nothing: agent:retro tries again.
   retro: {
@@ -156,6 +166,9 @@ export const showsConversation = (task: string): boolean => info(task).conversat
 
 /** Whether a task's reply can hand its input on to a comment response. */
 export const handsOff = (task: string): boolean => info(task).handsOff ?? false;
+
+/** The labels whose presence makes End skip a task's label changes; none for most tasks. */
+export const labelsUnlessOf = (task: string): readonly string[] => info(task).labelsUnless ?? [];
 
 /** Whether End posts a task's replies before its other changes. */
 export const repliesFirst = (task: string): boolean => info(task).repliesFirst ?? false;

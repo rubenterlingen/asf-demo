@@ -43,5 +43,5 @@ const { branch } = await prepare({
 });
 const asf = connectAsf();
 await begin(run, tracker, view, stateFile, asf, branch);
-await prepareRun(run, { gh, asf, dir: inputs }, stateFile);
+await prepareRun(run, { gh, tracker, asf, dir: inputs, view }, stateFile);
 console.log(`${run.task} on ${describeSubject(run.subject)}, branch ${branch}.`);

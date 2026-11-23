@@ -1106,6 +1106,26 @@ export class FakeGitHub {
         const tickets = subject.closes.flatMap((n) => this.subjects.get(n) ?? []);
         return { data: { repository: { pullRequest: view.retro(subject, tickets) } } };
       }
+      case "AsfTicketHistory": {
+        const subject = this.subjects.get(variables.number as number);
+        return {
+          data: { repository: { issue: subject?.kind === "ticket" ? view.ticketHistory(subject) : null } },
+        };
+      }
+      case "AsfClosing": {
+        const subject = this.subjects.get(variables.number as number);
+        const closes = subject?.kind === "pr" ? subject.closes : [];
+        return {
+          data: {
+            repository: {
+              pullRequest:
+                subject?.kind === "pr"
+                  ? { closingIssuesReferences: { nodes: closes.map((number) => ({ number })) } }
+                  : null,
+            },
+          },
+        };
+      }
       case "AsfMoreRetroComments": {
         const subject = [...this.subjects.values()].find((s) => s.nodeId === variables.id);
         return {
@@ -1289,21 +1309,24 @@ class GraphView {
           },
         })),
       },
-      closingIssuesReferences: nodes(
-        tickets.map((t) => ({
-          id: t.nodeId,
-          number: t.number,
-          title: t.title,
-          body: t.body,
-          author: { login: t.author },
-          authorAssociation: this.associations.get(t.author) ?? "NONE",
-          url: t.url,
-          lastEditedAt: t.lastEditedAt,
-          labels: nodes(t.labels.map((name) => ({ name }))),
-          comments: this.page(t.comments, undefined, this.entry),
-          timelineItems: nodes(t.labelHistory.map(labelItem)),
-        })),
-      ),
+      closingIssuesReferences: nodes(tickets.map((t) => ({ number: t.number }))),
+    };
+  }
+
+  /** A ticket as a retro reads it from the ticket tracker. */
+  ticketHistory(t: Subject) {
+    const nodes = (items: unknown[]) => this.page(items, undefined, (item) => item);
+    return {
+      id: t.nodeId,
+      title: t.title,
+      body: t.body,
+      author: { login: t.author },
+      authorAssociation: this.associations.get(t.author) ?? "NONE",
+      url: t.url,
+      lastEditedAt: t.lastEditedAt,
+      labels: nodes(t.labels.map((name) => ({ name }))),
+      comments: this.page(t.comments, undefined, this.entry),
+      timelineItems: nodes(t.labelHistory.map(labelItem)),
     };
   }
 

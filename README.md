@@ -21,13 +21,16 @@ and git alike, with only its task's permissions (`lib/tasks.ts`, `agentToken`), 
 
 | Task | Agent token |
 |---|---|
-| smoke | Issues: read |
-| triage | Issues, Pull requests: read |
-| review | Pull requests: write, Contents: read, Issues: read (the closed ticket's plan) |
-| plan, implement, comment response | Contents, Issues and Pull requests: read |
+| smoke | Metadata: read |
+| triage | Pull requests: read |
+| review | Pull requests: write, Contents: read |
+| plan | Contents: read |
+| implement, comment response | Contents, Pull requests: read |
 | retro | Contents, Pull requests: read, Issues: write (its retro tickets) |
 
-The agent writes its replies, label changes and a ticket's new body to its outbox, `.asf/` in the
+The agent reads nothing from the ticket tracker: Begin puts what it needs of it in the prompt (the
+conversation, triage's labels, the tickets a reviewed PR closes) or in the retro's inputs. The
+agent writes its replies, label changes and a ticket's new body to its outbox, `.asf/` in the
 checkout, and the run's end posts them through the ticket tracker (`lib/outbox.ts`,
 `lib/tracker.ts`), whatever the run's result, before anything else: a review's review and a
 retro's retro tickets are the agent's only own writes. Why:

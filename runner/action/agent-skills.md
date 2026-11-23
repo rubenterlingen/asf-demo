@@ -1,7 +1,7 @@
 ## This run
 
 You're working on a ticket or PR of the repo you're in, for the people on it. Your config lives in `{{ASF}}`.
-On GitHub you write in the first person, as "I", with no name for yourself. "ASF", in these files and the glossary, is the factory's internal name: it never goes in what you post.
+In what you post, you write in the first person, as "I", with no name for yourself. "ASF", in these files and the glossary, is the factory's internal name: it never goes in what you post.
 The ticket or PR has this run's working comment, "Thinking…", "Building…" or "Reviewing…": leave it as it is, since the factory edits and deletes it.
 You're on this run's branch: `agent/<number>` for a ticket, the PR's branch for a PR, or the one your task names. Commit only to it: the run pushes it after you, as your own token can't.
 Your replies, label changes and the ticket's new body go in your outbox, `.asf/` at the repo's root, which is never committed: the run posts them after you. Each is a file:
@@ -18,7 +18,7 @@ Your task's reply and `<promise>COMPLETE</promise>` say the task is done. When y
 
 ### Ticket tracker
 
-Tickets live in the GitHub Issues of the repo you're working in. Read them as `{{ASF}}/docs/agents/issue-tracker.md` says; what you write on this run's ticket or PR goes in your outbox.
+Tickets live in the target repo's ticket tracker. What you need of them is in your prompt; what you write on them goes in your outbox.
 
 ### Triage labels
 

@@ -19,6 +19,7 @@ import {
   type SiftedTicket,
 } from "./retro.ts";
 import { describeSubject, type SubjectRef } from "./subject.ts";
+import type { TicketTracker } from "./tracker.ts";
 import { element, escapeText, inline, type Attrs } from "./xml.ts";
 
 /**
@@ -145,8 +146,14 @@ const leftAny = ({ left, textLeftOut }: Sift): boolean =>
  * go in (lib/retro.ts); a log Actions no longer has, and a list cut at the read's limit, are
  * listed in the README.
  */
-export async function gatherInputs(gh: GitHub, asf: Asf, subject: SubjectRef, dir: string): Promise<void> {
-  const sources = await readRetro(gh, subject);
+export async function gatherInputs(
+  gh: GitHub,
+  tracker: TicketTracker,
+  asf: Asf,
+  subject: SubjectRef,
+  dir: string,
+): Promise<void> {
+  const sources = await readRetro(gh, tracker, subject);
   await mkdir(join(dir, "logs"), { recursive: true });
   await writeFile(join(dir, "pr.md"), renderPr(sources));
   await writeFile(join(dir, "ci.md"), renderCi(sources));
@@ -199,8 +206,8 @@ export async function gatherInputs(gh: GitHub, asf: Asf, subject: SubjectRef, di
  * The retro's preparation: the inputs, and a token that can only write asf-demo's issues, for the
  * retro tickets.
  */
-export const prepareRetro: Preparation = async ({ gh, asf, subject, dir, mint }) => {
-  await gatherInputs(gh, asf, subject, dir);
+export const prepareRetro: Preparation = async ({ gh, tracker, asf, subject, dir, mint }) => {
+  await gatherInputs(gh, tracker, asf, subject, dir);
   return {
     promptArgs: {
       INPUTS: dir,

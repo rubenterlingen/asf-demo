@@ -27,7 +27,7 @@ try {
       gh,
       tracker: githubIssues(gh),
       asf,
-      router: { target: gh, asf, ref: required("GITHUB_REF"), appLogin: login },
+      router: { target: gh, tracker: githubIssues(gh), asf, ref: required("GITHUB_REF"), appLogin: login },
       redis: redisFromEnv(),
       routeRetryDelaysMs: routeRetryDelays(),
       appLogin: login,

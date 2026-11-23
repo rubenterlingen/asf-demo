@@ -81,7 +81,8 @@ export async function readOutbox(checkout: string): Promise<Outbox> {
 
 /**
  * Posts the outbox on the run's subject: the body, then the label changes, then the replies, as
- * a reply ends the run; with `repliesFirst`, the replies go before the rest. A reply in a review
+ * a reply ends the run; with `repliesFirst`, the replies go before the rest. With a label of
+ * `labelsUnless` on the subject by then, the label changes are left out. A reply in a review
  * thread goes through the git host, the rest through the ticket tracker.
  */
 export async function postOutbox(
@@ -91,7 +92,14 @@ export async function postOutbox(
     gh,
     subject,
     repliesFirst = false,
-  }: { tracker: TicketTracker; gh: GitHub; subject: SubjectRef; repliesFirst?: boolean },
+    labelsUnless = [],
+  }: {
+    tracker: TicketTracker;
+    gh: GitHub;
+    subject: SubjectRef;
+    repliesFirst?: boolean;
+    labelsUnless?: readonly string[];
+  },
 ): Promise<void> {
   const ticket = ticketRef(subject);
   const replies = async () => {
@@ -102,7 +110,12 @@ export async function postOutbox(
   };
   if (repliesFirst) await replies();
   if (outbox.body !== undefined) await tracker.editBody(ticket, outbox.body);
-  for (const { action, label, key } of outbox.labels) {
+  const held =
+    outbox.labels.length > 0 &&
+    labelsUnless.length > 0 &&
+    (await tracker.read(ticket)).labels.find((label) => labelsUnless.includes(label));
+  if (held) console.log(`Left the labels as they are: ${held} is on, and its task goes on.`);
+  for (const { action, label, key } of held ? [] : outbox.labels) {
     const on = key === undefined ? ticket : { repo: subject.repo, key };
     if (action === "add") await tracker.addLabel(on, label);
     else await tracker.removeLabel(on, label);

@@ -5,6 +5,7 @@
 import type { ConversationEntry } from "./conversation.ts";
 import type { Snapshot } from "./input.ts";
 import type { Reply } from "./reply.ts";
+import type { Entry, LabelChange } from "./retro.ts";
 import type { Kind, SubjectRef, TargetRepo } from "./subject.ts";
 
 /** A ticket or PR as one read returned it. */
@@ -40,6 +41,24 @@ export const ticketRef = (subject: SubjectRef): TicketRef => ({
 });
 
 /**
+ * A ticket as a retro looks back on it: every comment, with how its author relates to the repo
+ * (`association`, as the body's author's), and its label changes, oldest first;
+ * `labelHistoryCut` when there were more than one read returns.
+ */
+export type TicketHistory = {
+  title: string;
+  body: string;
+  author: string;
+  association: string;
+  url: string;
+  lastEditedAt: string | null;
+  labels: string[];
+  comments: Entry[];
+  labelHistory: LabelChange[];
+  labelHistoryCut: boolean;
+};
+
+/**
  * What the runner does on a ticket. A comment's body ends with its hidden tag (lib/reply.ts), as
  * a reply's and a working comment's do; comment IDs are the tracker's own.
  */
@@ -58,4 +77,6 @@ export type TicketTracker = {
   removeLabel(ticket: TicketRef, label: string): Promise<boolean>;
   /** Replaces the ticket's body, as a plan does. */
   editBody(ticket: TicketRef, body: string): Promise<void>;
+  /** The ticket as a retro looks back on it: more than `read` returns, and only for the retro. */
+  readHistory(ticket: TicketRef): Promise<TicketHistory>;
 };

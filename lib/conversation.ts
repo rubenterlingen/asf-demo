@@ -35,9 +35,14 @@ const TAGS = {
 function renderEntry(entry: ConversationEntry): string {
   const isBody = entry.kind.endsWith("body");
   const full = isBody || entry.byApp || entry.mayDirect;
+  // A reply of the factory's says, from its hidden tag, which task posted it and why it handled no input.
+  const ending = entry.byApp ? readTag(entry.body) : undefined;
+  const reply = ending?.kind === "reply" ? ending.tag : undefined;
   const attrs = {
     author: entry.author,
     factory: entry.byApp ? true : undefined,
+    task: reply?.task ?? undefined,
+    mark: reply?.mark ?? undefined,
     // The body is the request whoever wrote it: someone who may direct started the factory on it.
     may_direct: isBody ? undefined : entry.mayDirect,
     ...(entry.kind === "review" ? { state: entry.decision ?? "commented", commit: entry.commit } : {}),
@@ -60,7 +65,7 @@ const isWorking = (entry: ConversationEntry): boolean =>
 /**
  * The conversation of ticket or PR `number` as one `<conversation>`. Entries come in time order;
  * the comments of a review thread come together, where the thread's first comment falls. The
- * factory's replies come without their hidden tags.
+ * factory's replies come without their hidden tags, with the tag's task and mark as attributes.
  */
 export function renderConversation(entries: ConversationEntry[], kind: string, number: number): string {
   const shown = entries.filter((entry) => !isWorking(entry));
