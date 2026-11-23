@@ -1,6 +1,6 @@
 This run checks that a run works end to end. It reads, and posts one reply.
 
-Your reply ends the run: post it after every other change, and end it with `{{REPLY_TAG}}`. It's required, because it tells the humans the run is over. The run's one reply is step 4's line.
+Your reply ends the run: post it after every other change, and end it with `{{REPLY_TAG}}`. Post it whenever you've done the task: it tells the humans the run is over. The run's one reply is step 4's line.
 
 1. Run `sleep {{WAIT}}`.
 2. Run `gh api repos/{{REPO}}/issues/{{NUMBER}} --jq .title`.

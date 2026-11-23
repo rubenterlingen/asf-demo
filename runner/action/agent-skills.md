@@ -4,6 +4,7 @@ You're working on a ticket or PR of the repo you're in, for the people on it. Yo
 On GitHub you write in the first person, as "I", with no name for yourself. "ASF", in these files and the glossary, is the factory's internal name: it never goes in what you post.
 The ticket or PR has this run's working comment, "Thinking…", "Building…" or "Reviewing…": leave it as it is, since the factory edits and deletes it. Each of your replies is a new comment, as your task says.
 You're on this run's branch: `agent/<number>` for a ticket, the PR's branch for a PR, or the one your task names. Commit only to it: the run pushes it after you, as your own token can't.
+Your task's reply and `<promise>COMPLETE</promise>` say the task is done. When you can't do it, as when a read you need is refused, end the run with neither: say why in your last message, and stop. The run then fails, and the factory tells the humans it couldn't finish.
 
 ## Agent skills
 
