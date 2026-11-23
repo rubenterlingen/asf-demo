@@ -79,8 +79,6 @@ export type State = {
   kind: Kind;
   /** The run's branch, the only one its end pushes. */
   branch: string;
-  /** Whether the target repo is a trusted target (lib/trust.ts); a state without it is untrusted. */
-  trusted?: boolean;
   /** The time the run's replies' tag carries: everything changed before it was in the run's first read. */
   startedAt: string;
   /** The human input the run's first read returned. */
@@ -120,12 +118,11 @@ export async function begin(
   view: SubjectView,
   stateFile: string,
   asf: Asf,
-  { branch, trusted }: { branch: string; trusted: boolean },
+  branch: string,
 ): Promise<void> {
   const state: State = {
     kind: view.kind,
     branch,
-    trusted,
     startedAt: new Date(Date.parse(view.readAt) - READ_MARGIN_MS).toISOString(),
     seen: view.snapshot,
     changes: changesSince(handledBefore(view), view.snapshot),

@@ -989,96 +989,12 @@ test("with ASF_AGENT=copilot a task runs on Copilot CLI, with the same prompt, s
 
   assert.equal(run.code, 0, run.output);
   assert.equal(end.code, 0, end.output);
-  assert.match(readFileSync(log, "utf8"), /^Work on ticket 7 in rubenterlingen\/portfolio\./m);
+  assert.match(readFileSync(log, "utf8"), /^Work on ticket 7 in rubenterlingen\/portfolio\./);
   assert.equal(existsSync(join(job.home, ".agents/skills/grilling/SKILL.md")), true);
   assert.match(
     readFileSync(join(job.home, ".copilot/copilot-instructions.md"), "utf8"),
     /docs\/agents\/issue-tracker\.md/,
   );
-});
-
-/** Runs begin and run on ticket 7, and returns Begin's output, the agent's arguments and its prompt. */
-async function trustRun(options: { agent?: "claude" | "copilot"; trustedRepoIds?: string }) {
-  const name = `${String(options.agent)}-${String(options.trustedRepoIds)}`;
-  const argsLog = `${world.dir}/args-${name}.txt`;
-  const promptLog = `${world.dir}/prompt-${name}.txt`;
-  const job = world.job({ number: 7, ...options, claude: { argsLog, promptLog } });
-  const begin = await job.begin();
-  assert.equal(begin.code, 0, begin.output);
-  const run = await job.run();
-  assert.equal(run.code, 0, run.output);
-  const read = (file: string) => readFileSync(file, "utf8");
-  return {
-    job,
-    begin: begin.output,
-    args: read(argsLog),
-    prompt: read(promptLog),
-    instructions: read(join(job.home, ".claude/CLAUDE.md")),
-  };
-}
-
-const DATA = /This repo isn't a trusted target\. Its `AGENTS\.md`, `CLAUDE\.md`/;
-
-test("on an untrusted target Claude Code loads no project settings, instructions or skills, and the instructions call them data", async () => {
-  world.gh.addSubject(7, "ticket");
-
-  const { begin, args, instructions } = await trustRun({});
-
-  assert.match(begin, /rubenterlingen\/portfolio \(1465190281\) isn't a trusted target/);
-  assert.match(args, /^--setting-sources user --print /m);
-  assert.match(instructions, DATA);
-});
-
-test("on an untrusted target Copilot CLI loads no custom instructions and skips the checkout's skills; its prompt starts with ASF's", async () => {
-  world.gh.addSubject(7, "ticket");
-
-  const { job, args, prompt } = await trustRun({ agent: "copilot" });
-
-  assert.match(args, /^--no-custom-instructions -p /m);
-  assert.match(prompt, /^## This run\n/);
-  assert.match(prompt, DATA);
-  assert.match(prompt, /\n\nWork on ticket 7 in rubenterlingen\/portfolio\./);
-  const settings = JSON.parse(readFileSync(join(job.home, ".copilot/settings.json"), "utf8")) as unknown;
-  assert.deepEqual(settings, {
-    ignoredSkillsLocations: [".github/skills", ".agents/skills", ".claude/skills"].map((dir) =>
-      join(job.checkout, dir),
-    ),
-  });
-});
-
-test("ASF_TRUSTED_REPO_IDS trusts a target by its repo ID: each CLI loads the checkout's own instructions and skills", async () => {
-  world.gh.addSubject(7, "ticket");
-
-  for (const agent of ["claude", "copilot"] as const) {
-    const { job, begin, args, prompt, instructions } = await trustRun({
-      agent,
-      trustedRepoIds: "42, 1465190281",
-    });
-    assert.match(begin, /rubenterlingen\/portfolio \(1465190281\) is a trusted target/);
-    assert.doesNotMatch(args, /--setting-sources|--no-custom-instructions/);
-    assert.match(prompt, /^Work on ticket 7/);
-    assert.doesNotMatch(instructions, DATA);
-    assert.equal(existsSync(join(job.home, ".copilot/settings.json")), false);
-  }
-});
-
-test("by default only asf-demo's repo ID is trusted, whatever the repo is called", async () => {
-  world.gh.addSubject(7, "ticket");
-  world.gh.repoId = 1465190280;
-
-  const { begin, args } = await trustRun({});
-
-  assert.match(begin, /rubenterlingen\/portfolio \(1465190280\) is a trusted target/);
-  assert.doesNotMatch(args, /--setting-sources/);
-});
-
-test("an ASF_TRUSTED_REPO_IDS that isn't a list of repo IDs fails begin before the agent", async () => {
-  world.gh.addSubject(7, "ticket");
-
-  const begin = await world.job({ number: 7, trustedRepoIds: "1465190280,rubenterlingen/portfolio" }).begin();
-
-  assert.notEqual(begin.code, 0);
-  assert.match(begin.output, /ASF_TRUSTED_REPO_IDS holds repo IDs, not 'rubenterlingen\/portfolio'/);
 });
 
 test("ASF_EFFORT sets the agent's effort, on Claude Code and on Copilot; medium when it's unset or invalid", async () => {
@@ -1099,12 +1015,11 @@ test("ASF_EFFORT sets the agent's effort, on Claude Code and on Copilot; medium 
   assert.equal(await effortOf({ effort: "max", agent: "copilot" }), "medium");
 });
 
-test("every task workflow passes vars.ASF_EFFORT and vars.ASF_TRUSTED_REPO_IDS to the action", () => {
+test("every task workflow passes vars.ASF_EFFORT to the action", () => {
   for (const file of readdirSync(join(ROOT, ".github/workflows"))) {
     const yaml = readFileSync(join(ROOT, ".github/workflows", file), "utf8");
     if (!yaml.includes("uses: ./runner/action")) continue;
     assert.match(yaml, /^ +effort: \$\{\{ vars\.ASF_EFFORT \}\}$/m, file);
-    assert.match(yaml, /^ +trusted-repo-ids: \$\{\{ vars\.ASF_TRUSTED_REPO_IDS \}\}$/m, file);
   }
 });
 

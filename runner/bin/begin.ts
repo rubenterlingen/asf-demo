@@ -14,7 +14,6 @@ import { begin } from "../../lib/base.ts";
 import { prepareRun } from "../../lib/prepare.ts";
 import { describeSubject, repoPath } from "../../lib/subject.ts";
 import { agentTokenOf } from "../../lib/tasks.ts";
-import { trustedRepoIds, trustOf } from "../../lib/trust.ts";
 import { prepare } from "../../lib/workspace.ts";
 
 const run = readRun();
@@ -26,7 +25,6 @@ const agentToken = await mintToken(repoPath(run.subject.repo), agentTokenOf(run.
 await exportSecret("GH_TOKEN", agentToken);
 
 const view = await gh.readSubject(run.subject);
-const { trusted, line } = trustOf(view.repo, trustedRepoIds());
 const { branch } = await prepare({
   task: run.task,
   subject: run.subject,
@@ -39,10 +37,8 @@ const { branch } = await prepare({
   checkout,
   home: homedir(),
   asfRoot: ASF_ROOT,
-  trusted,
 });
 const asf = connectAsf();
-await begin(run, gh, view, stateFile, asf, { branch, trusted });
+await begin(run, gh, view, stateFile, asf, branch);
 await prepareRun(run, { gh, asf, dir: inputs }, stateFile);
 console.log(`${run.task} on ${describeSubject(run.subject)}, branch ${branch}.`);
-console.log(line);

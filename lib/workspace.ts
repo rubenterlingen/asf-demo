@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { appendFile, cp, mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Kind, SubjectRef } from "./subject.ts";
 import { repoPath } from "./subject.ts";
@@ -29,15 +29,7 @@ export type Workspace = {
   home: string;
   /** The asf-demo checkout: skills, docs and the CLAUDE.md template. */
   asfRoot: string;
-  /** Whether the target repo is a trusted target (lib/trust.ts). */
-  trusted: boolean;
 };
-
-/** Where Copilot CLI reads ASF's instructions in the home folder; on an untrusted target, its prompt carries them. */
-export const COPILOT_INSTRUCTIONS = ".copilot/copilot-instructions.md";
-
-/** The checkout's skill folders, as Copilot CLI finds them there. */
-const CHECKOUT_SKILLS = [".github/skills", ".agents/skills", ".claude/skills"];
 
 /**
  * The branch a run works on: the PR's own, or `agent/<n>` for a ticket. A task that looks back on
@@ -101,25 +93,15 @@ export async function prepare(workspace: Workspace): Promise<{ branch: string }>
 
   // The same skills and instructions where each agent looks: Claude Code, then Copilot CLI.
   const skills = join(workspace.asfRoot, ".agents/skills");
-  const read = (file: string) => readFile(join(workspace.asfRoot, "runner/action", file), "utf8");
-  const instructions = [
-    await read("agent-skills.md"),
-    ...(workspace.trusted ? [] : [await read("untrusted-target.md")]),
-  ]
-    .join("\n")
-    .replaceAll("{{ASF}}", workspace.asfRoot);
-  for (const file of [".claude/CLAUDE.md", COPILOT_INSTRUCTIONS]) {
-    await mkdir(dirname(join(workspace.home, file)), { recursive: true });
-    await writeFile(join(workspace.home, file), instructions);
-  }
-  // Claude Code skips the checkout's skills with its instructions (lib/agent.ts); Copilot CLI by
-  // this setting alone, which takes absolute paths.
-  if (!workspace.trusted) {
-    const ignoredSkillsLocations = CHECKOUT_SKILLS.map((dir) => join(workspace.checkout, dir));
-    await writeFile(
-      join(workspace.home, ".copilot/settings.json"),
-      JSON.stringify({ ignoredSkillsLocations }),
-    );
+  const instructions = (
+    await readFile(join(workspace.asfRoot, "runner/action/agent-skills.md"), "utf8")
+  ).replaceAll("{{ASF}}", workspace.asfRoot);
+  for (const [dir, file] of [
+    [".claude", "CLAUDE.md"],
+    [".copilot", "copilot-instructions.md"],
+  ] as const) {
+    await mkdir(join(workspace.home, dir), { recursive: true });
+    await writeFile(join(workspace.home, dir, file), instructions);
   }
   for (const dir of [".claude/skills", ".agents/skills"]) {
     await cp(skills, join(workspace.home, dir), { recursive: true, dereference: true });

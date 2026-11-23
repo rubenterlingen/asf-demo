@@ -8,8 +8,6 @@ import type { Kind, SubjectRef, TargetRepo } from "./subject.ts";
 import { repoPath } from "./subject.ts";
 
 export type SubjectView = {
-  /** The subject's repo as GitHub reports it: its ID, which a rename keeps, and its owner/name. */
-  repo: { id: number; name: string };
   kind: Kind;
   /** False for a closed ticket and a closed or merged PR. */
   open: boolean;
@@ -321,10 +319,8 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
         name: ref.repo.name,
         number: ref.number,
       });
-      const { repository } = data as {
-        repository: { databaseId: number; nameWithOwner: string; issueOrPullRequest: SubjectNode | null };
-      };
-      const subject = repository.issueOrPullRequest;
+      const subject = (data as { repository: { issueOrPullRequest: SubjectNode | null } }).repository
+        .issueOrPullRequest;
       if (!subject) throw new GitHubError(`${repoPath(ref.repo)}#${String(ref.number)} doesn't exist`, 404);
 
       const mayDirect = (login: string | undefined) => (login ? client.mayDirect(ref.repo, login) : false);
@@ -353,7 +349,6 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       // thread, says nothing beyond its comments. One that approves or requests changes decides.
       const reviews = read.reviews.filter((review) => review.body.trim() || review.state !== "COMMENTED");
       return {
-        repo: { id: repository.databaseId, name: repository.nameWithOwner },
         kind: subject.__typename === "PullRequest" ? "pr" : "ticket",
         open: subject.state === "OPEN",
         labels: subject.labels.nodes.map((label) => label.name),
@@ -1077,7 +1072,6 @@ const SUBJECT =
 
 const SUBJECT_QUERY = `query AsfSubject($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
-    databaseId nameWithOwner
     issueOrPullRequest(number: $number) {
       __typename
       ... on Issue { ${SUBJECT} comments(first: 100) { ${COMMENTS} } }
