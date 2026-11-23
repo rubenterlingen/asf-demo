@@ -3,10 +3,10 @@
 // receiver, which starts a smoke run; it times what follows by GitHub's clock, and then leaves #44
 // as it found it: no label, and none of the run's comments.
 import { addCheck as check, cell, errorLines, pause, resultCell, seconds, type Checked } from "./checks.ts";
-import type { Asf, CommentEntry, GitHub } from "./github.ts";
+import { subjectOf, type Asf, type CommentEntry, type GitHub, type IssueRef } from "./github.ts";
 import { readTag } from "./reply.ts";
 import { ownerRunId } from "./runs.ts";
-import { describeSubject, type SubjectRef } from "./subject.ts";
+import { describeSubject } from "./subject.ts";
 
 /** The canary's ticket in asf-demo: open, and with no label but the one the canary adds. */
 export const CANARY_TICKET = 44;
@@ -51,7 +51,7 @@ export type CanaryOptions = {
   /** asf-demo, with a client that reads its runs and their logs. */
   asf: Asf;
   /** The canary's ticket. */
-  subject: SubjectRef;
+  subject: IssueRef;
   /** The wait between two reads, in ms; POLL_MS by default. */
   pollMs?: number;
   /** Stops the canary, as a cancelled job does; it still tidies #44. */
@@ -103,7 +103,7 @@ async function addLabel(options: CanaryOptions): Promise<string> {
     labelAt = await gh.labeledAt(subject, SMOKE_LABEL);
   }
   if (labelAt === undefined || labelAt === before) {
-    throw new Error(`${describeSubject(subject)}'s timeline doesn't show ${SMOKE_LABEL} added.`);
+    throw new Error(`${describeSubject(subjectOf(subject))}'s timeline doesn't show ${SMOKE_LABEL} added.`);
   }
   return labelAt;
 }
@@ -111,7 +111,7 @@ async function addLabel(options: CanaryOptions): Promise<string> {
 /** The smoke runs on the ticket created since the label, newest first, by their run-name. */
 async function smokeRuns({ asf, subject }: CanaryOptions, labelAt: string) {
   return (await asf.gh.runsSince(asf.repo, "smoke.yml", labelAt)).filter((run) =>
-    run.title.startsWith(`smoke · ${describeSubject(subject)} · `),
+    run.title.startsWith(`smoke · ${describeSubject(subjectOf(subject))} · `),
   );
 }
 
@@ -184,7 +184,7 @@ async function waitForReply(
         report,
         CHECKS.redis,
         false,
-        `no smoke run of ${describeSubject(subject)} by its run-name since the label`,
+        `no smoke run of ${describeSubject(subjectOf(subject))} by its run-name since the label`,
       );
     } else {
       check(report, CHECKS.redis, undefined, "no reply");
@@ -245,10 +245,10 @@ async function tidyUp({ gh, appLogin, subject }: CanaryOptions, { labelAt, runId
 }
 
 /** The report as Markdown, for the job's summary. */
-export function summary(report: CanaryReport, subject: SubjectRef): string {
+export function summary(report: CanaryReport, subject: IssueRef): string {
   const time = (s: number | undefined) => (s === undefined ? "none" : `${String(Math.round(s))} s`);
   const lines = [
-    `## Canary on ${describeSubject(subject)}`,
+    `## Canary on ${describeSubject(subjectOf(subject))}`,
     "",
     "| From the label to | By GitHub's clock |",
     "| --- | --- |",

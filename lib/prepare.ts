@@ -4,19 +4,20 @@
 // lib/tasks.ts, as the router and the webhook receiver have no use for it.
 import { readState, writeState, type Run } from "./base.ts";
 import { connectFactoryTracker, exportSecret } from "./env.ts";
-import type { Asf, GitHub } from "./github.ts";
+import { issueRef, type Asf, type GitHub } from "./github.ts";
 import type { TrackerOf } from "./outbox.ts";
 import { prepareRetro } from "./retro-inputs.ts";
 import type { SubjectRef } from "./subject.ts";
-import { ticketRef, type SubjectView, type TicketTracker } from "./tracker.ts";
+import type { SubjectView } from "./tracker.ts";
+import { ticketsOfPr, type Trackers } from "./trackers.ts";
 import { element, escapeText, inline } from "./xml.ts";
 import { isTask, type TaskName } from "./tasks.ts";
 
 export type PrepareContext = {
   /** The git host. */
   gh: GitHub;
-  /** The target repo's ticket tracker. */
-  tracker: TicketTracker;
+  /** The target repo's ticket trackers. */
+  trackers: Trackers;
   asf: Asf;
   subject: SubjectRef;
   /** The subject as Begin read it first. */
@@ -39,25 +40,27 @@ const prepareTriage: Preparation = ({ view }) =>
   });
 
 /**
- * Review's: the tickets the PR closes, by the git host's closing references, as the ticket tracker
- * has them, each with its title and body, which holds its plan, as `{{TICKETS}}`.
+ * Review's: every ticket the PR names, by each tracker's convention (lib/trackers.ts ticketsOfPr),
+ * as its ticket tracker has it, each with its title and body, which holds its plan, as
+ * `{{TICKETS}}`.
  */
-const prepareReview: Preparation = async ({ gh, tracker, subject }) => {
+const prepareReview: Preparation = async ({ gh, trackers, subject }) => {
   const tickets = [];
-  for (const number of await gh.closingTickets(subject)) {
-    const view = await tracker.read(ticketRef({ repo: subject.repo, number }));
+  for (const ticket of ticketsOfPr(subject.repo, await gh.closingOf(issueRef(subject)))) {
+    const view = await trackers.of(ticket).read(ticket);
+    const key = ticket.key;
     const body = view.conversation.find((entry) => entry.kind === "ticket body");
     tickets.push(
       element(
         "ticket",
-        { number, url: body?.url },
+        { number: key, url: body?.url },
         [inline("title", body?.title ?? ""), element("body", {}, escapeText((body?.body ?? "").trim()))].join(
           "\n",
         ),
       ),
     );
   }
-  return { promptArgs: { TICKETS: tickets.join("\n") || "None: the PR closes no ticket." }, secrets: {} };
+  return { promptArgs: { TICKETS: tickets.join("\n") || "None: the PR names no ticket." }, secrets: {} };
 };
 
 const PREPARATIONS: Partial<Record<TaskName, Preparation>> = {

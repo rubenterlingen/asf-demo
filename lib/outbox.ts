@@ -8,9 +8,11 @@ import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { GitHub } from "./github.ts";
+import { commentsOn } from "./router.ts";
 import { RETRO_TICKET } from "./labels.ts";
 import type { SubjectRef, TargetRepo } from "./subject.ts";
-import { ticketRef, type TicketRef, type TicketTracker } from "./tracker.ts";
+import type { TicketRef, TicketTracker } from "./tracker.ts";
+import type { Trackers } from "./trackers.ts";
 
 /** Where a retro ticket goes: the target repo's ticket tracker, or the factory's own. */
 export type TicketFolder = "target" | "factory";
@@ -143,22 +145,24 @@ export type TrackerOf = { tracker: TicketTracker; repo: TargetRepo };
 
 /**
  * Posts the outbox on the run's subject. First it files the retro tickets, each with `agent` and
- * `retro`, in the target's tracker or in `factory`'s, and puts each one's reference in place of
- * its placeholders. Then the body, the label changes and the replies, as a reply ends the run; with `repliesFirst`, the replies go before the rest. With a label of
- * `labelsUnless` on the subject by then, the label changes are left out. A reply in a review
- * thread goes through the git host, the rest through the ticket tracker.
+ * `retro`, in the target's default ticket tracker or in `factory`'s, and puts each one's reference
+ * in place of its placeholders. Then the body, the label changes and the replies, as a reply ends
+ * the run; with `repliesFirst`, the replies go before the rest. With a label of `labelsUnless` on
+ * the subject by then, the label changes are left out. A reply in a review thread goes through the
+ * git host, the rest through the subject's ticket tracker, and a label change on another ticket or
+ * PR through that one's.
  */
 export async function postOutbox(
   outbox: Outbox,
   {
-    tracker,
+    trackers,
     gh,
     subject,
     factory,
     repliesFirst = false,
     labelsUnless = [],
   }: {
-    tracker: TicketTracker;
+    trackers: Trackers;
     gh: GitHub;
     subject: SubjectRef;
     /** The factory's own ticket tracker, for its retro tickets; connected only when there are any. */
@@ -167,11 +171,14 @@ export async function postOutbox(
     labelsUnless?: readonly string[];
   },
 ): Promise<{ pr?: { title: string; body: string } }> {
-  const ticket = ticketRef(subject);
+  const ticket = subject;
+  const tracker = trackers.of(subject);
   const references = new Map<string, string>();
-  const trackers: Partial<Record<TicketFolder, TrackerOf>> = { target: { tracker, repo: subject.repo } };
+  const folders: Partial<Record<TicketFolder, TrackerOf>> = {
+    target: { tracker: trackers.default(subject.repo), repo: subject.repo },
+  };
   for (const retro of outbox.tickets) {
-    const where = (trackers[retro.folder] ??= await factory());
+    const where = (folders[retro.folder] ??= await factory());
     let filed: TicketRef;
     if (retro.on === undefined) {
       filed = await where.tracker.create(where.repo, {
@@ -195,7 +202,7 @@ export async function postOutbox(
     for (const { body: text, thread } of outbox.replies) {
       const body = resolve(text);
       if (thread === undefined) await tracker.comment(ticket, body);
-      else await gh.createComment(subject, body, thread);
+      else await commentsOn(tracker, gh, subject).create(body, thread);
     }
   };
   if (repliesFirst) await replies();
@@ -207,8 +214,9 @@ export async function postOutbox(
   if (held) console.log(`Left the labels as they are: ${held} is on, and its task goes on.`);
   for (const { action, label, key } of held ? [] : outbox.labels) {
     const on = key === undefined ? ticket : { repo: subject.repo, key };
-    if (action === "add") await tracker.addLabel(on, label);
-    else await tracker.removeLabel(on, label);
+    const where = trackers.of(on);
+    if (action === "add") await where.addLabel(on, label);
+    else await where.removeLabel(on, label);
   }
   if (!repliesFirst) await replies();
   return outbox.pr ? { pr: { title: resolve(outbox.pr.title), body: resolve(outbox.pr.body) } } : {};

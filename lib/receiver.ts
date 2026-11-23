@@ -1,11 +1,14 @@
-// The webhook receiver: GitHub sends the App's events here. It checks they come from GitHub,
-// answers, and then routes the event in process: the routing goes on after the answer.
+// The webhook receiver: GitHub sends the App's events to /api/github, and Jira its admin
+// webhook's to /api/jira (web/app/api/). It checks they come from GitHub or Jira, answers, and then routes
+// the events in process: the routing goes on after the answer.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { parseEvent, type Event } from "./event.ts";
-import { connectAsApp, githubIssues } from "./github.ts";
+import { connectAsApp } from "./github.ts";
+import { jiraEvents, type JiraWebhook } from "./jira-webhook.ts";
+import { connectTrackers, repoOfJiraProject, trackerConfigOf } from "./trackers.ts";
 import { LockTimeout, redisFromEnv, type Redis } from "./lock.ts";
 import { routeEvent } from "./router.ts";
-import { describeSubject, parseRepo } from "./subject.ts";
+import { describeSubject, parseRepo, repoPath } from "./subject.ts";
 
 export type ReceiverConfig = {
   /** The App's webhook secret. */
@@ -19,6 +22,10 @@ export type ReceiverConfig = {
   apiUrl: string;
   /** Where the subjects' locks are. */
   redis: Redis;
+  /** Jira's webhook secret; without it, /api/jira refuses every delivery. */
+  jiraSecret?: string;
+  /** Where Jira's credentials are (lib/jira.ts jiraCredentialsFromEnv). */
+  env?: NodeJS.ProcessEnv;
 };
 
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ReceiverConfig {
@@ -35,6 +42,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ReceiverCon
     ref: env.ASF_REF ?? "main",
     apiUrl: env.GITHUB_API_URL ?? "https://api.github.com",
     redis: redisFromEnv(env),
+    ...(env.JIRA_WEBHOOK_SECRET ? { jiraSecret: env.JIRA_WEBHOOK_SECRET } : {}),
+    env,
   };
 }
 
@@ -94,17 +103,53 @@ export async function receive(request: Request, config: ReceiverConfig): Promise
   const what = `${name} ${event.action ?? ""} on ${describeSubject(event.subject)}`;
   return {
     response: reply(202, `Accepted: ${what}.`),
-    routing: routeDelivery(event, what, webhook.installation?.id, config),
+    routing: routeDelivery([event], what, webhook.installation?.id, config),
   };
 }
 
-/** Routes the event under its subject's lock, and logs what that did in one line, with its timings. */
+/**
+ * Handles one delivery of Jira's admin webhook: issue created and updated, and comment created
+ * and updated. It is signed as GitHub's is, in `X-Hub-Signature`. A ticket of a Jira project that
+ * ASF's config doesn't pair with a target repo (lib/trackers.ts) is ignored; each label change,
+ * edit or comment of the rest is an event for the router, routed in turn.
+ */
+export async function receiveJira(request: Request, config: ReceiverConfig): Promise<Delivery> {
+  const body = await request.text();
+  if (
+    !config.jiraSecret ||
+    !signatureMatches(body, request.headers.get("x-hub-signature"), config.jiraSecret)
+  ) {
+    return { response: reply(401, "Refused: the signature doesn't match.") };
+  }
+  const webhook = JSON.parse(body) as JiraWebhook;
+  const found = jiraEvents(webhook);
+  const name = webhook.webhookEvent ?? "";
+  if (!found) return { response: reply(200, `Ignored: ${name} isn't about a ticket.`) };
+  const repo = repoOfJiraProject(found.project, found.site);
+  if (!repo)
+    return { response: reply(200, `Ignored: ASF has no target repo for Jira project ${found.project}.`) };
+  const events = found.events.map((event) => parseEvent(JSON.stringify({ ...event, repo: repoPath(repo) })));
+  const what = `${name} on ${describeSubject({ repo, key: found.key })}`;
+  if (!events.length) return { response: reply(200, `Ignored: ${what} changes nothing the factory reads.`) };
+  return {
+    response: reply(202, `Accepted: ${what}.`),
+    routing: routeDelivery(events, what, undefined, config),
+  };
+}
+
+/**
+ * Routes the events, one after the other, each under its subject's lock, and logs what that did in
+ * one line, with its timings. A Jira event by the service account is the factory's own: it is
+ * routed as the App's.
+ */
 async function routeDelivery(
-  event: Event,
+  events: Event[],
   what: string,
   installationId: number | undefined,
   config: ReceiverConfig,
 ): Promise<string> {
+  const [event] = events;
+  if (!event) return "";
   const timer = stopwatch();
   const credentials = { apiUrl: config.apiUrl, clientId: config.clientId, privateKey: config.privateKey };
   // Both tokens at once: an ignored event pays for minting and revoking asf-demo's.
@@ -117,16 +162,25 @@ async function routeDelivery(
   let line: string;
   try {
     const [target, asf] = await Promise.all([inTarget, inAsf]);
+    const trackers = connectTrackers(target.gh, config.env);
     const router = {
       target: target.gh,
-      tracker: githubIssues(target.gh),
+      trackers,
       asf: { gh: asf.gh, repo: config.asfRepo },
       ref: config.ref,
       appLogin: target.login,
     };
-    ({ line } = await timer.time("route", () =>
-      routeEvent(event, router, config.redis, ROUTE_RETRY_DELAYS_MS),
-    ));
+    const lines: string[] = [];
+    for (const each of events) {
+      const tracker = trackerConfigOf(each.subject);
+      const own = tracker.kind === "jira" && each.actor === (await trackers.jira(tracker).accountId());
+      const routed = own ? { ...each, actor: target.login } : each;
+      lines.push(
+        (await timer.time("route", () => routeEvent(routed, router, config.redis, ROUTE_RETRY_DELAYS_MS)))
+          .line,
+      );
+    }
+    line = lines.join("\n");
   } catch (error) {
     line =
       error instanceof LockTimeout

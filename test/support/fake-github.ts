@@ -352,7 +352,7 @@ export class FakeGitHub {
   addRun(
     id: number,
     task: string,
-    number: number,
+    number: number | string,
     {
       status = "in_progress",
       attempt = 1,
@@ -1145,7 +1145,10 @@ export class FakeGitHub {
             repository: {
               pullRequest:
                 subject?.kind === "pr"
-                  ? { closingIssuesReferences: { nodes: closes.map((number) => ({ number })) } }
+                  ? {
+                      title: subject.title,
+                      closingIssuesReferences: { nodes: closes.map((number) => ({ number })) },
+                    }
                   : null,
             },
           },

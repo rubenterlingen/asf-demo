@@ -1,10 +1,10 @@
 // The retro on a closed PR: what it looks back on, whose words it sees, and what went wrong, which
 // the router checks before it starts one. lib/retro-inputs.ts collects the inputs for its agent.
-import type { GitHub } from "./github.ts";
+import { issueRef, type GitHub } from "./github.ts";
 import { NEEDS_HUMAN, RETRO } from "./labels.ts";
 import { readTag, type Tag } from "./reply.ts";
-import type { SubjectRef } from "./subject.ts";
-import { ticketRef, type TicketTracker } from "./tracker.ts";
+import { subjectName, type SubjectRef } from "./subject.ts";
+import { ticketsOfPr, type Trackers } from "./trackers.ts";
 
 /**
  * A comment, review or review comment; `byApp` when the App wrote it. `association` is GitHub's
@@ -39,9 +39,10 @@ export type PrCommit = {
 
 export type LabelChange = { action: "added" | "removed"; label: string; actor: string; createdAt: string };
 
-/** A ticket the PR closes, by GitHub's closing references; `author` and `association` are its body's. */
+/** A ticket the PR names, by its tracker's convention; `author` and `association` are its body's. */
 export type ClosedTicket = {
-  number: number;
+  /** Its key in its ticket tracker. */
+  key: string;
   title: string;
   body: string;
   author: string;
@@ -53,8 +54,8 @@ export type ClosedTicket = {
   labelHistory: LabelChange[];
 };
 
-/** The PR as the git host gives it to a retro, with the numbers of the tickets it closes. */
-export type PrSources = Omit<RetroSources, "tickets"> & { closes: number[] };
+/** The PR as the git host gives it to a retro, with the keys of the tickets it closes. */
+export type PrSources = Omit<RetroSources, "tickets"> & { closes: string[] };
 
 /**
  * Everything a retro looks back on: the PR, and the tickets it closes. `truncated` names the lists
@@ -153,41 +154,36 @@ async function sift(
 }
 
 /**
- * A closed PR, from the git host, and the tickets it closes, from the ticket tracker, with only
- * the words a retro sees.
+ * A closed PR, from the git host, and every ticket it names (lib/trackers.ts ticketsOfPr), each
+ * from its ticket tracker, with only the words a retro sees.
  */
-export async function readRetro(
-  gh: GitHub,
-  tracker: TicketTracker,
-  subject: SubjectRef,
-): Promise<SiftedSources> {
-  const { closes, ...pr } = await gh.readRetroSources(subject);
+export async function readRetro(gh: GitHub, trackers: Trackers, subject: SubjectRef): Promise<SiftedSources> {
+  const { closes, ...pr } = await gh.readRetroSources(issueRef(subject));
   const tickets: ClosedTicket[] = [];
   const truncated = [...pr.truncated];
-  for (const number of closes) {
-    const { labelHistoryCut, ...ticket } = await tracker.readHistory(
-      ticketRef({ repo: subject.repo, number }),
-    );
-    if (labelHistoryCut) truncated.push(`label history of ticket #${String(number)}`);
-    tickets.push({ number, ...ticket });
+  for (const ticketRef of ticketsOfPr(subject.repo, { title: pr.title, closes })) {
+    const { key } = ticketRef;
+    const { labelHistoryCut, ...ticket } = await trackers.of(ticketRef).readHistory(ticketRef);
+    if (labelHistoryCut) truncated.push(`label history of ticket ${subjectName(key)}`);
+    tickets.push({ key, ...ticket });
   }
   return sift({ ...pr, tickets, truncated }, (login) => gh.mayDirect(subject.repo, login));
 }
 
 /** The tags of the App's replies on the PR, its review threads and its tickets: the factory's runs there. */
-export function factoryRuns(sources: SiftedSources): (Tag & { on: number })[] {
-  const tags = (on: number, entries: Entry[]) =>
+export function factoryRuns(sources: SiftedSources): (Tag & { on: string })[] {
+  const tags = (on: string, entries: Entry[]) =>
     entries.flatMap((entry) => {
       const ending = entry.byApp ? readTag(entry.body) : undefined;
       return ending?.kind === "reply" ? [{ ...ending.tag, on }] : [];
     });
   const all = [
-    ...tags(sources.number, [
+    ...tags(String(sources.number), [
       ...sources.comments,
       ...sources.reviews,
       ...sources.threads.flatMap((thread) => thread.comments),
     ]),
-    ...sources.tickets.flatMap((ticket) => tags(ticket.number, ticket.comments)),
+    ...sources.tickets.flatMap((ticket) => tags(ticket.key, ticket.comments)),
   ];
   return [...new Map(all.map((tag) => [tag.run, tag])).values()];
 }
@@ -223,7 +219,7 @@ function pushedAfter(review: PrReview, commits: PrCommit[]): boolean {
 /** What went wrong on the PR, as the signals that a retro is worth its run; empty when nothing did. */
 export function retroSignals(sources: SiftedSources): string[] {
   const runs = factoryRuns(sources);
-  const count = (task: string, on?: number) =>
+  const count = (task: string, on?: string) =>
     runs.filter((run) => run.task === task && (on === undefined || run.on === on)).length;
   const signals: [boolean, string][] = [
     [sources.labels.includes(RETRO), RETRO],
@@ -240,11 +236,11 @@ export function retroSignals(sources: SiftedSources): string[] {
       ),
       `${NEEDS_HUMAN} on its ticket`,
     ],
-    [sources.tickets.some((t) => count("plan", t.number) > 2), "more than two plan runs"],
+    [sources.tickets.some((t) => count("plan", t.key) > 2), "more than two plan runs"],
   ];
   return signals.filter(([fired]) => fired).map(([, name]) => name);
 }
 
 /** The retro's gate: what went wrong on the closed PR. A PR without a signal costs no agent run. */
-export const retroGate = async (gh: GitHub, tracker: TicketTracker, subject: SubjectRef): Promise<string[]> =>
-  retroSignals(await readRetro(gh, tracker, subject));
+export const retroGate = async (gh: GitHub, trackers: Trackers, subject: SubjectRef): Promise<string[]> =>
+  retroSignals(await readRetro(gh, trackers, subject));

@@ -10,7 +10,7 @@ on:
         description: The target repo, as owner/name.
         required: true
       number:
-        description: The ticket or PR number in that repo.
+        description: The ticket's or PR's number in that repo, or a Jira ticket's key, as POR-1.
         required: true
       try:
         description: Which try of the task this is; a failed run's cleanup starts the next.
@@ -54,6 +54,8 @@ jobs:
           app-private-key: ${{ secrets.ASF_APP_PRIVATE_KEY }}
           redis-url: ${{ secrets.KV_REST_API_URL }}
           redis-token: ${{ secrets.KV_REST_API_TOKEN }}
+          jira-email: ${{ vars.JIRA_EMAIL }}
+          jira-api-token: ${{ secrets.JIRA_API_TOKEN }}
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           agent: ${{ vars.ASF_AGENT || 'claude' }}
           copilot-model: ${{ vars.ASF_COPILOT_MODEL }}

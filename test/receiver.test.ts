@@ -110,7 +110,7 @@ test("two events for one subject a second apart are routed one after the other, 
   const ticket = world.gh.addSubject(7, "ticket");
   ticket.labels.push("agent:implement");
   const comment = world.gh.comment(7, "ruben", "Start with the header.");
-  const key = lockKey({ repo: parseRepo(REPO), number: 7 });
+  const key = lockKey({ repo: parseRepo(REPO), key: "7" });
   const tries = () => world.redis.commands.filter((c) => c.startsWith(`SET ${key} `)).length;
   // The label's route holds the lock for a second after its read; the comment arrives meanwhile.
   let second: Promise<{ answer: string; line: string }> | undefined;
@@ -143,7 +143,7 @@ async function until(check: () => boolean): Promise<void> {
 test("an event that finds its subject locked for the whole wait is logged and dropped", async (t) => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const comment = world.gh.comment(7, "ruben", "Hello.");
-  const key = lockKey({ repo: parseRepo(REPO), number: 7 });
+  const key = lockKey({ repo: parseRepo(REPO), key: "7" });
   world.redis.keys.set(key, { value: "someone else", expiresAt: Infinity });
   // The clock jumps the minute the receiver waits; its tries go on at their own pace.
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
@@ -329,8 +329,10 @@ test("the receiver's config comes from Vercel's environment, and names what's mi
     ref: "main",
     apiUrl: "https://api.github.com",
     redis: { url: "https://redis.example", token: "token" },
+    env,
   });
   assert.equal(configFromEnv({ ...env, ASF_REF: "speed" }).ref, "speed");
+  assert.equal(configFromEnv({ ...env, JIRA_WEBHOOK_SECRET: "jira" }).jiraSecret, "jira");
   assert.throws(() => configFromEnv({ ...env, ASF_REPO: "" }), /ASF_REPO is not set/);
   assert.throws(() => configFromEnv({ ...env, KV_REST_API_TOKEN: "" }), /KV_REST_API_TOKEN is not set/);
 });
@@ -436,7 +438,7 @@ test("a route that fails is tried once more", async () => {
 test("a route that holds the lock renews it every 10 s, and stops once it lets go", async (t) => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const comment = world.gh.comment(7, "ruben", "Plan this.");
-  const key = lockKey({ repo: parseRepo(REPO), number: 7 });
+  const key = lockKey({ repo: parseRepo(REPO), key: "7" });
   t.mock.timers.enable({ apis: ["setInterval"] });
   const renewals = () => world.redis.commands.filter((c) => c.includes("pexpire")).length;
   // The route is slow: its read of the subject waits for two renewals.
@@ -458,7 +460,7 @@ test("a route that holds the lock renews it every 10 s, and stops once it lets g
 test("a route that lost its lock before the run's start stops there, and starts nothing", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const comment = world.gh.comment(7, "ruben", "Plan this.");
-  const key = lockKey({ repo: parseRepo(REPO), number: 7 });
+  const key = lockKey({ repo: parseRepo(REPO), key: "7" });
   // The lock expires during the route, and another event's route takes it.
   world.gh.afterNextRead(() => {
     world.redis.keys.set(key, { value: "another route", expiresAt: Infinity });

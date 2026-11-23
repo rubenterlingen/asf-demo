@@ -478,7 +478,7 @@ test("agent:working goes on as the router starts a work task: before the run's s
   world.gh.failStart = (file, inputs) => {
     const number = Number(inputs.number);
     const labelled = world.gh.subject(number).labels.includes("agent:working");
-    const locked = world.redis.get(lockKey({ repo: parseRepo(REPO), number })) !== null;
+    const locked = world.redis.get(lockKey({ repo: parseRepo(REPO), key: inputs.number ?? "" })) !== null;
     atStart.push({ file, labelled, locked });
     return false;
   };
@@ -1367,7 +1367,7 @@ test("a run's end waits for the router's takeover of its working comment, and th
   await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "One.").id });
   const first = await begin("comment-response", 7, { reply: "One answer." });
   await first.run();
-  const key = lockKey({ repo: parseRepo(REPO), number: 7 });
+  const key = lockKey({ repo: parseRepo(REPO), key: "7" });
   const tries = () => world.redis.commands.filter((c) => c.startsWith(`SET ${key} `)).length;
   // The router holds the lock as the end starts, and hands the comment to a new run meanwhile.
   world.redis.keys.set(key, { value: "the router", expiresAt: Infinity });

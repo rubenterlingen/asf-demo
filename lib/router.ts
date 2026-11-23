@@ -2,8 +2,9 @@
 // webhook receiver calls it for GitHub's events, and a run's end step for its own input-pending
 // and retry, each in process and under the subject's lock.
 import { isInputEvent, type Event } from "./event.ts";
-import type { Asf, GitHub } from "./github.ts";
-import { ticketRef, type SubjectView, type TicketTracker } from "./tracker.ts";
+import { issueRef, type Asf, type GitHub } from "./github.ts";
+import type { SubjectView, TicketTracker } from "./tracker.ts";
+import type { Trackers } from "./trackers.ts";
 import { INPUT_PENDING, NEEDS_HUMAN, WORKING } from "./labels.ts";
 import { LockTimeout, NO_LOCK, RedisError, withLock, type Hold, type Redis } from "./lock.ts";
 import { unhandledThread } from "./input.ts";
@@ -33,7 +34,7 @@ import {
   workingCommentOf,
   type RunAtWork,
 } from "./runs.ts";
-import { describeSubject, repoPath, type SubjectRef } from "./subject.ts";
+import { describeSubject, isKey, repoPath, type SubjectRef } from "./subject.ts";
 import {
   afterCloseOf,
   isTask,
@@ -46,10 +47,10 @@ import {
 } from "./tasks.ts";
 
 export type RouterContext = {
-  /** The App's client for the event's target repo: the git host, and the router's writes. */
+  /** The App's client for the event's target repo: the git host, and its comments in review threads. */
   target: GitHub;
-  /** The target repo's ticket tracker, which the router reads the subject from. */
-  tracker: TicketTracker;
+  /** The target repo's ticket trackers: the router reads a subject from its own, and writes it through it. */
+  trackers: Trackers;
   /** asf-demo, with a client that may start, cancel and list its runs. */
   asf: Asf;
   /** The ref of asf-demo that tasks run from. */
@@ -70,9 +71,30 @@ export type Routed = {
 
 const ended = (line: string): Routed => ({ line, started: false });
 
+/**
+ * The factory's comments on a subject: on the subject itself through its ticket tracker, or with
+ * `thread`, in that review thread of a PR, through the git host.
+ */
+export function commentsOn(tracker: TicketTracker, gh: GitHub, subject: SubjectRef) {
+  return {
+    /** Posts a comment; returns its ID. */
+    create: (body: string, thread?: number): Promise<number> =>
+      thread === undefined
+        ? tracker.comment(subject, body)
+        : gh.createComment(issueRef(subject), body, thread),
+    /** Replaces a comment's body; false when it's gone. */
+    update: (id: number, body: string, thread?: number): Promise<boolean> =>
+      thread === undefined
+        ? tracker.updateComment(subject, id, body)
+        : gh.updateComment(subject.repo, id, body, thread),
+    /** Deletes a comment; one that's gone already is fine. */
+    delete: (id: number, thread?: number): Promise<void> =>
+      thread === undefined ? tracker.deleteComment(subject, id) : gh.deleteComment(subject.repo, id, thread),
+  };
+}
+
 /** The lock that lets one event at a time route on a subject. */
-export const lockKey = (subject: SubjectRef): string =>
-  `asf-route-${repoPath(subject.repo)}-${String(subject.number)}`;
+export const lockKey = (subject: SubjectRef): string => `asf-route-${repoPath(subject.repo)}-${subject.key}`;
 
 /**
  * Runs `work` while holding the subject's lock, so the router and a run's end take turns on it.
@@ -156,9 +178,11 @@ async function routeOnce(
 ): Promise<Routed> {
   const { target } = router;
   const where = describeSubject(event.subject);
-  const asRead = await router.tracker.read(ticketRef(event.subject));
+  const tracker = router.trackers.of(event.subject);
+  const asRead = await tracker.read(event.subject);
+  const comments = commentsOn(tracker, target, event.subject);
 
-  const rejected = await rejection(event, asRead, target, router.appLogin);
+  const rejected = await rejection(event, asRead, tracker, router.appLogin);
   if (rejected) return ended(rejected);
 
   const input = isInputEvent(event);
@@ -166,7 +190,7 @@ async function routeOnce(
   // Human input, or a human's push, lifts needs-human: from here on, the subject no longer waits.
   const human = input || (isPush(event) && !fromApp);
   const waitsForHuman = asRead.labels.includes(NEEDS_HUMAN) && !human;
-  if (human && asRead.labels.includes(NEEDS_HUMAN)) await target.removeLabel(event.subject, NEEDS_HUMAN);
+  if (human && asRead.labels.includes(NEEDS_HUMAN)) await tracker.removeLabel(event.subject, NEEDS_HUMAN);
 
   const active = await runsAtWork(router.asf, event.subject, asRead);
   // The run that sends input-pending or a retry is still finishing, so it would count as running.
@@ -178,14 +202,14 @@ async function routeOnce(
   const stale =
     !finishing && asRead.labels.includes(WORKING) && !active.some((run) => !TASKS[run.task].interruptible);
   if (stale) {
-    await target.removeLabel(event.subject, WORKING);
+    await tracker.removeLabel(event.subject, WORKING);
     console.log(`Cleared ${WORKING} on ${where}: no work task is at work there.`);
   }
   // Input pending with no run at work, as behind a working comment whose run never started or
   // never ended, has no run's end to send it on: it comes off, and goes on after this event.
   const orphaned = !finishing && asRead.labels.includes(INPUT_PENDING) && active.length === 0;
   if (orphaned) {
-    await target.removeLabel(event.subject, INPUT_PENDING);
+    await tracker.removeLabel(event.subject, INPUT_PENDING);
     console.log(`Sending on the input pending on ${where}: no run is at work there.`);
     orphan.pending = true;
   }
@@ -204,13 +228,13 @@ async function routeOnce(
     const takers = running.filter((run) => takesInput(run.task));
     const waiting = takers.find((run) => !TASKS[run.task].interruptible);
     if (waiting) {
-      await target.addLabel(event.subject, INPUT_PENDING);
+      await tracker.addLabel(event.subject, INPUT_PENDING);
       // The run's working comment says the input waits for it, unless it's gone; the run's end
       // sends the input on.
       const comment = workingComments(view).find((c) => owns(waiting, c));
       if (comment) {
         const body = workingBody(workingText(waiting.task), comment.run, { task: waiting.task, waits: true });
-        await target.updateComment(event.subject.repo, comment.commentId, body, comment.thread);
+        await comments.update(comment.commentId, body, comment.thread);
       }
       return ended(
         `Waiting: ${waiting.task} is running on ${where}, so the input waits for it (${INPUT_PENDING}).`,
@@ -226,7 +250,7 @@ async function routeOnce(
   if (afterClose) {
     if (hasDone(view, task)) return ended(`Ignored: ${where} has had its ${task}.`);
     if (active.some((run) => run.task === task)) return ended(`Ignored: a ${task} is at work on ${where}.`);
-    const signals = await afterClose.gate(target, router.tracker, event.subject);
+    const signals = await afterClose.gate(target, router.trackers, event.subject);
     if (!signals.length) return ended(`Ignored: nothing went wrong on ${where}, so it gets no ${task}.`);
     return start(task, event, router, at, ` (${signals.join(", ")})`);
   }
@@ -245,8 +269,8 @@ async function routeOnce(
   if (runs >= CHAIN_LIMIT && event.event !== "input-pending") {
     // Paused once: needs-human holds back the App's events until a human writes.
     if (!waitsForHuman) {
-      await target.addLabel(event.subject, NEEDS_HUMAN);
-      await target.createComment(
+      await tracker.addLabel(event.subject, NEEDS_HUMAN);
+      await tracker.comment(
         event.subject,
         `I've paused after ${String(runs)} runs without your input. ${view.kind === "pr" ? "Reply or push" : "Reply"} to continue.\n\n${PAUSE_TAG}`,
       );
@@ -311,6 +335,8 @@ async function start(
 ): Promise<Routed> {
   const { target, asf } = router;
   const { subject } = event;
+  const tracker = router.trackers.of(subject);
+  const comments = commentsOn(tracker, target, subject);
   const takesOver = TASKS[task].interruptible || event.event === "retry";
   const before = takesOver ? active.filter((r) => groupOf(r.task) === groupOf(task)) : [];
   const text = workingText(task);
@@ -322,22 +348,14 @@ async function start(
     .at(-1);
   const kept = taken && (event.event === "retry" || taken.thread === thread) ? taken : undefined;
   const keeps =
-    kept &&
-    (await target.updateComment(
-      subject.repo,
-      kept.commentId,
-      workingBody(text, kept.run, { task }),
-      kept.thread,
-    ));
+    kept && (await comments.update(kept.commentId, workingBody(text, kept.run, { task }), kept.thread));
   const place = kept && keeps ? kept.thread : thread;
   const commentId =
-    kept && keeps
-      ? kept.commentId
-      : await target.createComment(subject, workingBody(text, UNCLAIMED, { task }), place);
+    kept && keeps ? kept.commentId : await comments.create(workingBody(text, UNCLAIMED, { task }), place);
   const ref = { id: commentId, review: place !== undefined };
   const file = `${task}.yml`;
   if (!(await hold.confirm())) {
-    if (!keeps) await target.deleteComment(subject.repo, commentId, place).catch(() => undefined);
+    if (!keeps) await comments.delete(commentId, place).catch(() => undefined);
     return ended(lostLock(subject, task));
   }
   // A work task's agent:working goes on before its run starts, under the lock, so people see the
@@ -347,16 +365,16 @@ async function start(
   const addedWorking = work && !view.labels.includes(WORKING);
   let started: Awaited<ReturnType<typeof asf.gh.startWorkflow>>;
   try {
-    if (work) await target.addLabel(subject, WORKING);
+    if (work) await tracker.addLabel(subject, WORKING);
     started = await asf.gh.startWorkflow(asf.repo, file, router.ref, {
       repo: repoPath(subject.repo),
-      number: String(subject.number),
+      number: subject.key,
       try: String(event.try),
       "working-comment": refText(ref),
     });
   } catch (error) {
-    if (!keeps) await target.deleteComment(subject.repo, commentId, place).catch(() => undefined);
-    if (addedWorking) await target.removeLabel(subject, WORKING).catch(() => undefined);
+    if (!keeps) await comments.delete(commentId, place).catch(() => undefined);
+    if (addedWorking) await tracker.removeLabel(subject, WORKING).catch(() => undefined);
     throw error;
   }
   const known = new Set(named(active).map((r) => r.id));
@@ -369,15 +387,15 @@ async function start(
     );
   } else {
     // A failed claim leaves the comment to its earlier owner's end, or to the sweep.
-    await target
-      .updateComment(subject.repo, commentId, workingBody(text, ownerName({ id: runId }), { task }), place)
+    await comments
+      .update(commentId, workingBody(text, ownerName({ id: runId }), { task }), place)
       .catch((error: unknown) => {
         console.error("Claiming the working comment failed:", error);
       });
   }
   // The comment this run didn't take over, in the place its input left, goes: the new one says it.
   if (taken && taken !== kept) {
-    await target.deleteComment(subject.repo, taken.commentId, taken.thread).catch((error: unknown) => {
+    await comments.delete(taken.commentId, taken.thread).catch((error: unknown) => {
       console.error("Deleting the working comment this run moved from failed:", error);
     });
   }
@@ -443,7 +461,7 @@ const isPush = (event: Event): boolean => event.event === "pull_request" && even
 async function rejection(
   event: Event,
   view: SubjectView,
-  target: GitHub,
+  tracker: TicketTracker,
   appLogin: string,
 ): Promise<string | undefined> {
   const where = describeSubject(event.subject);
@@ -456,11 +474,7 @@ async function rejection(
     if (ownerOfBranch(view.headRef) === afterClose) {
       return `Ignored: ${where} is ${afterClose}'s own PR, which gets no ${afterClose}.`;
     }
-    if (
-      event.action === "labeled" &&
-      !fromApp &&
-      !(await target.mayDirect(event.subject.repo, event.actor))
-    ) {
+    if (event.action === "labeled" && !fromApp && !(await tracker.mayDirect(event.subject, event.actor))) {
       return `Ignored: ${event.actor} doesn't direct the factory on ${repoPath(event.subject.repo)}.`;
     }
     return undefined;
@@ -469,7 +483,7 @@ async function rejection(
 
   const input = isInputEvent(event);
   if (input && fromApp) return `Ignored: the App's own ${event.event} on ${where}.`;
-  if (!fromApp && !(await target.mayDirect(event.subject.repo, event.actor))) {
+  if (!fromApp && !(await tracker.mayDirect(event.subject, event.actor))) {
     return `Ignored: ${event.actor} doesn't direct the factory on ${repoPath(event.subject.repo)}.`;
   }
   // A human's edit to the App's own comment isn't input: the App's words stay the App's.
@@ -495,11 +509,11 @@ async function rejection(
   return undefined;
 }
 
-/** A ticket with an `agent` or `agent:` label, or a PR from an `agent/<n>` branch or a task's own. */
+/** A ticket with an `agent` or `agent:` label, or a PR from an `agent/<key>` branch or a task's own. */
 const isFactorySubject = (view: SubjectView): boolean =>
   view.kind === "ticket"
     ? view.labels.some((label) => label === "agent" || label.startsWith("agent:"))
-    : /^agent\/\d+$/.test(view.headRef ?? "") || ownerOfBranch(view.headRef) !== undefined;
+    : isKey(/^agent\/(.+)$/.exec(view.headRef ?? "")?.[1] ?? "") || ownerOfBranch(view.headRef) !== undefined;
 
 /** The task that looks back on the closed PR the event is about, which it starts or retries. */
 function afterCloseTask(event: Event, view: SubjectView): TaskName | undefined {

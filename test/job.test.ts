@@ -1329,7 +1329,7 @@ test("review runs its own prompt on a PR, as an interruptible task, under a work
     /When GitHub answers 422.*post once more with every inline comment moved into the summary/,
   );
   assert.match(prompt, /gh api repos\/rubenterlingen\/portfolio\/pulls\/8\/reviews/);
-  assert.match(prompt, /None: the PR closes no ticket\./);
+  assert.match(prompt, /None: the PR names no ticket\./);
   assert.doesNotMatch(prompt, /gh issue/, "the agent reads nothing from the ticket tracker");
   assert.doesNotMatch(prompt, /\{\{/);
 });

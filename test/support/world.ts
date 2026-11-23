@@ -1,4 +1,4 @@
-// A world to run ASF jobs in: a fake GitHub, a fake Redis for the subjects' locks, a target repo
+// A world to run ASF jobs in: a fake GitHub, a fake Jira, a fake Redis for the subjects' locks, a target repo
 // as a bare git repo on disk, a fake Claude on PATH, and a fresh runner per job. A job runs the
 // same three commands the action runs.
 import { execFileSync, spawn } from "node:child_process";
@@ -15,10 +15,12 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { APP_KEYS, ASF_REPO, CLIENT_ID, ACTIONS_TOKEN, FakeGitHub } from "./fake-github.ts";
+import { FakeJira, JIRA_EMAIL, JIRA_SECRET, JIRA_TOKEN } from "./fake-jira.ts";
 import { FakeRedis, REDIS_TOKEN } from "./fake-redis.ts";
 import type { AgentName } from "../../lib/agent.ts";
 import { parseEvent } from "../../lib/event.ts";
-import { connectAsApp, githubIssues } from "../../lib/github.ts";
+import { connectAsApp } from "../../lib/github.ts";
+import { connectTrackers } from "../../lib/trackers.ts";
 import type { ReceiverConfig } from "../../lib/receiver.ts";
 import { routeEvent } from "../../lib/router.ts";
 import { parseRepo } from "../../lib/subject.ts";
@@ -32,7 +34,8 @@ export type Exit = { code: number | null; output: string };
 /** The event the router receives, as JSON. */
 export type Payload = {
   repo: string;
-  number: number;
+  /** A GitHub number, or a Jira key. */
+  number: number | string;
   kind: "ticket" | "pr";
   event: string;
   action: string | null;
@@ -46,7 +49,8 @@ export type Payload = {
 };
 
 export type JobOptions = {
-  number: number;
+  /** A GitHub number, or a Jira key. */
+  number: number | string;
   task?: string;
   interruptible?: boolean;
   claude?: Scenario;
@@ -91,6 +95,7 @@ function readWorkflow(name: string): Partial<JobOptions> & { promptFile: string 
 
 export class World {
   readonly gh = new FakeGitHub(REPO);
+  readonly jira = new FakeJira();
   readonly redis = new FakeRedis();
   readonly dir = mkdtempSync(join(tmpdir(), "asf-test-"));
   readonly origin = join(this.dir, "git", `${REPO}.git`);
@@ -99,6 +104,7 @@ export class World {
   static async create(): Promise<World> {
     const world = new World();
     await world.gh.start();
+    await world.jira.start();
     await world.redis.start();
     world.gh.artifactDir = world.artifacts;
     world.seedOrigin();
@@ -108,6 +114,7 @@ export class World {
 
   async dispose(): Promise<void> {
     await this.gh.stop();
+    await this.jira.stop();
     await this.redis.stop();
     rmSync(this.dir, { recursive: true, force: true });
   }
@@ -132,6 +139,11 @@ export class World {
     }
   }
 
+  /** Jira's credentials and URL, against the fake, as Begin, End and the receiver read them. */
+  get env(): NodeJS.ProcessEnv {
+    return { JIRA_API_URL: this.jira.url, JIRA_EMAIL, JIRA_API_TOKEN: JIRA_TOKEN };
+  }
+
   /** The webhook receiver's config, against the fakes, with webhook secret `secret`. */
   receiverConfig(secret: string): ReceiverConfig {
     return {
@@ -142,6 +154,8 @@ export class World {
       ref: "main",
       apiUrl: this.gh.url,
       redis: { url: this.redis.url, token: REDIS_TOKEN },
+      jiraSecret: JIRA_SECRET,
+      env: this.env,
     };
   }
 
@@ -152,7 +166,10 @@ export class World {
   async route(payload: Partial<Payload> & { number: number }): Promise<Exit> {
     const event: Payload = {
       repo: REPO,
-      kind: this.gh.subjects.get(payload.number)?.kind ?? "ticket",
+      kind:
+        typeof payload.number === "number"
+          ? (this.gh.subjects.get(payload.number)?.kind ?? "ticket")
+          : "ticket",
       event: "issue_comment",
       action: "created",
       actor: "ruben",
@@ -168,7 +185,7 @@ export class World {
       const asf = await connectAsApp({ ...credentials, repo: parseRepo(ASF_REPO) });
       const router = {
         target: target.gh,
-        tracker: githubIssues(target.gh),
+        trackers: connectTrackers(target.gh, this.env),
         asf: { gh: asf.gh, repo: ASF_REPO },
         ref: "main",
         appLogin: target.login,
@@ -365,6 +382,7 @@ export class Job {
     );
     return {
       ...exported,
+      ...this.world.env,
       PATH: `${this.world.bin}:${process.env.PATH ?? ""}`,
       NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE,
       HOME: this.home,

@@ -31,14 +31,15 @@ export type Workspace = {
 };
 
 /**
- * The branch a run works on: the PR's own, or `agent/<n>` for a ticket. A task that looks back on
+ * The branch a run works on: the PR's own, or `agent/<key>` for a ticket, as `agent/42` or
+ * `agent/POR-1`. A task that looks back on
  * a closed PR works on a branch of its own, from the default branch, as the PR's may be gone.
  */
 function branchFor(workspace: Workspace): string {
   const own = afterCloseOf(workspace.task)?.branchPrefix;
-  if (own) return `${own}${String(workspace.subject.number)}`;
-  if (workspace.kind === "ticket") return `agent/${String(workspace.subject.number)}`;
-  if (!workspace.headRef) throw new Error(`PR #${String(workspace.subject.number)} has no head branch`);
+  if (own) return `${own}${workspace.subject.key}`;
+  if (workspace.kind === "ticket") return `agent/${workspace.subject.key}`;
+  if (!workspace.headRef) throw new Error(`PR #${workspace.subject.key} has no head branch`);
   return workspace.headRef;
 }
 

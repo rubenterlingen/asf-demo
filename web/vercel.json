@@ -5,6 +5,7 @@
   "installCommand": "npm ci",
   "buildCommand": "npm run build",
   "functions": {
-    "app/api/github/route.ts": { "maxDuration": 300 }
+    "app/api/github/route.ts": { "maxDuration": 300 },
+    "app/api/jira/route.ts": { "maxDuration": 300 }
   }
 }
