@@ -41,6 +41,8 @@ export type TaskInfo = {
    * gets no run of it.
    */
   afterClose?: { branchPrefix: string; gate: (gh: GitHub, subject: SubjectRef) => Promise<string[]> };
+  /** The prompt shows the subject's conversation (lib/conversation.ts) as `{{CONVERSATION}}`. */
+  conversation?: true;
   /**
    * False for a task that checks the factory itself, as the canary's daily smoke run: its runs
    * don't count for the chain guard, and neither the guard nor needs-human holds them back. A
@@ -50,18 +52,38 @@ export type TaskInfo = {
 };
 
 export const TASKS = {
-  implement: { interruptible: false, group: "work", work: "implementing this", working: "Building…" },
-  "comment-response": { interruptible: true, group: "respond", work: "answering you", working: "Thinking…" },
+  implement: {
+    interruptible: false,
+    conversation: true,
+    group: "work",
+    work: "implementing this",
+    working: "Building…",
+  },
+  "comment-response": {
+    interruptible: true,
+    conversation: true,
+    group: "respond",
+    work: "answering you",
+    working: "Thinking…",
+  },
   triage: {
     interruptible: true,
+    conversation: true,
     handsOff: true,
     group: "respond",
     work: "triaging this",
     working: "Thinking…",
   },
-  plan: { interruptible: true, group: "work", work: "planning this", working: "Thinking…" },
+  plan: {
+    interruptible: true,
+    conversation: true,
+    group: "work",
+    work: "planning this",
+    working: "Thinking…",
+  },
   review: {
     interruptible: true,
+    conversation: true,
     takesInput: false,
     group: "review",
     work: "reviewing this",
@@ -98,6 +120,9 @@ export const workOf = (task: string): string => info(task).work ?? task;
 
 /** Whether human input goes to a task's runs. */
 export const takesInput = (task: string): boolean => info(task).takesInput ?? true;
+
+/** Whether a task's prompt shows the subject's conversation. */
+export const showsConversation = (task: string): boolean => info(task).conversation ?? false;
 
 /** Whether a task's reply can hand its input on to a comment response. */
 export const handsOff = (task: string): boolean => info(task).handsOff ?? false;

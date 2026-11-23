@@ -1178,12 +1178,16 @@ class GraphView {
 
   reviewComment = (c: Comment) => ({
     ...this.input(c),
+    path: c.path ?? null,
+    line: c.line ?? null,
+    originalLine: c.line ?? null,
     replyTo: c.replyTo === undefined ? null : { databaseId: c.replyTo },
   });
 
   review = (r: Review) => ({
     ...this.input(r),
     state: r.state ?? "COMMENTED",
+    commit: r.commit ? { oid: r.commit } : null,
     comments: this.page(r.comments, undefined, this.reviewComment),
   });
 
@@ -1286,6 +1290,11 @@ class GraphView {
       id: subject.nodeId,
       url: subject.url,
       state: subject.state,
+      title: subject.title,
+      body: subject.body,
+      createdAt: subject.createdAt,
+      author: { login: subject.author.replace(/\[bot\]$/, "") },
+      viewerDidAuthor: subject.author === this.viewer,
       labels: { nodes: subject.labels.map((name) => ({ name })) },
       lastEditedAt: subject.lastEditedAt,
       editor: subject.editor ? { login: subject.editor.replace(/\[bot\]$/, "") } : null,

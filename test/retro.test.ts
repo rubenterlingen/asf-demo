@@ -600,7 +600,7 @@ test("the review of a retro PR, which closes no ticket, has the PR's body stand 
 
   assert.match(
     readFileSync(log, "utf8"),
-    /Without a ticket, as on a retro PR, the PR's body stands in for the plan\./,
+    /Without a ticket, as on a retro PR, the PR's body above stands in for the plan\./,
   );
 });
 
