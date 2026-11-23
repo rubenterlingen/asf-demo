@@ -4,7 +4,7 @@ What's in flight or waiting, as of 2026-11-23 10:00 UTC. History up to today: [o
 
 ## In flight
 - asf-demo#68 merged (8ef35ca, PR #70); first measured run in [timings](timings.md). Throwaway #71 closed.
-- asf-demo#69 (thread in the prompt): waits for #68 and its measured run; Ruben wants a /grill-with-docs on it once #68 is done.
+- asf-demo#69 (conversation in the prompt): grilled 2026-11-23 (ticket body has the plan); building in a Sonnet subagent in /home/user/asf-conv. After merge: one real plan run, compare with run 45151878941.
 
 ## Waiting on Ruben
 - Live test's first real run: create `asf-tester` (Triage on asf-demo), classic PAT `public_repo`, Actions secret `ASF_TESTER_TOKEN`; then I start `live-test.yml`. See [decision-live-test](decision-live-test.md).
