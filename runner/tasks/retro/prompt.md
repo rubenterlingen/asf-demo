@@ -25,12 +25,12 @@ Your reply ends the run: post it on PR #{{NUMBER}} after every other change, and
 
    This step is done when every proposal for this repo has its retro ticket, new or with #{{NUMBER}} added.
 
-4. With tickets from step 3 that you can make yourself and that no open retro PR takes, open one retro PR for them.
-   - Make each change, committing files outside `.github/workflows/` only. Push to this branch.
-   - Write the body. Its first line is `Retro of #{{NUMBER}}.`, then a `Closes #<ticket>` line for each ticket it does, then each change, numbered in order of severity, most important first. The review of this PR reads those tickets as its spec.
-   - Open it: `gh pr create --head {{BRANCH}} --title "Retro of #{{NUMBER}}: <the first change>" --body-file <file> --label agent --label agent:review`. `agent:review` starts the PR's review.
+4. With tickets from step 3 that you can make yourself and that no open retro PR takes, make them for one retro PR.
+   - Make each change, and commit it to this branch, `{{BRANCH}}`: files outside `.github/workflows/` only, as the App can't push those. The run pushes the branch after you.
+   - Write the PR to `.asf/pr.md` at the repo's root: its first line is the title, `Retro of #{{NUMBER}}: <the first change>`, then a blank line, then the body. The body's first line is `Retro of #{{NUMBER}}.`, then a `Closes #<ticket>` line for each ticket it does, then each change, numbered in order of severity, most important first. The review of this PR reads those tickets as its spec.
+   - The run opens the PR after you, with `agent` and `agent:review`, which starts its review.
 
-   This step is done when the retro PR is open and closes every ticket you could make, or there is none to make.
+   This step is done when every ticket you could make is committed, and `.asf/pr.md` closes each one, or there is none to make.
 
 5. File each factory proposal as a retro ticket in {{ASF_REPO}}, with `GH_TOKEN="$ASF_TICKETS_TOKEN"` before each `gh` command. Write the closed PR's URL inside backticks, as `` `<the PR's URL>` ``, so GitHub links nothing back to the PR.
    - A proposal with an open retro ticket from step 2: comment there with the URL alone, `gh issue comment <n> -R {{ASF_REPO}} --body-file <file>`. The links show how often it comes up.
@@ -38,5 +38,5 @@ Your reply ends the run: post it on PR #{{NUMBER}} after every other change, and
 
    This step is done when every factory proposal has its retro ticket, new or with the URL added.
 
-6. Reply on PR #{{NUMBER}} with one line, about this repo only: `gh issue comment {{NUMBER}} --body-file <file>`. Name the retro tickets of step 3 and the PR of step 4, as "I filed #<a>, #<b> and #<c>, and opened #<pr> for #<a> and #<b>.", "I filed #<a>." without a PR, or "I added this to #<a>." for a ticket that was open already; with no proposal for this repo, "Nothing to improve from this PR." This step is done when the reply is posted.
+6. Reply on PR #{{NUMBER}} with one line, about this repo only: `gh issue comment {{NUMBER}} --body-file <file>`. Name the retro tickets of step 3 and the retro PR of step 4, as "I filed #<a>, #<b> and #<c>, and I'm opening a retro PR for #<a> and #<b>.", "I filed #<a>." without a PR, or "I added this to #<a>." for a ticket that was open already; with no proposal for this repo, "Nothing to improve from this PR." This step is done when the reply is posted.
 7. After your last write, print only <promise>COMPLETE</promise> and stop.

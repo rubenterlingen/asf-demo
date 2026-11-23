@@ -1,13 +1,14 @@
 // After the run, from the action's post step: also after a failure or cancellation.
 // It creates its own token, because the run's may have expired by now.
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { logArtifact, uploadLog } from "../../lib/artifacts.ts";
 import { connectAsf, connectFromEnv, readRun, required, routeRetryDelays, stepFiles } from "../../lib/env.ts";
 import { end, runName, type Result } from "../../lib/base.ts";
 import { redisFromEnv } from "../../lib/lock.ts";
 
 const run = readRun();
-const { stateFile, resultFile, logFile } = stepFiles();
+const { checkout, stateFile, resultFile, logFile } = stepFiles();
 const errors: unknown[] = [];
 
 try {
@@ -17,7 +18,7 @@ try {
 }
 
 try {
-  const { gh, login } = await connectFromEnv(run);
+  const { gh, token, login } = await connectFromEnv(run);
   // GITHUB_TOKEN: it reads asf-demo's runs, and the runs it starts with workflow_dispatch still run.
   const asf = connectAsf();
   errors.push(
@@ -30,6 +31,8 @@ try {
       appLogin: login,
       stateFile,
       result: existsSync(resultFile) ? (readFileSync(resultFile, "utf8") as Result) : undefined,
+      // The full token pushes what the agent committed.
+      workspace: { checkout, serverUrl: required("GITHUB_SERVER_URL"), token, home: homedir() },
     })),
   );
   await gh.revokeToken();

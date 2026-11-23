@@ -85,6 +85,8 @@ export type Subject = {
   author: string;
   createdAt: string;
   headRef?: string;
+  /** The branch a PR opened through the API merges into. */
+  base?: string;
   /** A PR's head commit. */
   headOid?: string;
   /** A PR whose head branch is in a fork. */
@@ -842,6 +844,14 @@ export class FakeGitHub {
         })),
       };
     }
+    if (at("") && method === "GET") return { status: 200, body: { default_branch: "main" } };
+    if (at("/pulls") && method === "POST") {
+      const posted = body as { title: string; body: string; head: string; base: string };
+      const subject = this.addSubject(this.nextNumber(), "pr", posted.head);
+      Object.assign(subject, { title: posted.title, body: posted.body, base: posted.base, author: viewer });
+      this.writes.push(`open PR ${String(subject.number)}`);
+      return { status: 201, body: pull(subject) };
+    }
     if (at("/pulls") && method === "GET") {
       const [, ref] = /^[^:]+:(.+)$/.exec(query.get("head") ?? "") ?? [];
       const pulls = [...this.subjects.values()].filter((s) => s.kind === "pr" && s.headRef === ref);
@@ -850,9 +860,14 @@ export class FakeGitHub {
     if ((match = at("/pulls/(\\d+)"))) {
       const subject = this.subjects.get(Number(match[1]));
       if (subject?.kind !== "pr") return { status: 404, body: {} };
-      if (method === "PATCH" && (body as { state?: string }).state === "closed") {
+      const patch = body as { state?: string; body?: string };
+      if (method === "PATCH" && patch.state === "closed") {
         this.close(subject.number);
         this.writes.push(`close ${String(subject.number)}`);
+      }
+      if (method === "PATCH" && patch.body !== undefined) {
+        subject.body = patch.body;
+        this.writes.push(`edit PR ${String(subject.number)}`);
       }
       return { status: 200, body: pull(subject) };
     }

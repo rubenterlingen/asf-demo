@@ -673,6 +673,23 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       return pulls.map(restPull);
     },
 
+    /** The branch a repo's PRs merge into by default. */
+    async defaultBranch(repo: TargetRepo): Promise<string> {
+      return (await call<{ default_branch: string }>("GET", `/repos/${repoPath(repo)}`)).default_branch;
+    },
+
+    /** Opens a PR from `head` into `base`, and returns its number. */
+    async openPull(
+      repo: TargetRepo,
+      pull: { title: string; body: string; head: string; base: string },
+    ): Promise<number> {
+      return (await call<{ number: number }>("POST", `/repos/${repoPath(repo)}/pulls`, pull)).number;
+    },
+
+    async editPullBody(subject: SubjectRef, body: string): Promise<void> {
+      await call("PATCH", `/repos/${repoPath(subject.repo)}/pulls/${String(subject.number)}`, { body });
+    },
+
     async pull(subject: SubjectRef): Promise<Pull> {
       const path = `/repos/${repoPath(subject.repo)}/pulls/${String(subject.number)}`;
       return restPull(await call<RestPull>("GET", path));

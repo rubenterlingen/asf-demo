@@ -2,11 +2,15 @@
 // prints that CLI's JSON lines and acts out the scenario in FAKE_CLAUDE (JSON, see Scenario), in
 // the directory it runs in.
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 export type Scenario = {
-  /** Commit this file and push it to the current branch. */
+  /** Commit this file on the current branch, as the agent does: the run's end pushes it. */
   commit?: { file: string; content: string };
+  /** Commit this file on another branch, from the current one, then go back to it. */
+  strayCommit?: { branch: string; file: string };
+  /** Write this as `.asf/pr.md`, the PR's title and body. */
+  pr?: string;
   /** Emit the completion signal (default true). */
   complete?: boolean;
   /** Write this file once started, then hang until killed. */
@@ -64,8 +68,23 @@ if (scenario.commit) {
   writeFileSync(scenario.commit.file, scenario.commit.content);
   execFileSync("git", ["add", scenario.commit.file]);
   execFileSync("git", ["commit", "-qm", `Add ${scenario.commit.file}`]);
-  execFileSync("git", ["push", "-q", "-u", "origin", "HEAD"]);
   say(`Committed ${scenario.commit.file}.`);
+}
+
+if (scenario.strayCommit) {
+  const { branch, file } = scenario.strayCommit;
+  execFileSync("git", ["checkout", "-q", "-B", branch]);
+  writeFileSync(file, branch);
+  execFileSync("git", ["add", file]);
+  execFileSync("git", ["commit", "-qm", `Add ${file}`]);
+  execFileSync("git", ["checkout", "-q", "-"]);
+  say(`Committed ${file} on ${branch}.`);
+}
+
+if (scenario.pr !== undefined) {
+  mkdirSync(".asf", { recursive: true });
+  writeFileSync(".asf/pr.md", scenario.pr);
+  say("Wrote the PR.");
 }
 
 /** Posts to the run's ticket or PR (`issues` or `pulls`), with the run's GH_TOKEN. */
