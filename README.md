@@ -10,11 +10,27 @@ install it on a repository and the factory runs there.
 
 The App's repository permissions, on the target repo and on asf-demo:
 
-- Contents: write: pushes the run's branch.
+- Contents: write: a run's end pushes the run's branch.
 - Issues: write: comments, working comments and labels on tickets and PRs.
 - Pull requests: write: opens PRs, and posts the review task's reviews.
 - Metadata: read: who may direct the factory, and who last pushed to a PR's branch.
 - Checks: read and Commit statuses: read, on the target repo: the CI results a retro reads.
+
+Begin and end work with the App's full token. A run's agent gets a token of its own, for `gh`
+and git alike, with only its task's permissions (`lib/tasks.ts`, `agentToken`), so it can't push:
+
+| Task | Agent token |
+|---|---|
+| smoke | Issues: write |
+| triage | Issues, Pull requests: write |
+| review | Pull requests: write, Contents: read |
+| plan, implement, comment response, retro | Contents: read, Issues and Pull requests: write |
+
+The agent commits; the run's end pushes the run's branch alone, when it has new commits, after a
+run that succeeded. For implement and a retro, the agent writes the PR's title and body to
+`.asf/pr.md`, and the end opens the PR with `agent` and `agent:review`, or puts the body on the
+open one; for implement, it then replies "I opened #N." or "I updated #N.". Why:
+[`docs/adr/0001-the-agent-gets-a-narrow-token.md`](docs/adr/0001-the-agent-gets-a-narrow-token.md).
 
 In asf-demo, Issues: write also files the retro tickets; a retro's agent gets a token for
 that alone. Actions: write, on asf-demo only, lets the webhook receiver start the task runs with

@@ -22,7 +22,7 @@ Each fact about the repo that a reply states rests on files you opened in this r
    On a PR, whose ticket is `<n>` from its branch `agent/<n>`:
    - A reply that names findings of my latest review by number, as "fix 1 and 3": each finding it names is a change request: a small change or another implementation round, as below.
    - A question: draft an answer.
-   - A small change, one commit to at most 3 files that changes only what the comment points at: make it, commit, push to this branch, and draft a reply saying what changed.
+   - A small change, one commit to at most 3 files that changes only what the comment points at: make it, commit it to this branch, which the run pushes after you, and draft a reply saying what changed.
    - Another implementation round, a change that needs a new test, changes behaviour elsewhere, or touches more than 3 files: hand off to implement. Draft "Handing this to implement on #<n>." and note `agent:implement` for ticket `<n>`.
    - A comment that questions the plan itself: hand off to plan. Draft "Handing this to plan on #<n>." and note `agent:plan` for ticket `<n>`.
    - A request to try again, when my latest reply here is a failed review's: its hidden tag at the end, which the `<conversation>` leaves out, reads `failed task=review` (`gh api repos/{{REPO}}/issues/{{NUMBER}}/comments --jq 'map(select(.user.type == "Bot")) | last | .body'` shows it raw). Restart the review: draft "Starting the review again." and note `agent:review` for this PR.

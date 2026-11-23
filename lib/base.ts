@@ -1,5 +1,5 @@
-// The base around every run: the labels, the working comment, the closing reply, the retry and
-// pending input. begin() runs before the agent, end() after it.
+// The base around every run: the labels, the working comment, the push, the closing reply, the
+// retry and pending input. begin() runs before the agent, end() after it.
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { CHAIN_LIMIT, chainRuns } from "./chain.ts";
@@ -39,11 +39,13 @@ import {
   type RunAtWork,
 } from "./runs.ts";
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
+import { pushBranch, readPrFile, type Push } from "./workspace.ts";
 import {
   afterCloseOf,
   guarded,
   handsOff,
   isTask,
+  prOf,
   showsConversation,
   replyMark,
   takesInput,
@@ -75,6 +77,8 @@ export type Result = "success" | "failed" | "timeout" | "cancelled";
 /** What begin() hands to the later steps, through a file on the runner. */
 export type State = {
   kind: Kind;
+  /** The run's branch, the only one its end pushes. */
+  branch: string;
   /** The time the run's replies' tag carries: everything changed before it was in the run's first read. */
   startedAt: string;
   /** The human input the run's first read returned. */
@@ -114,9 +118,11 @@ export async function begin(
   view: SubjectView,
   stateFile: string,
   asf: Asf,
+  branch: string,
 ): Promise<void> {
   const state: State = {
     kind: view.kind,
+    branch,
     startedAt: new Date(Date.parse(view.readAt) - READ_MARGIN_MS).toISOString(),
     seen: view.snapshot,
     changes: changesSince(handledBefore(view), view.snapshot),
@@ -173,14 +179,44 @@ export type EndOptions = {
   stateFile: string;
   /** How run.ts ended; undefined when the job stopped before it finished. */
   result: Result | undefined;
+  /** The agent's checkout, and how to push from it with the App's full token. */
+  workspace: Omit<Push, "subject" | "branch">;
 };
+
+/**
+ * Delivers a successful run's work, which the agent committed but can't push: pushes the run's
+ * branch when it has new commits, then, for a task with a PR, opens it from `.asf/pr.md` or
+ * edits the open one's body, and with the task's reply says which.
+ */
+async function deliver(run: Run, state: State, options: EndOptions): Promise<void> {
+  const { gh } = options;
+  const { repo } = run.subject;
+  const pushed = await pushBranch({ ...options.workspace, subject: run.subject, branch: state.branch });
+  const pr = prOf(run.task);
+  if (!pushed || !pr) return;
+  const file = await readPrFile(options.workspace.checkout);
+  const open = (await gh.pullsFrom(repo, state.branch)).find((p) => p.open);
+  let reply: string;
+  if (open) {
+    if (file) await gh.editPullBody({ repo, number: open.number }, file.body);
+    reply = `I updated #${String(open.number)}.`;
+  } else {
+    if (!file) throw new Error(`${run.task} pushed ${state.branch}, but left no .asf/pr.md for its PR.`);
+    const head = state.branch;
+    const number = await gh.openPull(repo, { ...file, head, base: await gh.defaultBranch(repo) });
+    for (const label of ["agent", "agent:review"]) await gh.addLabel({ repo, number }, label);
+    reply = `I opened #${String(number)}.`;
+  }
+  if (pr.reply) await gh.createComment(run.subject, `${reply}\n\n${runTag(run, state, replyMark(run.task))}`);
+}
 
 /**
  * Wraps up a run, after a success, a failure or a cancellation. Each part runs even when an
  * earlier one fails; the errors are returned, so the caller can fail the step.
  */
 export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
-  const { gh, result } = options;
+  const { gh } = options;
+  let { result } = options;
   const errors: unknown[] = [];
   /** Runs one part of the wrap-up; on an error, records it and returns `fallback`. */
   const attempt = async <T>(work: () => Promise<T>, fallback?: T): Promise<T | undefined> => {
@@ -196,6 +232,14 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   // the next run's sweep below.
   const state = await readState(options.stateFile);
   if (!state) return errors;
+  // First, so the reply that names the PR is the run's own. Work that doesn't arrive fails the run.
+  if (result === "success") {
+    const delivered = await attempt(async () => {
+      await deliver(run, state, options);
+      return true;
+    }, false);
+    if (!delivered) result = "failed";
+  }
   const self = { id: run.runId, attempt: run.attempt };
   const name = runName(run);
   /** The router's event for this subject, as every source sends it. */

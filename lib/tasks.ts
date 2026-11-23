@@ -1,7 +1,7 @@
 // The tasks the router can start. Each runs as .github/workflows/<name>.yml, whose concurrency
 // group and cancel-in-progress repeat what this table says. What a task collects for its agent
 // before the agent starts is in lib/prepare.ts.
-import type { GitHub } from "./github.ts";
+import type { GitHub, Permissions } from "./github.ts";
 import type { Mark } from "./reply.ts";
 import { RETRO_BRANCH, retroGate } from "./retro.ts";
 import type { SubjectRef } from "./subject.ts";
@@ -49,7 +49,20 @@ export type TaskInfo = {
    * failed run tries again up to the guard's limit of tries.
    */
   chainGuard?: false;
+  /**
+   * The agent's token, for its `gh` calls and its git credential: only these permissions on the
+   * target repo. Begin and End keep the App's full token: End pushes the run's branch.
+   */
+  agentToken: Permissions;
+  /**
+   * End opens the run's PR from the agent's `.asf/pr.md`, or edits the open one's body, once it
+   * has pushed new commits; with `reply`, it then posts the run's reply naming the PR.
+   */
+  pr?: { reply: boolean };
 };
+
+/** The agent's token for a task that changes the repo's files: End pushes what it commits. */
+const WORKS: Permissions = { contents: "read", issues: "write", pull_requests: "write" };
 
 export const TASKS = {
   implement: {
@@ -58,6 +71,8 @@ export const TASKS = {
     group: "work",
     work: "implementing this",
     working: "Building…",
+    agentToken: WORKS,
+    pr: { reply: true },
   },
   "comment-response": {
     interruptible: true,
@@ -65,6 +80,7 @@ export const TASKS = {
     group: "respond",
     work: "answering you",
     working: "Thinking…",
+    agentToken: WORKS,
   },
   triage: {
     interruptible: true,
@@ -73,6 +89,7 @@ export const TASKS = {
     group: "respond",
     work: "triaging this",
     working: "Thinking…",
+    agentToken: { issues: "write", pull_requests: "write" },
   },
   plan: {
     interruptible: true,
@@ -80,6 +97,7 @@ export const TASKS = {
     group: "work",
     work: "planning this",
     working: "Thinking…",
+    agentToken: WORKS,
   },
   review: {
     interruptible: true,
@@ -88,6 +106,7 @@ export const TASKS = {
     group: "review",
     work: "reviewing this",
     working: "Reviewing…",
+    agentToken: { pull_requests: "write", contents: "read" },
   },
   smoke: {
     interruptible: false,
@@ -95,6 +114,7 @@ export const TASKS = {
     work: "the smoke test",
     working: "Thinking…",
     chainGuard: false,
+    agentToken: { issues: "write" },
   },
   // On a closed PR, where a reply starts nothing: agent:retro tries again.
   retro: {
@@ -105,6 +125,8 @@ export const TASKS = {
     working: "Thinking…",
     tryAgain: "Add `agent:retro` to try again.",
     afterClose: { branchPrefix: RETRO_BRANCH, gate: retroGate },
+    agentToken: WORKS,
+    pr: { reply: false },
   },
 } as const satisfies Record<string, TaskInfo>;
 
@@ -146,6 +168,12 @@ export const ownerOfBranch = (branch: string | undefined): TaskName | undefined 
     const prefix = afterCloseOf(task)?.branchPrefix;
     return prefix !== undefined && branch?.startsWith(prefix) === true;
   });
+
+/** The agent's token's permissions; a task the table doesn't know gets only to read the repo's metadata. */
+export const agentTokenOf = (task: string): Permissions => info(task).agentToken ?? { metadata: "read" };
+
+/** How End delivers a task's PR, for a task whose commits go in one. */
+export const prOf = (task: string): TaskInfo["pr"] => info(task).pr;
 
 /** The working comment's text; a task without its own says it's thinking. */
 export const workingText = (task: string): string => info(task).working ?? "Thinking…";

@@ -28,10 +28,12 @@ const lastChanges = (log: string) => readFileSync(log, "utf8").split("Changes:\n
 
 test("a ticket run works on agent/<n>, and ends with the agent's reply", async () => {
   world.gh.addSubject(7, "ticket");
-  const input = world.gh.comment(7, "ruben", "Please add a page.");
+  const input = world.gh.comment(7, "ruben", "Please plan a page.");
   const job = world.job({
     number: 7,
-    claude: { commit: { file: "page.md", content: "A page" }, reply: "I opened #9." },
+    task: "plan",
+    interruptible: true,
+    claude: { commit: { file: "page.md", content: "A page" }, reply: "I planned it." },
   });
 
   const { begin, run, end } = await job.all();
@@ -39,7 +41,7 @@ test("a ticket run works on agent/<n>, and ends with the agent's reply", async (
   assert.equal(begin.code, 0, begin.output);
   assert.equal(run.code, 0, run.output);
   assert.equal(end.code, 0, end.output);
-  assert.deepEqual(world.filesOn("agent/7"), ["README.md", "page.md"]);
+  assert.deepEqual(world.filesOn("agent/7"), ["README.md", "page.md"], "the end pushed the agent's commit");
   assert.equal(
     readFileSync(join(job.home, ".gitconfig"), "utf8").includes(
       `${String(BOT_ID)}+${BOT_LOGIN}@users.noreply.github.com`,
@@ -49,16 +51,117 @@ test("a ticket run works on agent/<n>, and ends with the agent's reply", async (
 
   assert.deepEqual(
     world.gh.replies(7),
-    ["I opened #9."],
+    ["I planned it."],
     "the agent replied, so the cleanup doesn't, and ASF posts nothing else",
   );
   assert.deepEqual(input.reactions, [], "no 👀");
   assert.deepEqual(world.gh.subject(7).labels, []);
   assert.match(job.uploadedLog() ?? "", /Agent signaled completion/);
   assert.equal(existsSync(join(job.home, ".claude/skills/grilling/SKILL.md")), true);
-  assert.match(job.exported, /^GH_TOKEN=ghs_1$/m, "the agent gets the installation token");
-  assert.match(begin.output, /::add-mask::ghs_1/);
+  assert.match(job.exported, /^GH_TOKEN=ghs_2$/m, "the agent gets a token of its own");
+  assert.match(begin.output, /::add-mask::ghs_2/);
   assert.match(readFileSync(join(job.home, ".claude/CLAUDE.md"), "utf8"), /docs\/agents\/issue-tracker\.md/);
+});
+
+test("the end pushes the run's own branch only, and only the new commits of a run that succeeded", async () => {
+  world.gh.addSubject(7, "ticket");
+  world.gh.comment(7, "ruben", "Please plan a page.");
+  const failed = world.job({
+    number: 7,
+    task: "plan",
+    interruptible: true,
+    maxIterations: 1,
+    claude: { commit: { file: "half.md", content: "Half" }, complete: false },
+  });
+  await failed.all();
+  assert.equal(world.filesOn("agent/7"), undefined, "a failed run pushes nothing");
+
+  const job = world.job({
+    number: 7,
+    task: "plan",
+    interruptible: true,
+    claude: {
+      commit: { file: "page.md", content: "A page" },
+      strayCommit: { branch: "main", file: "stray.md" },
+      reply: "I planned it.",
+    },
+  });
+  const { end } = await job.all();
+
+  assert.equal(end.code, 0, end.output);
+  assert.deepEqual(world.filesOn("agent/7"), ["README.md", "page.md"]);
+  assert.deepEqual(world.filesOn("main"), ["README.md"], "another branch's commit stays on the runner");
+});
+
+test("implement's end opens the PR from the agent's .asf/pr.md, and replies with it", async () => {
+  world.gh.addSubject(7, "ticket");
+  world.gh.comment(7, "ruben", "Please add a page.");
+  const job = world.job({
+    number: 7,
+    claude: {
+      commit: { file: "page.md", content: "A page" },
+      pr: "Add a page\n\nCloses #7\n\nA page.\n",
+    },
+  });
+
+  const { end } = await job.all();
+
+  assert.equal(end.code, 0, end.output);
+  assert.deepEqual(world.filesOn("agent/7"), ["README.md", "page.md"]);
+  const pr = [...world.gh.subjects.values()].find((s) => s.kind === "pr");
+  assert.ok(pr, "a PR");
+  assert.deepEqual(
+    [pr.headRef, pr.base, pr.title, pr.body, pr.labels],
+    ["agent/7", "main", "Add a page", "Closes #7\n\nA page.", ["agent", "agent:review"]],
+  );
+  assert.deepEqual(world.gh.replies(7), [`I opened #${String(pr.number)}.`]);
+  assert.deepEqual(
+    world.gh.tags(7).map((tag) => [tag.task, tag.mark, tag.run]),
+    [["implement", null, `${job.runId}-1`]],
+    "the run's reply",
+  );
+  assert.equal(existsSync(join(job.checkout, ".asf/pr.md")), true);
+  assert.equal(world.filesOn("agent/7")?.includes(".asf"), false, "the PR file is no commit's");
+});
+
+test("implement's end edits the open PR's body, and replies that it updated it", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(7, "ticket");
+  const open = world.gh.addSubject(9, "pr", "agent/7");
+  open.body = "Closes #7\n\nThe old body.";
+  world.gh.comment(7, "ruben", "Make the page blue.");
+  const job = world.job({
+    number: 7,
+    claude: {
+      commit: { file: "page.md", content: "A blue page" },
+      pr: "Add a page\n\nCloses #7\n\nA blue page.",
+    },
+  });
+
+  const { end } = await job.all();
+
+  assert.equal(end.code, 0, end.output);
+  assert.deepEqual(world.filesOn("agent/7"), ["README.md", "branch.txt", "page.md"]);
+  assert.equal(open.body, "Closes #7\n\nA blue page.");
+  assert.equal(open.title, "PR 9", "only the body changes");
+  assert.deepEqual(world.gh.replies(7), ["I updated #9."]);
+  assert.equal([...world.gh.subjects.values()].filter((s) => s.kind === "pr").length, 1, "no new PR");
+});
+
+test("implement without new commits pushes nothing and opens no PR: the agent's reply stands alone", async () => {
+  world.gh.addSubject(7, "ticket");
+  world.gh.comment(7, "ruben", "Please add the README.");
+  const job = world.job({
+    number: 7,
+    claude: { pr: "Add a README\n\nCloses #7", reply: "It's there already." },
+  });
+
+  const { end } = await job.all();
+
+  assert.equal(end.code, 0, end.output);
+  assert.equal(world.filesOn("agent/7"), undefined);
+  assert.equal([...world.gh.subjects.values()].filter((s) => s.kind === "pr").length, 0);
+  assert.deepEqual(world.gh.replies(7), ["It's there already."]);
 });
 
 test("a PR run works on the PR's own branch", async () => {
@@ -718,21 +821,22 @@ test("implement runs its own prompt on a ticket, with 5 iterations, as a task th
   );
   assert.match(
     prompt,
-    /`gh pr create --head agent\/7 --title "<the ticket's title>" --body-file <file> --label agent --label agent:review`/,
-    "one call opens the PR with both labels: agent alone would start triage",
+    /\n5\. Commit to this branch: the run pushes it after you\. The App can't push files under `\.github\/workflows\/`/,
+    "the agent's token can't push",
   );
   assert.match(
     prompt,
-    /\n {3}- The PR line alone: `gh issue comment 7 --body "I opened #<number>\."`, or `"I updated #<number>\."`/,
-    "implement's reply is the PR line, and answers no questions",
+    /\n6\. Write the PR to `\.asf\/pr\.md` at the repo's root: its first line is the ticket's title, .*The body's first line is `Closes #7`.* replies with the PR line\./,
+    "the run's end opens the PR and replies",
+  );
+  assert.doesNotMatch(prompt, /gh pr create|gh pr edit|git push/);
+  assert.match(
+    prompt,
+    /\n3\. Check the repo against the ask: .* The ask already holds only when the repo already does everything the ticket and step 2 ask, exactly as asked: then go to step 7, with no commit and no PR\. When part of it is missing, build that part/,
   );
   assert.match(
     prompt,
-    /\n3\. Check the repo against the ask: .* the ask already holds: go to step 7, with no commit and no PR\./,
-  );
-  assert.match(
-    prompt,
-    /\n {3}- When the ask already holds: a short, gentle note, .*names where it holds as `file:line` and asks what they'd like changed\..* The ticket stays open with its labels as they are/,
+    /\n7\. When the ask already holds, reply on the ticket with a short, gentle note, .*names where it holds as `file:line` and asks what they'd like changed\..* The ticket stays open with its labels as they are/,
     "the third reply: no PR, and no correction of someone who may not have known",
   );
   assert.match(
@@ -842,8 +946,13 @@ test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptib
   );
   assert.match(
     prompt,
-    /2\. Check the repo against the ask first\. When it already does what the ticket asks, the ask already holds: step 3's round is then one short, gentle note in place of a plan/,
+    /2\. Check the repo against the ask first\. The ask already holds only when the repo already does everything the ticket asks, exactly as asked: step 3's round is then one short, gentle note in place of a plan/,
   );
+  assert.match(
+    prompt,
+    /when part of the ask is already there, grill and plan the missing part, and name what's there/,
+  );
+  assert.match(prompt, /commit those docs to this branch, and the run pushes it after you\./);
   assert.doesNotMatch(prompt, /needs-human/, "a question round leaves the ticket unstuck");
   assert.doesNotMatch(prompt, /\{\{/);
 });
@@ -1557,5 +1666,32 @@ test("every prompt that shows the conversation has its placeholder, and retro an
   for (const task of ["retro", "smoke"]) {
     const text = readFileSync(join(ROOT, "runner/tasks", task, "prompt.md"), "utf8");
     assert.doesNotMatch(text, /CONVERSATION/, task);
+  }
+});
+
+test("each task's agent gets a token with only its own permissions, for gh and for git alike", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
+  const rows: Record<string, Record<string, string>> = {
+    smoke: { issues: "write" },
+    triage: { issues: "write", pull_requests: "write" },
+    review: { pull_requests: "write", contents: "read" },
+    plan: { contents: "read", issues: "write", pull_requests: "write" },
+    implement: { contents: "read", issues: "write", pull_requests: "write" },
+    "comment-response": { contents: "read", issues: "write", pull_requests: "write" },
+    retro: { contents: "read", issues: "write", pull_requests: "write" },
+  };
+
+  for (const [task, permissions] of Object.entries(rows)) {
+    const job = world.job({ number: 8, task });
+    const begin = await job.begin();
+
+    assert.equal(begin.code, 0, begin.output);
+    const token = /^GH_TOKEN=(.+)$/m.exec(job.exported)?.[1] ?? "";
+    assert.deepEqual(world.gh.tokenPermissions.get(token), permissions, task);
+    const header = /extraheader = AUTHORIZATION: basic (\S+)/.exec(
+      readFileSync(join(job.home, ".gitconfig"), "utf8"),
+    )?.[1];
+    assert.equal(Buffer.from(header ?? "", "base64").toString(), `x-access-token:${token}`, task);
   }
 });

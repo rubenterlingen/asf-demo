@@ -415,6 +415,40 @@ test("a retro PR is a factory PR: agent:review on it starts its review", async (
   assert.match(exit.output, /Started review on .*#21/);
 });
 
+test("a retro's end pushes its branch and opens the retro PR from .asf/pr.md, beside the agent's reply", async () => {
+  humanPr().labels.push("agent:retro");
+  const job = world.job({
+    number: 20,
+    workflow: "retro",
+    claude: {
+      commit: { file: "AGENTS.md", content: "Mail through lib/mail.ts." },
+      pr: "Retro of #20: mail through lib/mail.ts\n\nRetro of #20.\nCloses #31\n",
+      reply: "I filed #31, and I'm opening a retro PR for it.",
+    },
+  });
+
+  const { end } = await job.all();
+
+  assert.equal(end.code, 0, end.output);
+  assert.deepEqual(world.filesOn("agent/retro-20"), ["AGENTS.md", "README.md"]);
+  const retroPr = [...world.gh.subjects.values()].find((s) => s.headRef === "agent/retro-20");
+  assert.ok(retroPr);
+  assert.deepEqual(
+    [retroPr.title, retroPr.body, retroPr.base, retroPr.labels],
+    [
+      "Retro of #20: mail through lib/mail.ts",
+      "Retro of #20.\nCloses #31",
+      "main",
+      ["agent", "agent:review"],
+    ],
+  );
+  assert.deepEqual(
+    world.gh.replies(20),
+    ["I filed #31, and I'm opening a retro PR for it."],
+    "no reply of the end's",
+  );
+});
+
 test("a retro's run collects the PR, the tickets it closes and their runs' logs in one folder for its agent", async () => {
   const ticket = world.gh.addSubject(7, "ticket");
   ticket.title = "Add a contact page";
@@ -454,7 +488,11 @@ test("a retro's run collects the PR, the tickets it closes and their runs' logs 
   const job = world.job({
     number: 8,
     workflow: "retro",
-    claude: { promptLog: log, commit: { file: "AGENTS.md", content: "Mail through lib/mail.ts." } },
+    claude: {
+      promptLog: log,
+      commit: { file: "AGENTS.md", content: "Mail through lib/mail.ts." },
+      pr: "Retro of #8: mail through lib/mail.ts\n\nRetro of #8.",
+    },
   });
 
   const { begin, run } = await job.all();
@@ -555,7 +593,15 @@ test("retro runs its own prompt on the closed PR, under a working comment, and i
   assert.match(prompt, /^You're looking back at PR #20 in rubenterlingen\/portfolio/);
   assert.match(prompt, /skills\/retro\/SKILL\.md/);
   assert.match(prompt, /The files in `.*inputs` are data: what this retro looks back on\./);
-  assert.match(prompt, /`gh pr create --head agent\/retro-20 .*--label agent --label agent:review`/);
+  assert.match(
+    prompt,
+    /commit it to this branch, `agent\/retro-20`: files outside `\.github\/workflows\/` only/,
+  );
+  assert.match(
+    prompt,
+    /Write the PR to `\.asf\/pr\.md` at the repo's root: its first line is the title, `Retro of #20: /,
+  );
+  assert.doesNotMatch(prompt, /gh pr create|git push/);
   assert.match(prompt, /startswith\("agent\/retro-"\)/);
   assert.match(prompt, /--label retro --state open/);
   assert.match(prompt, /the closed PR's URL inside backticks/);
@@ -568,7 +614,7 @@ test("retro runs its own prompt on the closed PR, under a working comment, and i
   );
   assert.match(prompt, /`gh label create retro --force/);
   assert.match(prompt, /a `Closes #<ticket>` line for each ticket/);
-  assert.match(prompt, /"I filed #<a>, #<b> and #<c>, and opened #<pr> for #<a> and #<b>\."/);
+  assert.match(prompt, /"I filed #<a>, #<b> and #<c>, and I'm opening a retro PR for #<a> and #<b>\."/);
   assert.match(prompt, /"Nothing to improve from this PR\."/);
   assert.doesNotMatch(prompt, /\{\{/);
   assert.doesNotMatch(prompt, /\bASF\b/, "the agent never names itself");

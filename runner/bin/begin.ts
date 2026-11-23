@@ -5,20 +5,24 @@ import {
   connectAsf,
   connectFromEnv,
   exportSecret,
+  mintToken,
   readRun,
   required,
   stepFiles,
 } from "../../lib/env.ts";
 import { begin } from "../../lib/base.ts";
 import { prepareRun } from "../../lib/prepare.ts";
-import { describeSubject } from "../../lib/subject.ts";
+import { describeSubject, repoPath } from "../../lib/subject.ts";
+import { agentTokenOf } from "../../lib/tasks.ts";
 import { prepare } from "../../lib/workspace.ts";
 
 const run = readRun();
 const { checkout, stateFile, inputs } = stepFiles();
+// Begin and End work with the App's full token; the agent gets its task's own, for its gh calls
+// and, through prepare(), for git.
 const { gh, token, login } = await connectFromEnv(run);
-// The agent's own gh calls use this token; git uses the credentials prepare() sets.
-await exportSecret("GH_TOKEN", token);
+const agentToken = await mintToken(repoPath(run.subject.repo), agentTokenOf(run.task));
+await exportSecret("GH_TOKEN", agentToken);
 
 const view = await gh.readSubject(run.subject);
 const { branch } = await prepare({
@@ -28,12 +32,13 @@ const { branch } = await prepare({
   headRef: view.headRef,
   serverUrl: required("GITHUB_SERVER_URL"),
   token,
+  agentToken,
   app: { login, id: await gh.userId(login) },
   checkout,
   home: homedir(),
   asfRoot: ASF_ROOT,
 });
 const asf = connectAsf();
-await begin(run, gh, view, stateFile, asf);
+await begin(run, gh, view, stateFile, asf, branch);
 await prepareRun(run, { gh, asf, dir: inputs }, stateFile);
 console.log(`${run.task} on ${describeSubject(run.subject)}, branch ${branch}.`);
