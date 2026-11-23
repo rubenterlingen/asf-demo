@@ -84,6 +84,10 @@ _Avoid_: webhook server, listener
 **Canary**:
 The daily run that proves the factory works end to end, from a real webhook to its reply, on a ticket of its own.
 
+**Live test**:
+A run, weekly and by hand, in which a test account goes through whole conversations with the factory on its own repo, and checks their shape.
+_Avoid_: e2e test, smoke test
+
 **Interruptible task**:
 A task whose newer run replaces the one in progress: new human input restarts it, or for a review a new push. Input for a task that isn't interruptible waits until its run ends.
 

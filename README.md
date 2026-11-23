@@ -94,3 +94,43 @@ and writes to the job's summary how long the working comment, the smoke run's st
 took after the label, by GitHub's clock, and each check's result. Smoke runs don't count for the
 chain guard, so the daily runs never pause #44. #44 must stay open, without other labels: another
 label would start another task.
+
+## Live test
+
+`.github/workflows/live-test.yml` has a test account go through whole conversations with the
+factory on asf-demo, as a person would. It runs weekly, Mondays at 05:13 UTC, and by hand with
+`workflow_dispatch`. Each pass opens one throwaway ticket labelled `live-test` and plays four
+scenarios on it, one after the other:
+
+1. A conversation: a vague ticket and `agent` get triage's reply and `agent:plan`, then plan's;
+   the test account says go, `agent:implement` follows, implement replies with the PR line alone,
+   and the review posts on the PR.
+2. Input that waits: two comments while implement works wait with `agent:input-pending` and the
+   working comment's "Then I'll read your new comment.", and one comment response answers both
+   after implement's reply, none beside it.
+3. A thread: a reply to one of the review's inline comments gets its answer in that thread, and
+   that run replies nowhere else on the PR. A review without inline comments skips this one.
+4. A retro: the PR closes unmerged, the retro replies on it, and its retro tickets carry `agent`
+   and `retro`.
+
+It checks the shape, never the words: which task replied, how often and where, the labels and when
+they changed, no duplicate answers, no working comment left at the end, each working comment
+within 10 s of the event that started its run, and each reply within its task's limit (3 to 5
+minutes), by GitHub's clock. A failed check fails the run. The job's summary lists each check with
+its time and result, and the conversation's shape: who did what, where, and when.
+
+Whatever happens, also on a failure or a cancelled job, it closes what the pass opened: the ticket,
+the factory's PRs for it with their branches deleted, their retro PRs, and the retro tickets that
+link them, as not planned. A PR the tidy-up closes starts a retro, so a failed pass waits for that
+retro's reply before it closes its tickets; a cancelled pass doesn't wait, and can leave them.
+
+To set it up:
+
+1. Create the GitHub account `asf-tester`, and give it Triage on asf-demo.
+2. Make a classic personal access token for it with the `public_repo` scope (`repo` while
+   asf-demo is private), and add it to asf-demo's Actions secrets as `ASF_TESTER_TOKEN`: a
+   fine-grained token can't reach a repo another person owns. The account opens, labels, comments
+   and closes with it, and reads with it; the job's own token makes the `live-test` label and
+   deletes the PRs' branches, which Triage can't.
+3. Set your own Watch on asf-demo to "Participating and @mentions", or each pass notifies you of
+   every comment.
