@@ -58,4 +58,5 @@ jobs:
           agent: ${{ vars.ASF_AGENT || 'claude' }}
           copilot-model: ${{ vars.ASF_COPILOT_MODEL }}
           effort: ${{ vars.ASF_EFFORT }}
+          trusted-repo-ids: ${{ vars.ASF_TRUSTED_REPO_IDS }}
           copilot-github-token: ${{ secrets.COPILOT_GITHUB_TOKEN }}

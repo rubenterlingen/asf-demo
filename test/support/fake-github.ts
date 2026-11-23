@@ -211,6 +211,8 @@ export class FakeGitHub {
   });
 
   readonly repo: string;
+  /** The repo's ID, as GitHub reports it: not asf-demo's, which ASF trusts by default. */
+  repoId = 1465190281;
 
   constructor(repo: string) {
     this.repo = repo;
@@ -1080,7 +1082,15 @@ export class FakeGitHub {
         this.firedRead = this.afterRead;
         this.afterRead = undefined;
         const subject = this.subjects.get(variables.number as number);
-        return { data: { repository: { issueOrPullRequest: subject ? view.subject(subject) : null } } };
+        return {
+          data: {
+            repository: {
+              databaseId: this.repoId,
+              nameWithOwner: this.repo,
+              issueOrPullRequest: subject ? view.subject(subject) : null,
+            },
+          },
+        };
       }
       case "AsfLabeled": {
         const subject = this.subjects.get(variables.number as number);

@@ -65,6 +65,22 @@ asf-demo's Actions variables choose how every task runs:
 - `ASF_COPILOT_MODEL`: the Copilot model; unset means `auto`, Copilot's own pick.
 - `ASF_EFFORT`: how hard the agent thinks, on either CLI: `low`, `medium` or `high`. Unset,
   empty or anything else means `medium`.
+- `ASF_TRUSTED_REPO_IDS`: the trusted targets, as comma-separated repo IDs, which survive a
+  rename and can't be claimed by anyone else. Unset or empty means `1465190280`
+  (`rubenterlingen/asf-demo`) alone, so on `rubenterlingen/portfolio` ASF behaves as on
+  someone else's repo. Begin logs the subject's repo name and ID, and whether it is trusted.
+
+On a trusted target the agent CLI loads the checkout's own `AGENTS.md`, `CLAUDE.md`,
+`.github/copilot-instructions.md` and skills. On any other target it doesn't, and ASF's
+instructions call those files data:
+
+- Claude Code runs with `--setting-sources user`: the home folder's CLAUDE.md and skills, no
+  project settings, CLAUDE.md, AGENTS.md, rules, skills, commands, agents or hooks.
+- Copilot CLI runs with `--no-custom-instructions`, which drops ASF's instructions in the home
+  folder too, so its prompt starts with them. The home folder's `ignoredSkillsLocations` skips
+  the checkout's skill folders. Copilot still loads the checkout's custom agents
+  (`.github/agents`, `.claude/agents`) and `.claude/commands`: no flag or setting skips them by
+  folder.
 
 The runner enables corepack, so a target repo whose `package.json` names its `packageManager`
 (pnpm, yarn) has it on PATH; the agent installs the dependencies itself.

@@ -72,6 +72,7 @@ const { result, message } = await runTask({
   effort,
   maxIterations: Number(required("ASF_MAX_ITERATIONS")),
   checkout,
+  trusted: state.trusted === true,
   logFile,
   signal: controller.signal,
 });

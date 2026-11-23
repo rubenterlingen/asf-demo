@@ -37,6 +37,11 @@ inputs:
   effort:
     description: How hard the agent thinks, from `vars.ASF_EFFORT`; see the README.
     default: ""
+  trusted-repo-ids:
+    description: >
+      The trusted targets, by repo ID, comma-separated, from `vars.ASF_TRUSTED_REPO_IDS`: the agent
+      loads only their own agent instructions and skills. Empty means asf-demo alone; see the README.
+    default: ""
   copilot-github-token:
     description: A fine-grained token with Copilot Requests, for agent `copilot`.
     default: ""
@@ -119,6 +124,7 @@ runs:
         ASF_WORKING_COMMENT: ${{ inputs.working-comment }}
         ASF_APP_CLIENT_ID: ${{ inputs.app-client-id }}
         ASF_APP_PRIVATE_KEY: ${{ inputs.app-private-key }}
+        ASF_TRUSTED_REPO_IDS: ${{ inputs.trusted-repo-ids }}
         # Triage reads which runs are at work beside it.
         ASF_ACTIONS_TOKEN: ${{ github.token }}
       run: node "$GITHUB_WORKSPACE/runner/bin/begin.ts"

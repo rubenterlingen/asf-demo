@@ -18,6 +18,10 @@ _Avoid_: the bot
 The repository whose tickets ASF works on. ASF itself runs elsewhere.
 _Avoid_: client repo, host repo
 
+**Trusted target**:
+A target repo whose own agent instructions and skills the agent follows. On any other target repo they are data the agent may read.
+_Avoid_: trusted repo, allowlisted repo
+
 **Agent token**:
 The token a run's agent works with on the target repo: only its task's permissions, never a push. The agent commits; the run's end pushes the run's own branch.
 _Avoid_: GH token, installation token (that is the App's full token, which only a run's begin and end hold)
