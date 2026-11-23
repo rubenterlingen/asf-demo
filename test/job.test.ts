@@ -331,6 +331,25 @@ test("a review on a PR is human input too", async () => {
   assert.deepEqual(review.reactions, []);
 });
 
+test("an approval or a change request with no body is input, with its decision; GitHub's wrapper around a reply is not", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
+  await world.job({ number: 8 }).all();
+  const approval = world.gh.review(8, "ruben", "");
+  approval.state = "APPROVED";
+  const request = world.gh.review(8, "ruben", "");
+  request.state = "CHANGES_REQUESTED";
+  const reply = world.gh.reviewComment(8, "ruben", "Rename it.");
+  const log = `${world.dir}/prompts.txt`;
+
+  await world.job({ number: 8, claude: { promptLog: log } }).all();
+
+  assert.equal(
+    lastChanges(log),
+    `- new review (approved): ${approval.url}\n- new review (changes requested): ${request.url}\n- new review comment: ${reply.url}\n`,
+  );
+});
+
 test("an interruptible run sets no agent:working and leaves pending input to the run it waits for", async () => {
   world.gh.addSubject(7, "ticket");
   const job = world.job({ number: 7, task: "comment-response", interruptible: true });
@@ -746,6 +765,37 @@ test("comment response runs its own prompt on a PR, with the input it answers, a
   assert.doesNotMatch(prompt, /\{\{/);
 });
 
+test("comment response answers each input once, where it was asked: a thread reply in its thread", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
+  const log = `${world.dir}/prompts.txt`;
+  const job = world.job({
+    number: 8,
+    workflow: "comment-response",
+    claude: { promptLog: log, complete: false },
+  });
+
+  await job.begin();
+  await job.run();
+
+  const prompt = readFileSync(log, "utf8");
+  assert.match(prompt, /Each draft goes in exactly one place: where its entry was asked\./);
+  assert.match(
+    prompt,
+    /- An entry that is a review comment: in its thread, `gh api repos\/rubenterlingen\/portfolio\/pulls\/8\/comments\/<id>\/replies -f body=<reply>`, where `<id>` is the thread's first comment: the entry's `in_reply_to_id`, or its own ID when it has none\./,
+  );
+  assert.match(prompt, /- Every other entry: a comment on the pr, `gh issue comment 8 --body-file <file>`\./);
+  assert.match(
+    prompt,
+    /When every entry got its answer in its thread, those answers are the run's replies, and the pr gets none\./,
+  );
+  assert.match(
+    prompt,
+    /4\. Post every draft now, after all other changes, each in its entry's place, and end the last one you post with `<!-- asf-reply [^`]+ -->`, wherever it goes:/,
+  );
+  assert.doesNotMatch(prompt, /end each with/, "the tag goes on the last answer only");
+});
+
 test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptible task", async () => {
   world.gh.addSubject(7, "ticket");
   const log = `${world.dir}/prompts.txt`;
@@ -960,6 +1010,33 @@ test("review runs its own prompt on a PR, as an interruptible task, under a work
   );
   assert.match(prompt, /gh api repos\/rubenterlingen\/portfolio\/pulls\/8\/reviews/);
   assert.doesNotMatch(prompt, /\{\{/);
+});
+
+test("review's spec is the plan with the PR's later instructions over it, and an answered finding stays settled", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
+  const log = `${world.dir}/prompts.txt`;
+  const job = world.job({ number: 8, workflow: "review", claude: { promptLog: log, complete: false } });
+
+  await job.begin();
+  await job.run();
+
+  const prompt = readFileSync(log, "utf8");
+  assert.match(prompt, /2\. Find the spec: the plan, and the instructions given on the PR since\./);
+  assert.match(
+    prompt,
+    /`gh pr view 8 --comments` and `gh api repos\/rubenterlingen\/portfolio\/pulls\/8\/comments`/,
+    "PR comments, review comments and thread replies",
+  );
+  assert.match(
+    prompt,
+    /`gh api repos\/rubenterlingen\/portfolio\/collaborators\/<login>\/permission --jq \.role_name`/,
+  );
+  assert.match(prompt, /A later instruction wins over the plan where they differ\./);
+  assert.match(
+    prompt,
+    /A finding a person already answered in its thread is settled: this review leaves it out\./,
+  );
 });
 
 test("a review the App posts is the run's reply, but answers no input: a comment response still sees it", async () => {

@@ -66,8 +66,8 @@ export type JobOptions = {
   uninstalled?: boolean;
   /** Which try of its task the run is, as a retry's workflow input says (default 1). */
   try?: number;
-  /** The working comment the router handed the run, as its workflow input says; none by default. */
-  workingComment?: number;
+  /** The working comment the router handed the run, as its workflow input says (an ID, after `r` for a review comment); none by default. */
+  workingComment?: number | string;
   /** The agent's own time limit, in minutes: a fraction for a test. */
   agentMinutes?: number;
   /** When the job started, in ms, as its first step records it; by default when run.ts starts. */

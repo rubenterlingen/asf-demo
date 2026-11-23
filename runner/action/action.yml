@@ -51,7 +51,7 @@ inputs:
     description: Which try of the task this run is; the cleanup of a failed run starts the next.
     default: "1"
   working-comment:
-    description: The ID of the working comment the router posted or handed over for the run; empty for one started by hand.
+    description: The working comment the router posted or handed over for the run, by its ID, after `r` for a reply in a review thread; empty for one started by hand.
     default: ""
   repo:
     description: The target repo, as owner/name.

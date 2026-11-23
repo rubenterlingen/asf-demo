@@ -50,11 +50,11 @@ A point where work stops until a human approves it: the plan before implementati
 _Avoid_: approval step, checkpoint
 
 **Reply**:
-The factory's comment, or a review's summary, that ends a run on a ticket or PR: the agent's answer, or a short line saying the run finished or couldn't. Its hidden tag is how the factory remembers what it has handled there; a review's reply handles no input.
+The factory's comment, review summary or thread reply that ends a run on a ticket or PR: the agent's answer, or a short line saying the run finished or couldn't. Its hidden tag is how the factory remembers what it has handled there; a review's reply handles no input.
 _Avoid_: status update, response, status comment, intro comment
 
 **Working comment**:
-The factory's short comment that it has started on something; it stays until the run's work ends, and the reply follows as its own comment.
+The factory's short comment that it has started on something, posted where the input is: on the ticket or PR, or in a review thread. It stays until the run's work ends, and the reply follows as its own comment.
 _Avoid_: placeholder, status comment
 
 **Human input**:

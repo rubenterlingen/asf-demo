@@ -1,0 +1,57 @@
+## ruben adds agent:review
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot]:
+  Reviewing…
+
+## while review works
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot]:
+  Reviewing…
+
+## when the runs are over
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot] reviewed (COMMENT):
+  1 Standards finding.
+  > src/fetch.ts:10: **1 · Standards**: `data` says nothing; name it `pages`.
+
+## ruben replies in the thread
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot] reviewed (COMMENT):
+  1 Standards finding.
+  > src/fetch.ts:10: **1 · Standards**: `data` says nothing; name it `pages`.
+    ↳ ruben: Why `pages`?
+    ↳ asf-demo[bot]: Thinking…
+
+## while comment-response works
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot] reviewed (COMMENT):
+  1 Standards finding.
+  > src/fetch.ts:10: **1 · Standards**: `data` says nothing; name it `pages`.
+    ↳ ruben: Why `pages`?
+    ↳ asf-demo[bot]: Thinking…
+
+## when the runs are over
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+asf-demo[bot] reviewed (COMMENT):
+  1 Standards finding.
+  > src/fetch.ts:10: **1 · Standards**: `data` says nothing; name it `pages`.
+    ↳ ruben: Why `pages`?
+    ↳ asf-demo[bot]: It holds the pages the API returned.

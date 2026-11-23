@@ -17,6 +17,8 @@ export type Scenario = {
   argsLog?: string;
   /** Post this comment on the run's ticket or PR, with the run's GH_TOKEN, and the reply tag its prompt gives. */
   reply?: string;
+  /** Reply in the review thread that starts with review comment `to`, with the prompt's reply tag. */
+  threadReply?: { to: number; body: string };
   /** End the reply with the prompt's hand-off tag instead of its reply tag. */
   handoff?: boolean;
   /** Post one review with event COMMENT on the run's PR: this body, with the reply tag, and these inline findings. */
@@ -79,6 +81,12 @@ if (scenario.reply) {
   const body = [scenario.reply, tag(scenario.handoff)].filter(Boolean).join("\n\n");
   await post("issues", "comments", { body });
   say("Replied.");
+}
+
+if (scenario.threadReply) {
+  const { to, body } = scenario.threadReply;
+  await post("pulls", `comments/${String(to)}/replies`, { body: [body, tag()].filter(Boolean).join("\n\n") });
+  say("Replied in the thread.");
 }
 
 if (scenario.review) {
