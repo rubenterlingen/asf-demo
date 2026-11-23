@@ -119,10 +119,12 @@ within 10 s of the event that started its run, and each reply within its task's 
 minutes), by GitHub's clock. A failed check fails the run. The job's summary lists each check with
 its time and result, and the conversation's shape: who did what, where, and when.
 
-Whatever happens, also on a failure or a cancelled job, it closes what the pass opened: the ticket,
-the factory's PRs for it with their branches deleted, their retro PRs, and the retro tickets that
-link them, as not planned. A PR the tidy-up closes starts a retro, so a failed pass waits for that
-retro's reply before it closes its tickets; a cancelled pass doesn't wait, and can leave them.
+Whatever happens, also on a failure or a cancelled job, it closes what the pass opened: the ticket
+and the factory's PRs for it first, then the PRs' branches, then their retro PRs and retro tickets,
+as not planned. A retro ticket is one the retro's reply names, one whose body has the PR's URL, or
+one a retro PR closes. A PR's close starts its retro, so a failed pass waits up to the retro's limit
+for its reply before closing its work, also for a retro that was late. A cancelled job has about
+10 s, so a cancelled pass doesn't wait, and can leave a retro's work open.
 
 To set it up:
 

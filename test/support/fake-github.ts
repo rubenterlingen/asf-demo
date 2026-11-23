@@ -188,6 +188,8 @@ export class FakeGitHub {
   private afterRead: (() => Promise<void> | void) | undefined;
   private firedRead: (() => Promise<void> | void) | undefined;
 
+  /** How long each call takes to answer, in real ms, as a slow GitHub. */
+  latencyMs = 0;
   /** How far the fake's clock moves on each timestamp it hands out, in ms. */
   tickMs = 60_000;
   /** Runs before each call is answered, so a test can act as the rest of the factory. */
@@ -482,6 +484,7 @@ export class FakeGitHub {
     const { pathname: path, searchParams: query } = new URL(req.url ?? "/", this.url);
     const body = await readBody(req);
     const method = req.method ?? "GET";
+    if (this.latencyMs) await new Promise((resolve) => setTimeout(resolve, this.latencyMs));
     this.onRequest?.();
     let reply: Answer;
     if (credential.split(".").length === 3) {

@@ -52,6 +52,26 @@ type Faults = {
   outsideThread?: true;
   /** The retro's working comment stays. */
   leftover?: true;
+  /** Plan answers the go, but never adds agent:implement. */
+  noHandOff?: true;
+  /** Implement's reply says more than the PR line. */
+  implementSays?: string;
+  /** The comments wait without agent:input-pending. */
+  noPending?: true;
+  /** The comments wait, but implement's working comment never says so. */
+  noWaitsLine?: true;
+  /** Two comment responses answer the waiting comments. */
+  twoAnswers?: true;
+  /** agent:review lands on the PR this many seconds after it opened. */
+  reviewLabelAfter?: number;
+  /** The thread's run replies on the PR too. */
+  alsoOnPr?: true;
+  /** A ticket the retro files lacks the retro label. */
+  unlabelledRetro?: true;
+  /** The retro replies this many seconds after the PR's close. */
+  retroAfter?: number;
+  /** The retro files nothing. */
+  retroFilesNothing?: true;
 };
 
 /** One step of a played run: when, in seconds after its trigger, and what it does then. */
@@ -106,6 +126,8 @@ function factory(faults: Faults = {}): void {
   let inline: Comment | undefined;
   let threadWorking: Comment | undefined;
   let retroWorking: Comment | undefined;
+  let waited = false;
+  let retroReply = "Nothing to improve from this PR.";
   const t = () => ticket()?.number ?? 0;
 
   const runs: Run[] = [
@@ -160,7 +182,7 @@ function factory(faults: Faults = {}): void {
         [
           38,
           (at) => {
-            label(t(), "agent:implement", at);
+            if (!faults.noHandOff) label(t(), "agent:implement", at);
           },
         ],
         [40, (at) => post(t(), `I'm starting the implementation.\n\n${tag("plan", at)}`, at)],
@@ -185,13 +207,24 @@ function factory(faults: Faults = {}): void {
             pr.createdAt = at;
             pr.body = `Closes #${String(t())}`;
             label(pr.number, "agent", at);
-            label(pr.number, "agent:review", at);
+            if (!faults.reviewLabelAfter) label(pr.number, "agent:review", at);
           },
         ],
+        ...(faults.reviewLabelAfter
+          ? [
+              [
+                45 + faults.reviewLabelAfter,
+                (at: string) => {
+                  if (pr) label(pr.number, "agent:review", at);
+                },
+              ] as Step,
+            ]
+          : []),
         [
           50,
           (at) => {
-            post(t(), `I opened #${String(pr?.number)}.\n\n${tag("implement", at)}`, at);
+            const says = faults.implementSays ?? `I opened #${String(pr?.number)}.`;
+            post(t(), `${says}\n\n${tag("implement", at)}`, at);
             implemented = ms(at);
           },
         ],
@@ -217,8 +250,9 @@ function factory(faults: Faults = {}): void {
             [
               1,
               (at) => {
-                label(t(), "agent:input-pending", at);
-                if (building)
+                waited = true;
+                if (!faults.noPending) label(t(), "agent:input-pending", at);
+                if (building && !faults.noWaitsLine)
                   gh.editComment(
                     building,
                     BOT_LOGIN,
@@ -231,12 +265,12 @@ function factory(faults: Faults = {}): void {
     {
       name: "the waiting input's comment response",
       // The end of implement's run sends on the input that waited for it.
-      trigger: () => (labeledAt(ticket(), "agent:input-pending") === undefined ? undefined : implemented),
+      trigger: () => (waited ? implemented : undefined),
       steps: [
         [
           2,
           (at) => {
-            label(t(), "agent:input-pending", at, "unlabeled");
+            if (!faults.noPending) label(t(), "agent:input-pending", at, "unlabeled");
           },
         ],
         [
@@ -248,6 +282,9 @@ function factory(faults: Faults = {}): void {
             ),
         ],
         [30, (at) => post(t(), `Kept it short, and it says weekly.\n\n${tag("comment-response", at)}`, at)],
+        ...(faults.twoAnswers
+          ? [[33, (at: string) => post(t(), `Also weekly.\n\n${tag("comment-response", at)}`, at)] as Step]
+          : []),
         [
           31,
           () => {
@@ -316,6 +353,8 @@ function factory(faults: Faults = {}): void {
             const body = `Because it's shorter.\n\n${tag("comment-response", at)}`;
             if (faults.outsideThread) post(pr.number, body, at);
             else gh.threadReply(pr.number, inline, BOT_LOGIN, body).createdAt = at;
+            // The same run's tag, on the PR itself.
+            if (faults.alsoOnPr) post(pr.number, body, at);
           },
         ],
         [
@@ -339,34 +378,39 @@ function factory(faults: Faults = {}): void {
               at,
             )),
         ],
+        // As the retro's prompt says: tickets for the target repo name the PR as #N, the retro
+        // PR closes some of them, the factory's tickets have the PR's URL in backticks, and the
+        // reply names the target's tickets and the retro PR.
         [
           70,
           (at) => {
-            if (!pr) return;
-            const filed = gh.addSubject(gh.nextNumber(), "ticket");
-            filed.author = BOT_LOGIN;
-            filed.createdAt = at;
-            filed.body = `Check the plan first.\n\n\`${pr.url}\``;
-            label(filed.number, "agent", at);
-            label(filed.number, "retro", at);
-            const fix = gh.addSubject(gh.nextNumber(), "ticket");
-            fix.author = BOT_LOGIN;
-            fix.createdAt = at;
-            fix.body = `What went wrong on #${String(pr.number)}.`;
-            label(fix.number, "agent", at);
-            label(fix.number, "retro", at);
+            if (!pr || faults.retroFilesNothing) return;
+            const file = (body: string, labels = ["agent", "retro"]) => {
+              const filed = gh.addSubject(gh.nextNumber(), "ticket");
+              filed.author = BOT_LOGIN;
+              filed.createdAt = at;
+              filed.body = body;
+              for (const name of labels) label(filed.number, name, at);
+              return filed.number;
+            };
+            const prUrl = pr.url;
+            const wrong = `What went wrong on #${String(pr.number)}.`;
+            const closed = file(wrong);
+            const open = file(wrong, faults.unlabelledRetro ? ["agent"] : undefined);
             const retroPr = gh.addSubject(gh.nextNumber(), "pr", `agent/retro-${String(pr.number)}`);
             retroPr.author = BOT_LOGIN;
             retroPr.createdAt = at;
-            retroPr.body = `Closes #${String(fix.number)}`;
+            retroPr.body = `Closes #${String(closed)}`;
+            file(`Check the plan first.\n\n\`${prUrl}\``);
+            retroReply = `I filed #${String(closed)} and #${String(open)}, and opened #${String(retroPr.number)} for #${String(closed)}.`;
           },
         ],
-        [80, (at) => post(pr?.number ?? 0, `I filed two proposals.\n\n${tag("retro", at)}`, at)],
+        [faults.retroAfter ?? 80, (at) => post(pr?.number ?? 0, `${retroReply}\n\n${tag("retro", at)}`, at)],
         ...(faults.leftover
           ? []
           : [
               [
-                81,
+                (faults.retroAfter ?? 80) + 1,
                 () => {
                   remove(pr?.number ?? 0, retroWorking);
                 },
@@ -488,7 +532,10 @@ test("a pass where the factory gets every conversation right passes, and closes 
   assert.equal(row(summary, "Review: reply within 3 minutes of agent:review on the PR"), "20 s | pass");
   assert.equal(row(summary, "The thread's answer is in the thread"), "pass");
   assert.equal(row(summary, "Retro: reply within 5 minutes of the PR's close"), "80 s | pass");
-  assert.equal(row(summary, "The retro's tickets carry agent and retro"), "pass: #102, #103");
+  assert.equal(
+    row(summary, "The retro's tickets carry agent and retro"),
+    "pass: it filed 3: #102, #103, #105",
+  );
   assert.equal(row(summary, "No working comment left"), "pass");
   assert.equal(row(summary, "No duplicate answers"), "pass");
   // The test account did what a person does, with its own token.
@@ -625,18 +672,134 @@ test("a comment response whose working comment is in the review thread passes, a
   );
 });
 
-test("a cancelled pass still closes the ticket and the PR, and deletes its branch", async () => {
+test("a cancelled pass closes the ticket, the PR and its branch within the 10 s Actions gives it", async () => {
   factory();
 
   const { code } = await liveTest((child) => {
     const timer = setInterval(() => {
       if ([...gh.subjects.values()].some((s) => s.kind === "pr")) {
         clearInterval(timer);
+        // 1.5 s a call from here on, as a slow GitHub: Actions kills the job 10 s after the
+        // signal, so the tidy-up has a few rounds of calls, made at once where they can be.
+        gh.latencyMs = 1500;
         child.kill("SIGINT");
+        setTimeout(() => child.kill("SIGKILL"), 10_000).unref();
       }
     }, 5);
   });
 
+  assert.equal(code, 1, "the pass ended on its own, before the kill");
+  assertTidy();
+});
+
+test("implement's reply that says more than the PR line fails the pass; the PR is still found by its branch", async () => {
+  factory({ implementSays: "I opened #101, and wrote the docs." });
+
+  const { code, summary } = await liveTest();
+
   assert.equal(code, 1);
   assertTidy();
+  assert.deepEqual(notPassed(summary), [
+    'Implement\'s reply is "I opened #N." alone: fail: I opened #101, and wrote the docs.',
+  ]);
+});
+
+test("comments that wait without agent:input-pending fail the pass", async () => {
+  factory({ noPending: true });
+
+  const { code, summary } = await liveTest();
+
+  assert.equal(code, 1);
+  assertTidy();
+  assert.deepEqual(notPassed(summary), ["agent:input-pending while the comments wait: fail: never added"]);
+});
+
+test("a working comment that never says the comments wait fails the pass", async () => {
+  factory({ noWaitsLine: true });
+
+  const { code, summary } = await liveTest();
+
+  assert.equal(code, 1);
+  assertTidy();
+  assert.deepEqual(notPassed(summary), [
+    `Implement's working comment says "${WAITS_LINE}": fail: never seen`,
+  ]);
+});
+
+test("no agent:implement after the go fails the pass and ends the conversation", async () => {
+  factory({ noHandOff: true });
+
+  const { code, summary } = await liveTest();
+
+  assert.equal(code, 1);
+  assertTidy();
+  assert.deepEqual(notPassed(summary), [
+    "agent:implement added after the go: fail: not within 4 minutes of the go",
+  ]);
+});
+
+test("two comment responses for the waiting comments fail the pass", async () => {
+  factory({ twoAnswers: true });
+
+  const { code, summary } = await liveTest();
+
+  assert.equal(code, 1);
+  assertTidy();
+  assert.deepEqual(notPassed(summary), [
+    "One comment response answers both waiting comments: fail: 2 replies",
+    "No duplicate answers: fail: 2 comment-response replies after the test account commented while implement works",
+  ]);
+});
+
+test("the thread's run replying on the PR too fails the pass", async () => {
+  factory({ alsoOnPr: true });
+
+  const { code, summary } = await liveTest();
+
+  assert.equal(code, 1);
+  assertTidy();
+  assert.deepEqual(notPassed(summary), [
+    "No reply on the PR itself from the thread's run: fail: 1 there",
+    "No duplicate answers: fail: 2 comment-response replies after the test account replied in a review thread",
+  ]);
+});
+
+test("a retro ticket without agent and retro fails the pass", async () => {
+  factory({ unlabelledRetro: true });
+
+  const { code, summary } = await liveTest();
+
+  assert.equal(code, 1);
+  assertTidy();
+  assert.deepEqual(notPassed(summary), [
+    "The retro's tickets carry agent and retro: fail: it filed 3; not on #103",
+  ]);
+});
+
+test("a retro that files nothing passes, and the summary says so", async () => {
+  factory({ retroFilesNothing: true });
+
+  const { code, output, summary } = await liveTest();
+
+  assert.equal(code, 0, output);
+  assert.equal(row(summary, "The retro's tickets carry agent and retro"), "pass: it filed none");
+});
+
+test("a review is timed from agent:review, also when the label lands after the PR was first read", async () => {
+  factory({ reviewLabelAfter: 45 });
+
+  const { code, output, summary } = await liveTest();
+
+  assert.equal(code, 0, output);
+  assert.equal(row(summary, "Review: working comment within 10 s of agent:review on the PR"), "2 s | pass");
+});
+
+test("a retro later than its limit fails the pass; the tidy-up waits for it, and closes its tickets", async () => {
+  factory({ retroAfter: 400 });
+
+  const { code, summary } = await liveTest();
+
+  assert.equal(code, 1);
+  assertTidy();
+  assert.deepEqual(notPassed(summary), ["Retro: reply within 5 minutes of the PR's close: fail: none came"]);
 });

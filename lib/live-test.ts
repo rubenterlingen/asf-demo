@@ -156,14 +156,19 @@ async function conversation(pass: Pass): Promise<void> {
   pass.report.ticket = ticket.number;
   act(pass, "opened the ticket", "ticket", opened.createdAt);
 
-  const goAt = await talk(pass, ticket);
-  const pr = await build(pass, ticket, goAt);
+  const implementAt = await talk(pass, ticket);
+  const building = await commentWhileBuilding(pass, ticket, implementAt);
+  const { implemented, pr } = await implementation(pass, ticket, implementAt);
+  await waited(pass, building, implemented);
   const review = await reviewed(pass, pr);
   await thread(pass, pr, review);
   await retro(pass, pr);
 }
 
-/** Scenario 1, up to the hand-off: triage, plan, and the go that starts implement. Returns the go's time. */
+/**
+ * Scenario 1, up to the hand-off: triage, plan, and the go that starts implement. Returns when
+ * agent:implement was added.
+ */
 async function talk(pass: Pass, ticket: Opened): Promise<string> {
   const { gh, login } = pass.options;
   await gh.addLabel(ticket, "agent");
@@ -205,25 +210,29 @@ async function talk(pass: Pass, ticket: Opened): Promise<string> {
     from: { what: "the go", at: go.createdAt },
     within: REPLY_WITHIN_S.go,
   });
-  return go.createdAt;
-}
-
-/**
- * The rest of scenario 1 and scenario 2: implement starts on the hand-off, two comments wait for
- * it, and one comment response answers both after its reply. Returns the PR it opened.
- */
-async function build(pass: Pass, ticket: Opened, goAt: string): Promise<Opened> {
-  const { gh, repo } = pass.options;
-  const implementAt = await labelBy(
+  return labelBy(
     pass,
     "agent:implement added after the go",
     "agent:implement",
-    { what: "the go", at: goAt },
+    { what: "the go", at: go.createdAt },
     REPLY_WITHIN_S.go,
   );
+}
 
-  // The comments come while implement works: its working comment is there, its reply isn't.
-  const building = await waitFor(
+/** Implement's working comment, and the comments the test account posted under it. */
+type Building = { working: Working; comments: CommentEntry[] };
+
+/**
+ * Scenario 2's start: two comments while implement works, once its working comment is there and
+ * before its reply. Undefined when its reply came first.
+ */
+async function commentWhileBuilding(
+  pass: Pass,
+  ticket: Opened,
+  implementAt: string,
+): Promise<Building | undefined> {
+  const { gh } = pass.options;
+  const working = await waitFor(
     pass,
     () =>
       firstWorking(pass, ["implement"], implementAt) ??
@@ -231,14 +240,23 @@ async function build(pass: Pass, ticket: Opened, goAt: string): Promise<Opened> 
     implementAt,
     REPLY_WITHIN_S.implement,
   );
-  const waiting: CommentEntry[] = [];
-  if (building) {
-    for (const text of SAYS.waiting) {
-      const comment = await gh.addComment(ticket, text);
-      waiting.push(comment);
-      act(pass, "commented while implement works", "ticket", comment.createdAt);
-    }
+  if (!working) return undefined;
+  const comments: CommentEntry[] = [];
+  for (const text of SAYS.waiting) {
+    const comment = await gh.addComment(ticket, text);
+    comments.push(comment);
+    act(pass, "commented while implement works", "ticket", comment.createdAt);
   }
+  return { working, comments };
+}
+
+/** Scenario 1's build: implement's reply is the PR line alone. Returns it and the PR. */
+async function implementation(
+  pass: Pass,
+  ticket: Opened,
+  implementAt: string,
+): Promise<{ implemented: Reply; pr: Opened }> {
+  const { gh, repo } = pass.options;
   const implemented = await answer(pass, {
     name: "Implement",
     tasks: ["implement"],
@@ -265,10 +283,16 @@ async function build(pass: Pass, ticket: Opened, goAt: string): Promise<Opened> 
   const pr = { repo, number: pull.number, url: pull.url, openedAt: pull.createdAt };
   pass.pr = pr;
   pass.report.pr = pr.number;
-  // Read once more, so the PR is in the view.
   pass.view = await read(pass);
+  return { implemented, pr };
+}
 
-  const first = waiting[0];
+/**
+ * Scenario 2's end: the comments waited for implement, no comment response ran beside it, and one
+ * answers both after its reply.
+ */
+async function waited(pass: Pass, building: Building | undefined, implemented: Reply): Promise<void> {
+  const first = building?.comments[0];
   if (!building || !first) {
     addCheck(
       pass.report,
@@ -276,75 +300,74 @@ async function build(pass: Pass, ticket: Opened, goAt: string): Promise<Opened> 
       false,
       "no working comment of implement was seen to comment under",
     );
-  } else {
-    const pendingAt = labeled(pass.view, "ticket", INPUT_PENDING, first.createdAt);
-    const inTime = pendingAt !== undefined && !after(pendingAt, implemented.post.createdAt);
-    addCheck(
-      pass.report,
-      `${INPUT_PENDING} while the comments wait`,
-      inTime,
-      inTime ? undefined : pendingAt ? "only after implement's reply" : "never added",
-      pendingAt === undefined ? undefined : seconds(first.createdAt, pendingAt),
-    );
-    const waits = pass.working.get(key(building))?.waits ?? false;
-    addCheck(
-      pass.report,
-      `Implement's working comment says "${WAITS_LINE}"`,
-      waits,
-      waits ? undefined : "never seen",
-    );
-    const beside = replies(pass.view).filter(
-      (r) =>
-        r.task === "comment-response" &&
-        r.post.where === "ticket" &&
-        between(r.post.createdAt, building.createdAt, implemented.post.createdAt),
-    );
-    addCheck(
-      pass.report,
-      "No comment response beside implement",
-      !beside.length,
-      beside.length ? `${String(beside.length)} replied while implement worked` : undefined,
-    );
-    const implementedAt = implemented.post.createdAt;
-    await answer(pass, {
-      name: "The waiting comments' comment response",
-      tasks: ["comment-response"],
-      from: { what: "implement's reply", at: implementedAt },
-      // The run's end takes agent:input-pending off, then sends the input on.
-      working: (view) => {
-        const at = unlabeled(view, "ticket", INPUT_PENDING, implementedAt);
-        return at ? { what: `${INPUT_PENDING} off`, at } : undefined;
-      },
-      within: REPLY_WITHIN_S["comment-response"],
-    });
-    pass.atEnd.push(() => {
-      const answers = replies(pass.view).filter(
-        (r) =>
-          r.task === "comment-response" &&
-          r.post.where === "ticket" &&
-          after(r.post.createdAt, implementedAt),
-      );
-      addCheck(
-        pass.report,
-        "One comment response answers both waiting comments",
-        answers.length === 1,
-        answers.length === 1 ? undefined : `${String(answers.length)} replies`,
-      );
-    });
+    return;
   }
-
-  return pr;
+  const implementedAt = implemented.post.createdAt;
+  const pendingAt = labeled(pass.view, "ticket", INPUT_PENDING, first.createdAt);
+  const inTime = pendingAt !== undefined && !after(pendingAt, implementedAt);
+  addCheck(
+    pass.report,
+    `${INPUT_PENDING} while the comments wait`,
+    inTime,
+    inTime ? undefined : pendingAt ? "only after implement's reply" : "never added",
+    pendingAt === undefined ? undefined : seconds(first.createdAt, pendingAt),
+  );
+  const waits = pass.working.get(key(building.working))?.waits ?? false;
+  addCheck(
+    pass.report,
+    `Implement's working comment says "${WAITS_LINE}"`,
+    waits,
+    waits ? undefined : "never seen",
+  );
+  const beside = replies(pass.view).filter(
+    (r) =>
+      r.task === "comment-response" &&
+      r.post.where === "ticket" &&
+      between(r.post.createdAt, building.working.createdAt, implementedAt),
+  );
+  addCheck(
+    pass.report,
+    "No comment response beside implement",
+    !beside.length,
+    beside.length ? `${String(beside.length)} replied while implement worked` : undefined,
+  );
+  await answer(pass, {
+    name: "The waiting comments' comment response",
+    tasks: ["comment-response"],
+    from: { what: "implement's reply", at: implementedAt },
+    // The run's end takes agent:input-pending off, then sends the input on.
+    working: (view) => {
+      const at = unlabeled(view, "ticket", INPUT_PENDING, implementedAt);
+      return at ? { what: `${INPUT_PENDING} off`, at } : undefined;
+    },
+    within: REPLY_WITHIN_S["comment-response"],
+  });
+  pass.atEnd.push(() => {
+    const answers = replies(pass.view).filter(
+      (r) =>
+        r.task === "comment-response" && r.post.where === "ticket" && after(r.post.createdAt, implementedAt),
+    );
+    addCheck(
+      pass.report,
+      "One comment response answers both waiting comments",
+      answers.length === 1,
+      answers.length === 1 ? undefined : `${String(answers.length)} replies`,
+    );
+  });
 }
 
 /** The end of scenario 1: the review on the PR. Returns its reply. */
 async function reviewed(pass: Pass, pr: Opened): Promise<Reply> {
-  const labelAt = pass.view.labels.find(
-    (c) => c.on === "pr" && c.action === "labeled" && c.label === "agent:review",
-  )?.createdAt;
   return answer(pass, {
     name: "Review",
     tasks: ["review"],
-    from: labelAt ? { what: "agent:review on the PR", at: labelAt } : { what: "the PR", at: pr.openedAt },
+    from: { what: "the PR", at: pr.openedAt },
+    // agent:review starts the review: by the PR's events once it's there, which can be after the
+    // PR opened.
+    startedBy: (view) => {
+      const at = labeled(view, "pr", "agent:review", pr.openedAt);
+      return at ? { what: "agent:review on the PR", at } : undefined;
+    },
     within: REPLY_WITHIN_S.review,
     where: ["pr", "review"],
   });
@@ -403,14 +426,19 @@ async function retro(pass: Pass, pr: Opened): Promise<void> {
     within: REPLY_WITHIN_S.retro,
     where: ["pr"],
   });
-  const tickets = await retroTickets(gh, repo, login, closed, closedAt);
+  const { tickets } = await retroWork(gh, repo, login, closed, closedAt);
   const unlabelled = tickets.filter((t) => !t.labels.includes("agent") || !t.labels.includes("retro"));
   const names = (list: { number: number }[]) => list.map((t) => `#${String(t.number)}`).join(", ");
+  const filed = tickets.length ? `it filed ${String(tickets.length)}` : "it filed none";
   addCheck(
     pass.report,
     "The retro's tickets carry agent and retro",
     !unlabelled.length,
-    unlabelled.length ? `not on ${names(unlabelled)}` : tickets.length ? names(tickets) : "it filed none",
+    unlabelled.length
+      ? `${filed}; not on ${names(unlabelled)}`
+      : tickets.length
+        ? `${filed}: ${names(tickets)}`
+        : filed,
   );
 }
 
@@ -466,6 +494,7 @@ async function answer(
     within,
     where = ["ticket"],
     working,
+    startedBy,
   }: {
     name: string;
     tasks: string[];
@@ -474,6 +503,11 @@ async function answer(
     where?: Where[];
     /** The event that started the run, when it isn't `from`: undefined when the view lacks it. */
     working?: (view: View) => { what: string; at: string } | undefined;
+    /**
+     * The event that started the run, for both checks, when the view has it; `from` still bounds
+     * the replies looked for.
+     */
+    startedBy?: (view: View) => { what: string; at: string } | undefined;
   },
 ): Promise<Reply> {
   const reply = await waitFor(
@@ -489,7 +523,8 @@ async function answer(
     from.at,
     within,
   );
-  const start = working?.(pass.view) ?? from;
+  const begun = startedBy?.(pass.view) ?? from;
+  const start = working?.(pass.view) ?? begun;
   const workingComment = firstWorking(pass, tasks, start.at);
   const workingS = workingComment && seconds(start.at, workingComment.createdAt);
   addCheck(
@@ -499,10 +534,10 @@ async function answer(
     workingComment ? undefined : "none came",
     workingS,
   );
-  const replyS = reply && seconds(from.at, reply.post.createdAt);
+  const replyS = reply && seconds(begun.at, reply.post.createdAt);
   addCheck(
     pass.report,
-    `${name}: reply within ${minutes(within)} of ${from.what}`,
+    `${name}: reply within ${minutes(within)} of ${begun.what}`,
     replyS !== undefined && replyS <= within,
     reply ? undefined : "none came",
     replyS,
@@ -669,26 +704,42 @@ function act(pass: Pass, what: string, where: Where, at: string): void {
 }
 
 /**
- * The retro tickets that link a PR: tickets opened since `since` by another account than the
- * test's whose body has the PR's URL, or that its retro PR closes.
+ * What a PR's retro made: its retro PRs, from `agent/retro-<number>`, and its retro tickets:
+ * tickets opened since `since` by another account than the test's that its reply names (the
+ * target's tickets, which name the PR as #N), whose body has the PR's URL (the factory's), or that
+ * a retro PR closes.
  */
-async function retroTickets(gh: GitHub, repo: TargetRepo, login: string, pr: Pull, since: string) {
-  const retroPulls = await gh.pullsFrom(repo, `${RETRO_BRANCH}${String(pr.number)}`);
-  const closes = new Set(
-    retroPulls.flatMap((p) =>
-      [...p.body.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?) #(\d+)\b/gi)].map((m) => Number(m[1])),
-    ),
-  );
-  const tickets = await gh.ticketsSince(repo, since);
-  return tickets
-    .filter((t) => t.author !== login && (t.body.includes(pr.url) || closes.has(t.number)))
-    .sort((a, b) => a.number - b.number);
+async function retroWork(gh: GitHub, repo: TargetRepo, login: string, pr: Pull, since: string) {
+  const ref = { repo, number: pr.number };
+  const [pulls, comments, tickets] = await Promise.all([
+    gh.pullsFrom(repo, `${RETRO_BRANCH}${String(pr.number)}`),
+    gh.commentsSince(ref, pr.createdAt),
+    gh.ticketsSince(repo, since),
+  ]);
+  const numbers = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].map((m) => Number(m[1]));
+  const named = new Set([
+    ...comments.comments.flatMap((c) => {
+      const ending = readTag(c.body);
+      return c.author !== login && ending.kind === "reply" && ending.tag.task === "retro"
+        ? numbers(ending.text, /#(\d+)\b/g)
+        : [];
+    }),
+    ...pulls.flatMap((p) => numbers(p.body, /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?) #(\d+)\b/gi)),
+  ]);
+  return {
+    pulls,
+    tickets: tickets
+      .filter((t) => t.author !== login && (t.body.includes(pr.url) || named.has(t.number)))
+      .sort((a, b) => a.number - b.number),
+  };
 }
 
 /**
- * Closes what the pass opened: the ticket, the factory's PRs for it with their branches, their
- * retro PRs, and the retro tickets that link them, as not planned. A PR this closes starts a
- * retro, so unless the run is cancelled it waits for that retro's reply first.
+ * Closes what the pass opened, most important first, as a cancelled job has about 10 s: the
+ * ticket and the factory's PRs for it at once, then their branches, then their retro PRs and
+ * retro tickets, as not planned. A PR's close starts its retro, so unless the run is cancelled it
+ * waits for each retro's reply before it closes that retro's work: the tidy-up's own close, or a
+ * retro that was late.
  */
 async function tidyUp(pass: Pass): Promise<void> {
   const { gh, workflow, login, repo, signal } = pass.options;
@@ -702,39 +753,48 @@ async function tidyUp(pass: Pass): Promise<void> {
       return undefined;
     }
   };
-  await attempt(() => gh.closeTicket(ticket, "not_planned"));
+  const all = (steps: (() => Promise<unknown>)[]) => Promise.all(steps.map(attempt));
+  const ref = (number: number) => ({ repo, number });
+
   const pulls = (await attempt(() => gh.pullsFrom(repo, `agent/${String(ticket.number)}`))) ?? [];
-  for (const pull of pulls) {
-    const pr = { repo, number: pull.number, url: pull.url, openedAt: pull.createdAt };
-    if (pull.open) {
-      await attempt(() => gh.closePull(pr));
-      if (!signal?.aborted) await attempt(() => retroDone(pass, pr));
-    }
-    await attempt(() => workflow.deleteBranch(repo, pull.headRef));
-    const closed = await attempt(() => gh.pull(pr));
-    const retroPulls =
-      (await attempt(() => gh.pullsFrom(repo, `${RETRO_BRANCH}${String(pull.number)}`))) ?? [];
-    for (const retroPull of retroPulls) {
-      if (retroPull.open) await attempt(() => gh.closePull({ repo, number: retroPull.number }));
-      await attempt(() => workflow.deleteBranch(repo, retroPull.headRef));
-    }
-    const tickets =
-      (await attempt(() => retroTickets(gh, repo, login, closed ?? pull, ticket.openedAt))) ?? [];
-    for (const t of tickets) {
-      if (t.open) await attempt(() => gh.closeTicket({ repo, number: t.number }, "not_planned"));
-    }
+  await all([
+    () => gh.closeTicket(ticket, "not_planned"),
+    ...pulls.filter((p) => p.open).map((p) => () => gh.closePull(ref(p.number))),
+  ]);
+  await all(pulls.map((p) => () => workflow.deleteBranch(repo, p.headRef)));
+  for (const pull of pulls.filter((p) => !p.merged)) {
+    if (!signal?.aborted) await attempt(() => retroDone(pass, pull));
   }
+  await all(
+    pulls.map((pull) => async () => {
+      const work = await retroWork(gh, repo, login, pull, ticket.openedAt);
+      await all([
+        ...work.pulls.filter((p) => p.open).map((p) => () => gh.closePull(ref(p.number))),
+        ...work.tickets.filter((t) => t.open).map((t) => () => gh.closeTicket(ref(t.number), "not_planned")),
+      ]);
+      await all(work.pulls.map((p) => () => workflow.deleteBranch(repo, p.headRef)));
+    }),
+  );
 }
 
-/** Waits for the retro's reply on a PR the tidy-up closed, so its tickets are there to close. */
-async function retroDone(pass: Pass, pr: Opened): Promise<void> {
+/**
+ * Waits up to a retro's limit, from now, for the retro's reply on a closed PR, so its work is
+ * there to close.
+ */
+async function retroDone(pass: Pass, pull: Pull): Promise<void> {
+  const { gh, repo } = pass.options;
+  const pr = { repo, number: pull.number, url: pull.url, openedAt: pull.createdAt };
   pass.pr = pr;
-  const closedAt = (await pass.options.gh.pull(pr)).closedAt ?? pr.openedAt;
+  const closedAt = (await gh.pull(pr)).closedAt ?? pr.openedAt;
+  const now = pass.view.readAt && after(pass.view.readAt, closedAt) ? pass.view.readAt : closedAt;
   try {
     await waitFor(
       pass,
-      (view) => replies(view).find((r) => r.task === "retro" && !after(closedAt, r.post.createdAt)),
-      closedAt,
+      (view) =>
+        replies(view).find(
+          (r) => r.task === "retro" && r.post.where === "pr" && !after(closedAt, r.post.createdAt),
+        ),
+      now,
       REPLY_WITHIN_S.retro,
     );
   } catch (error) {
