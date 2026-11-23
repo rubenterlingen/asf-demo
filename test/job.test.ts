@@ -826,7 +826,7 @@ test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptib
     /`gh issue edit 7 --remove-label agent:implement`, then `gh issue edit 7 --add-label agent:implement`/,
     "a go hands off as comment response does: adding the label starts implement, even when it was on",
   );
-  // Step 8 replies by step 6's decision, one case each, in this order.
+  // Step 7 replies by step 5's decision, one case each, in this order.
   assert.match(
     prompt,
     /\n {3}- A go: `gh issue comment 7 --body "I wrote the plan in the ticket body, and I'm starting the implementation\."`\.\n {3}- Unsure: "I wrote the plan in the ticket body\." and one short question, as the `grilling` skill writes one, on whether to build it now: `gh issue comment 7 --body-file <file>`\.\n {3}- Not a go: `gh issue comment 7 --body "I wrote the plan in the ticket body\. Say go when you want me to build it\."`\.\n/,
@@ -1044,6 +1044,72 @@ test("a prompt gets only the arguments its template references: review's has no 
   assert.match(log, /Agent/, "the run logged");
   assert.doesNotMatch(log, /was provided but not referenced/);
 });
+
+/** A line of the run log: its time, then what Sandcastle or the `gh` wrapper wrote. */
+const STAMPED = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z( |$)/;
+
+test("the run log has a timestamp on every line, and each gh call's start and end with its arguments", async () => {
+  world.gh.addSubject(7, "ticket");
+  const out = `${world.dir}/gh.json`;
+  const body = `${"a".repeat(80)}${"b".repeat(120)}`;
+  const job = world.job({
+    number: 7,
+    claude: {
+      gh: { args: ["issue", "comment", "7", "--title", "Two words", "--body", body], stdin: "", out },
+    },
+  });
+
+  await job.all();
+
+  const log = job.uploadedLog() ?? "";
+  assert.match(log, /Agent signaled completion/);
+  for (const line of log.trimEnd().split("\n")) assert.match(line, STAMPED);
+  const args = `issue comment 7 --title "Two words" --body ${"a".repeat(80)}…`;
+  const calls = log.split("\n").filter((line) => / gh (start|end) /.test(line));
+  assert.equal(calls.length, 2, log);
+  assert.equal(calls[0]?.replace(STAMPED, ""), `gh start ${args}`);
+  assert.match(calls[1]?.replace(STAMPED, "") ?? "", new RegExp(`^gh end 3 \\d+ms ${literal(args)}$`));
+  assert.doesNotMatch(log, /b{10}/, "a long argument is cut");
+});
+
+test("gh on the agent's PATH passes its stdin, stdout, stderr and exit code through unchanged", async () => {
+  world.gh.addSubject(7, "ticket");
+  const out = `${world.dir}/gh.json`;
+  const job = world.job({
+    number: 7,
+    claude: { gh: { args: ["api", "-X", "POST", "x", "--input", "-"], stdin: "secret\nlines\n", out } },
+  });
+
+  await job.all();
+
+  assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), {
+    stdout: "secret\nlines\n",
+    stderr: "gh got: api -X POST x --input -\n",
+    status: 3,
+  });
+  const log = job.uploadedLog() ?? "";
+  assert.match(log, / gh end 3 \d+ms api -X POST x --input -\n/);
+  assert.doesNotMatch(log, /secret|gh got/, "never what gh read or wrote");
+});
+
+test("every task prompt ends by printing the completion signal alone, and plan saves its body and labels in one call", () => {
+  const tasks = readdirSync(join(ROOT, "runner/tasks"));
+  for (const task of tasks) {
+    const prompt = readFileSync(join(ROOT, "runner/tasks", task, "prompt.md"), "utf8");
+    assert.match(
+      prompt.trimEnd().split("\n").at(-1) ?? "",
+      /^\d+\. After your last write, print only <promise>COMPLETE<\/promise> and stop\.$/,
+      task,
+    );
+  }
+  const plan = readFileSync(join(ROOT, "runner/tasks/plan/prompt.md"), "utf8");
+  assert.deepEqual(plan.match(/gh issue edit \{\{NUMBER\}\} --body-file[^`]*/g), [
+    "gh issue edit {{NUMBER}} --body-file <file> --remove-label agent:plan --add-label planned",
+  ]);
+});
+
+/** `text` as a literal inside a RegExp. */
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 test("review's spec is the plan with the PR's later instructions over it, and an answered finding stays settled", async () => {
   world.branch("agent/7");

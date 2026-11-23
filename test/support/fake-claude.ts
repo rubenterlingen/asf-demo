@@ -1,7 +1,7 @@
 // Stands in for the `claude` or `copilot` CLI that Sandcastle starts (FAKE_AGENT says which). It
 // prints that CLI's JSON lines and acts out the scenario in FAKE_CLAUDE (JSON, see Scenario), in
 // the directory it runs in.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 
 export type Scenario = {
@@ -27,6 +27,8 @@ export type Scenario = {
   unlabels?: string[];
   /** Add these labels to the run's ticket or PR, after the reply and `unlabels`. */
   labels?: string[];
+  /** Run `gh` from PATH with these arguments and stdin, and write its stdout, stderr and status to `out`, as JSON. */
+  gh?: { args: string[]; stdin: string; out: string };
 };
 
 const scenario = JSON.parse(process.env.FAKE_CLAUDE ?? "{}") as Scenario;
@@ -50,6 +52,13 @@ const say = (text: string) => {
 
 if (scenario.promptLog) appendFileSync(scenario.promptLog, prompt);
 if (scenario.argsLog) appendFileSync(scenario.argsLog, `${process.argv.slice(2).join(" ")}\n`);
+
+if (scenario.gh) {
+  const { args, stdin, out } = scenario.gh;
+  const { stdout, stderr, status } = spawnSync("gh", args, { input: stdin, encoding: "utf8" });
+  writeFileSync(out, JSON.stringify({ stdout, stderr, status }));
+  say("Ran gh.");
+}
 
 if (scenario.commit) {
   writeFileSync(scenario.commit.file, scenario.commit.content);

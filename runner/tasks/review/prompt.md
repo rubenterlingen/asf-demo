@@ -31,4 +31,4 @@ Your review is the run's one reply and its only write: post it as the last step,
    - The summary is short: the number of findings per axis and the worst one in each, then every finding anchored to no changed line. Without a ticket, it says the PR's body stood in for the plan, as the PR closes no ticket. With no findings, it says so.
    - When GitHub answers 422, it rejected an anchor: post once more with every inline comment moved into the summary and `comments` empty.
 
-6. Print <promise>COMPLETE</promise> on a line of its own.
+6. After your last write, print only <promise>COMPLETE</promise> and stop.

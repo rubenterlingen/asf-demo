@@ -37,6 +37,10 @@ person's comment or task label.
 A retro reads the Sandcastle logs of the runs on a PR from asf-demo's Actions artifacts, with
 the workflow's own token, so it needs no App permission for them.
 
+Each line of a run's log starts with its time. A `gh` first on the agent's PATH adds a start and
+an end line for each `gh` call, with its arguments (each cut to 80 characters), its exit code and
+how long it took; it passes the call's input, output and exit code through unchanged.
+
 ## Variables
 
 asf-demo's Actions variables choose how every task runs:

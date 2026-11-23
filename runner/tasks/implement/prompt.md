@@ -19,4 +19,4 @@ Your reply ends the run: post it after every other change, and end it with `{{RE
 7. Reply on the ticket, by what step 3 found:
    - The PR line alone: `gh issue comment {{NUMBER}} --body "I opened #<number>."`, or `"I updated #<number>."` for the PR from step 2.
    - When the ask already holds: a short, gentle note, written for someone who may not have known it was there, that names where it holds as `file:line` and asks what they'd like changed. For example: "This one's already in place: `README.md:42` says the canary runs daily at 04:47 UTC. If you had a change to it in mind, tell me what and I'll build it." Post it with `gh issue comment {{NUMBER}} --body-file <file>`. The ticket stays open with its labels as they are, so the author's answer comes to the comment response.
-8. Print <promise>COMPLETE</promise> on a line of its own.
+8. After your last write, print only <promise>COMPLETE</promise> and stop.
