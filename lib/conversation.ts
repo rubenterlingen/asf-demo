@@ -33,11 +33,13 @@ const TAGS = {
 
 /** An entry as a tag: its text when it is the body, the factory's or from someone who may direct, else only its link. */
 function renderEntry(entry: ConversationEntry): string {
-  const full = entry.kind.endsWith("body") || entry.byApp || entry.mayDirect;
+  const isBody = entry.kind.endsWith("body");
+  const full = isBody || entry.byApp || entry.mayDirect;
   const attrs = {
     author: entry.author,
     factory: entry.byApp ? true : undefined,
-    may_direct: entry.mayDirect,
+    // The body is the request whoever wrote it: someone who may direct started the factory on it.
+    may_direct: isBody ? undefined : entry.mayDirect,
     ...(entry.kind === "review" ? { state: entry.decision ?? "commented", commit: entry.commit } : {}),
     url: entry.url,
     created: entry.createdAt,
