@@ -29,3 +29,76 @@ Live retest after #51 (213bace), 2026-11-22 19:54–19:58, asf-demo #52/#53:
 - Implement opened #53 at +48 s, but its reply still answered both questions despite the "answer only the listed input" line; the waiting comment response answered again → 2 answers (was 3).
 - Review on #53: COMMENTED, 1 Standards + 1 Spec (the sentence wasn't added; README already said it).
 - Close #53 unmerged → retro in 74 s: "Nothing to improve from this PR." and two factory retro tickets #54, #55 with `agent` + `retro`; no triage started on them (App-added agent); working comment cleaned.
+
+## Agent time split (#40), measured 2026-11-23
+
+
+Both runs ran on Copilot CLI with `claude-sonnet-5.5` at the default effort (medium), on target `rubenterlingen/portfolio`.
+
+Sources: the job logs (step start and end, to the millisecond), the Sandcastle log artifact (`sandcastle-log-<run>-1`), and GitHub's own timestamps on what the agent wrote (commit, labels, comments). GitHub's timestamps are whole seconds, so each boundary taken from them is good to about 1 s.
+
+"Agent time" is the `Run <task>` step: `node runner/run.ts`, Sandcastle and the Copilot CLI, until the CLI exits.
+
+## What the logs can't split
+
+The Sandcastle log has a timestamp only on its first line (`Run started`). Its later lines (`Agent started`, each `Bash(...)`, each text block) have none. Copilot's session capture is off (`captureSessions: false` in `lib/agent.ts`). So the logs never show:
+
+- when the CLI was up and ready (CLI start);
+- which instruction and skill files it loaded, and how long that took (no skill file shows up in a `Bash` call);
+- where one model turn ends and the next begins;
+- how long each read-only `gh` call took.
+
+The only times inside the agent's run are the agent's own writes to GitHub. Everything before the first write is one block below.
+
+To split that block, the run would need:
+
+1. a timestamp on every Sandcastle log line, or at least on `Agent started`, each tool call's start and end, and each text block;
+2. a `gh` wrapper ahead of the real `gh` on PATH that logs start time, end time and arguments to a file uploaded with `run.log`;
+3. the Copilot CLI's own session log, uploaded as an artifact, for each model request's start and end and for the instructions it loaded.
+
+## Run 1: plan
+
+- Run id: 45064872259
+- Link: https://github.com/rubenterlingen/asf-demo/actions/runs/45064872259 (job 137338677715)
+- Task: plan on rubenterlingen/portfolio#98, after "agree, start implementing". It wrote the plan in one round.
+- Total job time: 47 s (20:10:07 to 20:10:54 UTC). The run waited 4 s in the queue before that.
+- Agent time: 28.1 s (20:10:19.118 to 20:10:47.224)
+- Context window at the end: 35k tokens. The agent made 5 `Bash` calls in 1 iteration.
+
+| Segment | Seconds | From the logs |
+|---|---:|---|
+| `node runner/run.ts` up, Sandcastle starts | 0.5 | step start 19.118 to `Run started` 19.614 |
+| CLI start, instructions and skills, model turns 1 to 5, reads with `gh`/`git` (`gh issue view 98 --comments` twice, `gh issue view --json`, `grep`, `sed`, `cat`), writing the glossary entry and the plan, `git commit` | 17.4 | 19.614 to the commit's committer time 20:10:37. Can't be split (see above). |
+| `git push`, `gh issue edit` (body), `gh issue edit` (labels) | 4 | commit 20:10:37 to labels 20:10:41 |
+| `gh issue comment` (the reply) | 2 | labels 20:10:41 to comment 20:10:43 |
+| Last model turn (a 120-word summary), CLI exit, Sandcastle wrap-up | 4.2 | comment 20:10:43 to step end 47.224 |
+| **Total** | **28.1** | |
+
+The other 19 s of the job: checkout 2.5 s, setup-node 0.7 s, Begin 4.0 s, package cache restore 2.4 s, end/cleanup with log upload 4.4 s, and runner setup and teardown for the rest.
+
+## Run 2: comment response
+
+- Run id: 45112667555
+- Link: https://github.com/rubenterlingen/asf-demo/actions/runs/45112667555 (job 137488329347)
+- Task: comment-response on rubenterlingen/portfolio#99 (PR). It answered one question in a review thread.
+- Total job time: 33 s (04:34:35 to 04:35:08 UTC). The run waited 4 s in the queue before that.
+- Agent time: 17.2 s (04:34:45.192 to 04:35:02.382)
+- Context window at the end: 36k tokens. The agent made 3 `Bash` calls in 1 iteration.
+
+| Segment | Seconds | From the logs |
+|---|---:|---|
+| `node runner/run.ts` up, Sandcastle starts | 0.7 | step start 45.192 to `Run started` 45.939 |
+| CLI start, instructions and skills, model turns 1 to 3, reads (`gh pr view 99 --comments`, `gh api .../pulls/99/comments`, `gh api .../reviews/<id>`), drafting the answer, `gh api .../replies` (the thread reply) | 12.1 | 45.939 to the thread reply's creation at 04:34:58. Can't be split (see above). |
+| `gh issue comment 99` (a second, one-line comment on the PR) | 2 | thread reply 04:34:58 to PR comment 04:35:00 |
+| Last model turn (summary), CLI exit, Sandcastle wrap-up | 2.4 | PR comment 04:35:00 to step end 02.382 |
+| **Total** | **17.2** | |
+
+The other 16 s of the job: checkout 1.3 s, setup-node 0.9 s, Begin 3.2 s, package cache restore 2.4 s, end/cleanup with log upload 4.3 s, and runner setup and teardown for the rest.
+
+## Three biggest costs
+
+1. **The block before the first write: 17.4 s in plan, 12.1 s in comment response (62% and 70% of agent time).** It holds the CLI start, loading the instructions, and every turn spent reading the ticket. The plan run read the same issue three times (`gh issue view 98 --comments` in calls 1 and 2, then `--json` in call 3). Option: Begin already reads the subject's history to build `CHANGES`. Put the ticket or PR thread into the prompt as well, and tell the agent not to fetch it again. That saves one to three model turns and their `gh` calls per run. Add the logging above first, to see how much of this block is CLI start and instructions and how much is turns.
+
+2. **The last turn after the work is done: 4.2 s in plan, 2.4 s in comment response.** The reply is already posted. The agent then writes a summary of several paragraphs that nobody reads, before `<promise>COMPLETE</promise>`. Option: have the prompts say that after the last `gh` write, the agent prints only `<promise>COMPLETE</promise>` and stops.
+
+3. **Writes to GitHub, one after another: 6 s in plan, about 2 s in comment response, besides the writes in the first block.** Plan made two separate `gh issue edit` calls (body, then labels) before its comment. Comment response posted an extra PR comment "so the run closes", after its thread reply. Option: in plan, combine them into one call, `gh issue edit --body-file <file> --remove-label ... --add-label ...`. In comment response, skip the extra PR comment when every answer went into its thread. The prompt since #62 already says so, but this run was on 213bace, before #62.
