@@ -13,6 +13,8 @@ export type Scenario = {
   hangAfter?: string;
   /** Append the prompt it received to this file. */
   promptLog?: string;
+  /** Append the arguments the CLI was started with to this file, as one line. */
+  argsLog?: string;
   /** Post this comment on the run's ticket or PR, with the run's GH_TOKEN, and the reply tag its prompt gives. */
   reply?: string;
   /** End the reply with the prompt's hand-off tag instead of its reply tag. */
@@ -45,6 +47,7 @@ const say = (text: string) => {
 };
 
 if (scenario.promptLog) appendFileSync(scenario.promptLog, prompt);
+if (scenario.argsLog) appendFileSync(scenario.argsLog, `${process.argv.slice(2).join(" ")}\n`);
 
 if (scenario.commit) {
   writeFileSync(scenario.commit.file, scenario.commit.content);

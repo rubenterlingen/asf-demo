@@ -60,4 +60,5 @@ jobs:
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           agent: ${{ vars.ASF_AGENT || 'claude' }}
           copilot-model: ${{ vars.ASF_COPILOT_MODEL }}
+          effort: ${{ vars.ASF_EFFORT }}
           copilot-github-token: ${{ secrets.COPILOT_GITHUB_TOKEN }}

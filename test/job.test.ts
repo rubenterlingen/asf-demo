@@ -1,10 +1,12 @@
 // An ASF job end to end: begin, run and end, as the composite action runs them.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { BOT_ID, BOT_LOGIN } from "./support/fake-github.ts";
 import { World } from "./support/world.ts";
+
+const ROOT = resolve(import.meta.dirname, "..");
 
 let world: World;
 beforeEach(async () => {
@@ -798,6 +800,40 @@ test("with ASF_AGENT=copilot a task runs on Copilot CLI, with the same prompt, s
     readFileSync(join(job.home, ".copilot/copilot-instructions.md"), "utf8"),
     /docs\/agents\/issue-tracker\.md/,
   );
+});
+
+test("ASF_EFFORT sets the agent's effort, on Claude Code and on Copilot; medium when it's unset or invalid", async () => {
+  world.gh.addSubject(7, "ticket");
+  const effortOf = async (options: { effort?: string; agent?: "claude" | "copilot" }) => {
+    const log = `${world.dir}/args-${String(options.agent)}-${String(options.effort)}.txt`;
+    const job = world.job({ number: 7, ...options, claude: { argsLog: log } });
+    await job.begin();
+    const run = await job.run();
+    assert.equal(run.code, 0, run.output);
+    return /--effort (\S+)/.exec(readFileSync(log, "utf8"))?.[1];
+  };
+
+  assert.equal(await effortOf({ effort: "high" }), "high");
+  assert.equal(await effortOf({ effort: "low", agent: "copilot" }), "low");
+  assert.equal(await effortOf({}), "medium", "a workflow passes an unset variable as empty");
+  assert.equal(await effortOf({ effort: "max" }), "medium");
+  assert.equal(await effortOf({ effort: "max", agent: "copilot" }), "medium");
+});
+
+test("every task workflow passes vars.ASF_EFFORT to the action", () => {
+  for (const file of readdirSync(join(ROOT, ".github/workflows"))) {
+    const yaml = readFileSync(join(ROOT, ".github/workflows", file), "utf8");
+    if (!yaml.includes("uses: ./runner/action")) continue;
+    assert.match(yaml, /^ +effort: \$\{\{ vars\.ASF_EFFORT \}\}$/m, file);
+  }
+});
+
+test("the action enables corepack after Node's setup and before the agent, for a pnpm or yarn repo", () => {
+  const yaml = readFileSync(join(ROOT, "runner/action/action.yml"), "utf8");
+  const at = (pattern: RegExp) => yaml.search(pattern);
+  const corepack = at(/^ +run: corepack enable$/m);
+  assert.ok(corepack > at(/uses: actions\/setup-node@/), "after Node's setup");
+  assert.ok(corepack < at(/run: exec node "\$GITHUB_WORKSPACE\/runner\/run\.ts"/), "before the agent");
 });
 
 test("a run that succeeds without a reply gets a short one from the cleanup, in the task's words", async () => {

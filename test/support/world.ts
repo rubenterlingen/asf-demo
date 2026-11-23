@@ -58,6 +58,8 @@ export type JobOptions = {
   attempt?: number;
   /** The agent the run uses, as `vars.ASF_AGENT` picks it (default claude). */
   agent?: AgentName;
+  /** The agent's effort, as `vars.ASF_EFFORT` sets it: unset by default, which a workflow passes as empty. */
+  effort?: string;
   /** Run as `.github/workflows/<workflow>.yml` does: its task, prompt, iterations and interruptible. */
   workflow?: string;
   /** Run from a checkout of asf-demo without node_modules, as the action's Begin and cleanup can. */
@@ -391,6 +393,7 @@ export class Job {
       ASF_ARTIFACT_DIR: this.artifacts,
       CLAUDE_CODE_OAUTH_TOKEN: "fake-oauth-token",
       ASF_AGENT: this.options.agent ?? "",
+      ASF_EFFORT: this.options.effort ?? "",
       ASF_COPILOT_MODEL: "copilot-fake-model",
       COPILOT_GITHUB_TOKEN: "fake-copilot-token",
       FAKE_CLAUDE: JSON.stringify(this.options.claude ?? {}),

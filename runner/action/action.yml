@@ -33,6 +33,9 @@ inputs:
   copilot-model:
     description: The Copilot model, for agent `copilot`; empty means `auto`, Copilot's own pick.
     default: ""
+  effort:
+    description: "How hard the agent thinks: `low`, `medium` or `high`; empty or anything else means `medium`."
+    default: ""
   copilot-github-token:
     description: A fine-grained token with Copilot Requests, for agent `copilot`.
     default: ""
@@ -97,6 +100,12 @@ runs:
       with:
         node-version: 22
 
+    # A target repo whose package.json names its packageManager (pnpm, yarn) gets it on PATH; the
+    # agent installs the dependencies itself.
+    - name: Enable corepack
+      shell: bash
+      run: corepack enable
+
     # Begin and end use Node's own modules only, so they needn't wait for the install.
     - name: Begin
       shell: bash
@@ -156,6 +165,7 @@ runs:
         ASF_MODEL: ${{ inputs.model }}
         ASF_AGENT: ${{ inputs.agent }}
         ASF_COPILOT_MODEL: ${{ inputs.copilot-model }}
+        ASF_EFFORT: ${{ inputs.effort }}
         # Only a Copilot run gets the Copilot token.
         COPILOT_GITHUB_TOKEN: ${{ inputs.agent == 'copilot' && inputs.copilot-github-token || '' }}
         ASF_MAX_ITERATIONS: ${{ inputs.max-iterations }}

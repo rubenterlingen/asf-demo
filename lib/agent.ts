@@ -8,6 +8,9 @@ import type { Result } from "./base.ts";
 /** The CLI a task runs on: Claude Code, or GitHub Copilot CLI. */
 export type AgentName = "claude" | "copilot";
 
+/** How hard the agent thinks: a level both CLIs take. */
+export type Effort = "low" | "medium" | "high";
+
 export type Task = {
   agent: AgentName;
   name: string;
@@ -15,6 +18,7 @@ export type Task = {
   promptFile: string;
   promptArgs: Record<string, string>;
   model: string;
+  effort: Effort;
   maxIterations: number;
   checkout: string;
   logFile: string;
@@ -28,7 +32,9 @@ export async function runTask(task: Task): Promise<{ result: Result; message?: s
     const outcome = await run({
       name: task.name,
       agent:
-        task.agent === "copilot" ? copilot(task.model, { captureSessions: false }) : claudeCode(task.model),
+        task.agent === "copilot"
+          ? copilot(task.model, { captureSessions: false, effort: task.effort })
+          : claudeCode(task.model, { effort: task.effort }),
       sandbox: noSandbox(),
       cwd: task.checkout,
       promptFile: task.promptFile,
