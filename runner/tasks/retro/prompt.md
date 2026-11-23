@@ -12,31 +12,31 @@ Your reply ends the run: write it whenever you've done the task, as it tells the
 
    This step is done when every proposal has its severity, its reason, its home, and for this repo whether you can make it.
 
-2. Read the proposals already made, and drop each of yours they make:
-   - open retro tickets in this repo: `gh issue list --label retro --state open --json number,title,body`, and open retro PRs: `gh pr list --state open --json number,headRefName,body --jq 'map(select(.headRefName | startswith("{{RETRO_BRANCH}}")))'`. A proposal an open ticket already makes keeps that ticket's number, for step 3; a ticket an open retro PR closes is taken.
-   - open retro tickets in {{ASF_REPO}}: `GH_TOKEN="$ASF_TICKETS_TOKEN" gh issue list -R {{ASF_REPO}} --label retro --state open --json number,title,body`. A factory proposal that one of them already makes keeps that ticket's number, for step 5.
+2. Read the proposals already made, in `{{INPUTS}}/open-retro-work.md`, and drop each of yours they make:
+   - A `<retro_ticket>` with `tracker="target"` is an open retro ticket in this repo's ticket tracker; a proposal for this repo that one already makes keeps its `key`, for step 3.
+   - A `<retro_ticket>` with `tracker="factory"` is one in {{ASF_REPO}}'s; a factory proposal that one already makes keeps its `key`, for step 5.
+   - A `<retro_pr>` is an open retro PR: a ticket it closes is taken.
 
    This step is done when every proposal left is new, or names the open retro ticket that makes it.
 
-3. File each proposal for this repo as a retro ticket, so a person can take it on: a comment on it, or a task label, starts the factory there.
-   - Make sure the label exists: `gh label create retro --force --description "A retro's proposal"`.
-   - A proposal with an open retro ticket from step 2: comment there with one line naming #{{NUMBER}}, `gh issue comment <n> --body-file <file>`. The links show how often it comes up.
-   - Every other one: `gh issue create --label agent --label retro --title "<the proposal>" --body-file <file>`. The body holds the proposal, what went wrong on #{{NUMBER}} that it prevents, and the approach you suggest; for a workflow change, the full YAML.
+3. File each proposal for this repo as a retro ticket, so a person can take it on: a comment on it, or a task label, starts the factory there. Write each to `.asf/tickets/target/<n>.md`, numbered from 1; the run files it after you, with `agent` and `retro`.
+   - A proposal with an open retro ticket from step 2: the file's first line is `on: <key>`, then one line naming PR #{{NUMBER}}. The run adds it to that ticket as a comment: the links show how often it comes up.
+   - Every other one: the file's first line is the title, the proposal, then a blank line, then the body: the proposal, what went wrong on #{{NUMBER}} that it prevents, and the approach you suggest; for a workflow change, the full YAML.
 
-   This step is done when every proposal for this repo has its retro ticket, new or with #{{NUMBER}} added.
+   Wherever a later file names one of these tickets, write `{{ticket:target/<n>}}` for it: the run puts the ticket's reference in its place once it has filed it. This step is done when every proposal for this repo has its file.
 
 4. With tickets from step 3 that you can make yourself and that no open retro PR takes, make them for one retro PR.
    - Make each change, and commit it to this branch, `{{BRANCH}}`: files outside `.github/workflows/` only, as the App can't push those. The run pushes the branch after you.
-   - Write the PR to `.asf/pr.md` at the repo's root: its first line is the title, `Retro of #{{NUMBER}}: <the first change>`, then a blank line, then the body. The body's first line is `Retro of #{{NUMBER}}.`, then a `Closes #<ticket>` line for each ticket it does, then each change, numbered in order of severity, most important first. The review of this PR reads those tickets as its spec.
+   - Write the PR to `.asf/pr.md` at the repo's root: its first line is the title, `Retro of #{{NUMBER}}: <the first change>`, then a blank line, then the body. The body's first line is `Retro of #{{NUMBER}}.`, then a `Closes {{ticket:target/<n>}}` line for each ticket it does, then each change, numbered in order of severity, most important first. The review of this PR reads those tickets as its spec.
    - The run opens the PR after you, with `agent` and `agent:review`, which starts its review.
 
    This step is done when every ticket you could make is committed, and `.asf/pr.md` closes each one, or there is none to make.
 
-5. File each factory proposal as a retro ticket in {{ASF_REPO}}, with `GH_TOKEN="$ASF_TICKETS_TOKEN"` before each `gh` command. Write the closed PR's URL inside backticks, as `` `<the PR's URL>` ``, so GitHub links nothing back to the PR.
-   - A proposal with an open retro ticket from step 2: comment there with the URL alone, `gh issue comment <n> -R {{ASF_REPO}} --body-file <file>`. The links show how often it comes up.
-   - Every other one: `gh issue create -R {{ASF_REPO}} --label agent --label retro --title "<the proposal>" --body-file <file>`. The body holds the proposal, its reason in the factory's own words from its `GLOSSARY.md`, and the URL. Tell what happened in your own words, as {{ASF_REPO}}'s readers may not see this repo: the code and the logs stay here.
+5. File each factory proposal as a retro ticket in {{ASF_REPO}}'s ticket tracker: write it to `.asf/tickets/factory/<n>.md`, numbered from 1, as in step 3. Write the closed PR's URL inside backticks, as `` `<the PR's URL>` ``, so the git host links nothing back to the PR.
+   - A proposal with an open retro ticket from step 2: `on: <key>`, then the URL alone.
+   - Every other one: the title, the proposal, then the body: the proposal, its reason in the factory's own words from its `GLOSSARY.md`, and the URL. Tell what happened in your own words, as {{ASF_REPO}}'s readers may not see this repo: the code and the logs stay here.
 
-   This step is done when every factory proposal has its retro ticket, new or with the URL added.
+   This step is done when every factory proposal has its file.
 
-6. Reply on PR #{{NUMBER}} with one line, about this repo only, in `.asf/replies/1.md`. Name the retro tickets of step 3 and the retro PR of step 4, as "I filed #<a>, #<b> and #<c>, and I'm opening a retro PR for #<a> and #<b>.", "I filed #<a>." without a PR, or "I added this to #<a>." for a ticket that was open already; with no proposal for this repo, "Nothing to improve from this PR." This step is done when the reply is written.
+6. Reply on PR #{{NUMBER}} with one line, about this repo only, in `.asf/replies/1.md`. Name the retro tickets of step 3 by their `{{ticket:target/<n>}}`, and the retro PR of step 4, as "I filed {{ticket:target/1}}, {{ticket:target/2}} and {{ticket:target/3}}, and I'm opening a retro PR for {{ticket:target/1}} and {{ticket:target/2}}.", "I filed {{ticket:target/1}}." without a PR, or "I added this to {{ticket:target/1}}." for a ticket that was open already; with no proposal for this repo, "Nothing to improve from this PR." This step is done when the reply is written.
 7. After your last write, print only <promise>COMPLETE</promise> and stop.

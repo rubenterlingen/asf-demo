@@ -3,8 +3,9 @@
 // run's state on to the prompt, and the agent gets its secrets as environment variables. Apart from
 // lib/tasks.ts, as the router and the webhook receiver have no use for it.
 import { readState, writeState, type Run } from "./base.ts";
-import { exportSecret, mintToken } from "./env.ts";
-import type { Asf, GitHub, Permissions } from "./github.ts";
+import { connectFactoryTracker, exportSecret } from "./env.ts";
+import type { Asf, GitHub } from "./github.ts";
+import type { TrackerOf } from "./outbox.ts";
 import { prepareRetro } from "./retro-inputs.ts";
 import type { SubjectRef } from "./subject.ts";
 import { ticketRef, type SubjectView, type TicketTracker } from "./tracker.ts";
@@ -22,8 +23,8 @@ export type PrepareContext = {
   view: SubjectView;
   /** A folder of the run's own, for what the agent reads. */
   dir: string;
-  /** A token for `repo` (owner/name) with only `permissions`. */
-  mint: (repo: string, permissions: Permissions) => Promise<string>;
+  /** The factory's own ticket tracker, to read: a retro's factory tickets are there. */
+  factory: () => Promise<TrackerOf>;
 };
 
 export type Preparation = (
@@ -68,13 +69,14 @@ const PREPARATIONS: Partial<Record<TaskName, Preparation>> = {
 /** Runs the task's preparation, if it has one, once begin() has written the run's state. */
 export async function prepareRun(
   run: Run,
-  context: Omit<PrepareContext, "mint" | "subject">,
+  context: Omit<PrepareContext, "factory" | "subject">,
   stateFile: string,
 ): Promise<void> {
   const preparation = isTask(run.task) ? PREPARATIONS[run.task] : undefined;
   const state = await readState(stateFile);
   if (!preparation || !state) return;
-  const { promptArgs, secrets } = await preparation({ ...context, subject: run.subject, mint: mintToken });
+  const factory = () => connectFactoryTracker(context.asf.repo, { issues: "read" });
+  const { promptArgs, secrets } = await preparation({ ...context, subject: run.subject, factory });
   await writeState(stateFile, { ...state, promptArgs });
   for (const [name, value] of Object.entries(secrets)) await exportSecret(name, value);
 }

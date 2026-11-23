@@ -26,14 +26,14 @@ and git alike, with only its task's permissions (`lib/tasks.ts`, `agentToken`), 
 | review | Pull requests: write, Contents: read |
 | plan | Contents: read |
 | implement, comment response | Contents, Pull requests: read |
-| retro | Contents, Pull requests: read, Issues: write (its retro tickets) |
+| retro | Contents, Pull requests: read |
 
 The agent reads nothing from the ticket tracker: Begin puts what it needs of it in the prompt (the
 conversation, triage's labels, the tickets a reviewed PR closes) or in the retro's inputs. The
 agent writes its replies, label changes and a ticket's new body to its outbox, `.asf/` in the
 checkout, and the run's end posts them through the ticket tracker (`lib/outbox.ts`,
-`lib/tracker.ts`), whatever the run's result, before anything else: a review's review and a
-retro's retro tickets are the agent's only own writes. Why:
+`lib/tracker.ts`), whatever the run's result, before anything else. A retro's tickets go there
+too, and the end files them first. A review's review is the agent's only own write. Why:
 [`docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md`](docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md).
 
 The agent commits; the run's end pushes the run's branch alone, when it has new commits, after a
@@ -42,8 +42,8 @@ run that succeeded. For implement and a retro, the agent writes the PR's title a
 open one; for implement, it then replies "I opened #N." or "I updated #N.". Why:
 [`docs/adr/0001-the-agent-gets-a-narrow-token.md`](docs/adr/0001-the-agent-gets-a-narrow-token.md).
 
-In asf-demo, Issues: write also files the retro tickets; a retro's agent gets a token for
-that alone. Actions: write, on asf-demo only, lets the webhook receiver start the task runs with
+In asf-demo, Issues: write also files the retro tickets: a retro's begin reads the open ones with
+a token that only reads them, and its end files them with one for that alone. Actions: write, on asf-demo only, lets the webhook receiver start the task runs with
 `workflow_dispatch`, cancel a comment response a work task replaces, and read which runs are at
 work.
 
@@ -52,8 +52,8 @@ request review comment events; Pull request's `closed` starts the retros. A PR f
 gets no retro: its words are untrusted, and the factory never ran on it. The labels it uses
 (`agent`, `agent:plan`, `agent:implement`, `agent:review`, `agent:retro`,
 `agent:input-pending`, `agent:working`, `needs-human`, `planned`) must exist in the target
-repo: `gh pr create --label` fails on a missing one. A retro makes `retro` in the target repo
-itself, for its retro tickets there; asf-demo needs `retro` too, for the factory's.
+repo: `gh pr create --label` fails on a missing one. A retro's end makes `retro` where it is
+missing, in the target repo and in asf-demo.
 
 A retro files each proposal as a retro ticket with `agent` and `retro`: one for the target repo
 there, one for the factory in asf-demo. It opens one retro PR that closes the target repo's tickets

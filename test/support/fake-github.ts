@@ -140,6 +140,12 @@ export type WorkflowRun = {
 
 export class FakeGitHub {
   readonly subjects = new Map<number, Subject>();
+  private factoryFake: FakeGitHub | undefined;
+  /** asf-demo's tickets, beside the target repo's: where a retro's factory tickets go. */
+  get factory(): FakeGitHub {
+    this.factoryFake ??= new FakeGitHub(ASF_REPO);
+    return this.factoryFake;
+  }
   /** Roles per login, as GitHub's collaborator permission endpoint reports them. */
   readonly roles = new Map<string, string>();
   /** Author associations per login, as GraphQL's authorAssociation reports them: NONE by default. */
@@ -589,6 +595,14 @@ export class FakeGitHub {
     let match: RegExpExecArray | null;
 
     if (method === "POST" && path === "/graphql") return { status: 200, body: this.graphql(body, viewer) };
+    // asf-demo's own tickets, where a retro files the factory's: a fake of their own.
+    if (
+      this.repo !== ASF_REPO &&
+      path.startsWith(`/repos/${ASF_REPO}/`) &&
+      !path.startsWith(`/repos/${ASF_REPO}/actions/`)
+    ) {
+      return this.factory.route(method, rawPath, token, body, query, version);
+    }
     if (method === "DELETE" && path === "/installation/token") {
       this.tokens.set(token, false);
       return { status: 204 };
@@ -816,10 +830,15 @@ export class FakeGitHub {
       return { status: 201, body: issue(subject) };
     }
     if (at("/issues") && method === "GET") {
-      // Newest first, updated at or after `since`, PRs too, as GitHub lists them.
+      // Newest first, updated at or after `since`, PRs too, as GitHub lists them: open ones by
+      // default, and only those with every label of `labels`.
       const since = Date.parse(query.get("since") ?? "") || 0;
+      const state = query.get("state") ?? "open";
+      const labels = query.get("labels")?.split(",") ?? [];
       const subjects = [...this.subjects.values()]
         .filter((s) => Date.parse(s.closedAt ?? s.createdAt) >= since || Date.parse(s.createdAt) >= since)
+        .filter((s) => state === "all" || (state === "open") === (s.state === "OPEN"))
+        .filter((s) => labels.every((label) => s.labels.includes(label)))
         .reverse();
       return { status: 200, body: subjects.map(issue) };
     }
@@ -862,7 +881,13 @@ export class FakeGitHub {
     }
     if (at("/pulls") && method === "GET") {
       const [, ref] = /^[^:]+:(.+)$/.exec(query.get("head") ?? "") ?? [];
-      const pulls = [...this.subjects.values()].filter((s) => s.kind === "pr" && s.headRef === ref);
+      const state = query.get("state") ?? "open";
+      const pulls = [...this.subjects.values()].filter(
+        (s) =>
+          s.kind === "pr" &&
+          (ref === undefined || s.headRef === ref) &&
+          (state === "all" || (state === "open") === (s.state === "OPEN")),
+      );
       return { status: 200, body: pulls.map(pull) };
     }
     if ((match = at("/pulls/(\\d+)"))) {

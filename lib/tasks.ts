@@ -142,8 +142,7 @@ export const TASKS = {
     working: "Thinking…",
     tryAgain: "Add `agent:retro` to try again.",
     afterClose: { branchPrefix: RETRO_BRANCH, gate: retroGate },
-    // Issues: write, as the retro files its retro tickets itself.
-    agentToken: { ...READS, issues: "write" },
+    agentToken: READS,
     pr: { reply: false },
   },
 } as const satisfies Record<string, TaskInfo>;

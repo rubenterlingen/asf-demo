@@ -39,7 +39,7 @@ import {
   type RunAtWork,
 } from "./runs.ts";
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
-import { postOutbox, readOutbox, readPrFile } from "./outbox.ts";
+import { postOutbox, readOutbox, type TrackerOf } from "./outbox.ts";
 import { ticketRef, type SubjectView, type TicketTracker } from "./tracker.ts";
 import { pushBranch, type Push } from "./workspace.ts";
 import {
@@ -175,6 +175,8 @@ export type EndOptions = {
   gh: GitHub;
   /** Where the subject's comments and labels are, which the end reads and writes. */
   tracker: TicketTracker;
+  /** The factory's own ticket tracker, which a retro's factory tickets go in. */
+  factory: () => Promise<TrackerOf>;
   asf: Asf;
   /** Where the run's end routes its own input-pending and retry, in process, as the receiver does. */
   router: RouterContext;
@@ -195,13 +197,17 @@ export type EndOptions = {
  * branch when it has new commits, then, for a task with a PR, opens it from `.asf/pr.md` or
  * edits the open one's body, and with the task's reply says which.
  */
-async function deliver(run: Run, state: State, options: EndOptions): Promise<void> {
+async function deliver(
+  run: Run,
+  state: State,
+  options: EndOptions,
+  file: { title: string; body: string } | undefined,
+): Promise<void> {
   const { gh } = options;
   const { repo } = run.subject;
   const pushed = await pushBranch({ ...options.workspace, subject: run.subject, branch: state.branch });
   const pr = prOf(run.task);
   if (!pushed || !pr) return;
-  const file = await readPrFile(options.workspace.checkout);
   const open = (await gh.pullsFrom(repo, state.branch)).find((p) => p.open);
   let reply: string;
   if (open) {
@@ -248,20 +254,22 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   // The agent's outbox first, whatever the run's result, as though the agent had posted it as it
   // worked: its reply stands, also when the run failed after. Then the push, and the PR, so the
   // reply that names the PR is the run's own. Work that doesn't arrive fails the run.
-  const posted = await attempt(async () => {
-    await postOutbox(await readOutbox(options.workspace.checkout), {
-      tracker,
-      gh,
-      subject: run.subject,
-      repliesFirst: repliesFirst(run.task),
-      labelsUnless: labelsUnlessOf(run.task),
-    });
-    return true;
-  }, false);
+  const posted = await attempt(
+    async () =>
+      postOutbox(await readOutbox(options.workspace.checkout), {
+        tracker,
+        gh,
+        subject: run.subject,
+        factory: options.factory,
+        repliesFirst: repliesFirst(run.task),
+        labelsUnless: labelsUnlessOf(run.task),
+      }),
+    undefined,
+  );
   if (!posted && result === "success") result = "failed";
   if (result === "success") {
     const delivered = await attempt(async () => {
-      await deliver(run, state, options);
+      await deliver(run, state, options, posted?.pr);
       return true;
     }, false);
     if (!delivered) result = "failed";

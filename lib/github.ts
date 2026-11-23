@@ -613,6 +613,31 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       return { number: opened.number, url: opened.html_url, createdAt: opened.created_at };
     },
 
+    /** The open tickets in `repo` with `label`, newest first, up to 100. */
+    async openTicketsWith(
+      repo: TargetRepo,
+      label: string,
+    ): Promise<{ number: number; title: string; body: string; url: string }[]> {
+      type Rest = {
+        number: number;
+        title: string;
+        body: string | null;
+        html_url: string;
+        pull_request?: unknown;
+      };
+      const query = `state=open&labels=${encodeURIComponent(label)}&per_page=100`;
+      const tickets = await call<Rest[]>("GET", `/repos/${repoPath(repo)}/issues?${query}`);
+      return tickets
+        .filter((t) => t.pull_request === undefined)
+        .map((t) => ({ number: t.number, title: t.title, body: t.body ?? "", url: t.html_url }));
+    },
+
+    /** The open PRs in `repo`, up to 100. */
+    async openPulls(repo: TargetRepo): Promise<Pull[]> {
+      const pulls = await call<RestPull[]>("GET", `/repos/${repoPath(repo)}/pulls?state=open&per_page=100`);
+      return pulls.map(restPull);
+    },
+
     /** Closes a ticket as completed or not planned; one that's closed already is fine. */
     async closeTicket(subject: SubjectRef, reason: "completed" | "not_planned"): Promise<void> {
       await call("PATCH", issuePath(subject), { state: "closed", state_reason: reason });
@@ -884,6 +909,9 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
   return client;
 }
 
+/** The descriptions of the labels a ticket can be filed with, for a repo that lacks them. */
+const LABEL_DESCRIPTIONS: Partial<Record<string, string>> = { retro: "A retro's proposal" };
+
 /**
  * GitHub Issues as the ticket tracker, through `gh`: a ticket's key is its issue number. A PR's
  * comments and labels are its issue's too, so End posts on a PR through this same tracker.
@@ -903,6 +931,20 @@ export function githubIssues(gh: GitHub): TicketTracker {
     removeLabel: async (ticket, label) => gh.removeLabel(issue(ticket), label),
     editBody: async (ticket, body) => gh.editBody(issue(ticket), body),
     readHistory: async (ticket) => gh.readTicketHistory(issue(ticket)),
+    create: async (repo, ticket) => {
+      for (const label of ticket.labels)
+        await gh.ensureLabel(repo, label, "ededed", LABEL_DESCRIPTIONS[label] ?? "");
+      return { repo, key: String((await gh.openTicket(repo, ticket)).number) };
+    },
+    openTickets: async (repo, label) =>
+      (await gh.openTicketsWith(repo, label)).map((t) => ({
+        ticket: { repo, key: String(t.number) },
+        title: t.title,
+        body: t.body,
+        url: t.url,
+      })),
+    reference: (ticket, from) =>
+      `${repoPath(ticket.repo) === repoPath(from) ? "" : repoPath(ticket.repo)}#${ticket.key}`,
   };
 }
 

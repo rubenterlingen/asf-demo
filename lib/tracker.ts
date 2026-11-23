@@ -58,6 +58,9 @@ export type TicketHistory = {
   labelHistoryCut: boolean;
 };
 
+/** An open ticket, as a list of them shows it. */
+export type OpenTicket = { ticket: TicketRef; title: string; body: string; url: string };
+
 /**
  * What the runner does on a ticket. A comment's body ends with its hidden tag (lib/reply.ts), as
  * a reply's and a working comment's do; comment IDs are the tracker's own.
@@ -79,4 +82,10 @@ export type TicketTracker = {
   editBody(ticket: TicketRef, body: string): Promise<void>;
   /** The ticket as a retro looks back on it: more than `read` returns, and only for the retro. */
   readHistory(ticket: TicketRef): Promise<TicketHistory>;
+  /** Files a new ticket in `repo`'s tracker with `labels`, which it makes where they must exist first. */
+  create(repo: TargetRepo, ticket: { title: string; body: string; labels: string[] }): Promise<TicketRef>;
+  /** The open tickets in `repo`'s tracker that have `label`: up to 100. */
+  openTickets(repo: TargetRepo, label: string): Promise<OpenTicket[]>;
+  /** How a PR or comment in `from` names the ticket. */
+  reference(ticket: TicketRef, from: TargetRepo): string;
 };

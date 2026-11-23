@@ -1452,7 +1452,7 @@ test("gh on the agent's PATH passes its stdin, stdout, stderr and exit code thro
   assert.doesNotMatch(log, /secret|gh got/, "never what gh read or wrote");
 });
 
-test("every task prompt ends by printing the completion signal alone, and writes on GitHub only a retro's tickets and a review", () => {
+test("every task prompt ends by printing the completion signal alone, reads no ticket tracker, and writes on the git host only a review", () => {
   const tasks = readdirSync(join(ROOT, "runner/tasks"));
   for (const task of tasks) {
     const prompt = readFileSync(join(ROOT, "runner/tasks", task, "prompt.md"), "utf8");
@@ -1472,13 +1472,18 @@ test("every task prompt ends by printing the completion signal alone, and writes
     (readFileSync(join(ROOT, file), "utf8").match(writes) ?? []).map((write) => `${file}: ${write}`),
   );
   assert.deepEqual(found, [
-    "runner/tasks/retro/prompt.md: gh label create",
-    "runner/tasks/retro/prompt.md: gh issue comment",
-    "runner/tasks/retro/prompt.md: gh issue create",
-    "runner/tasks/retro/prompt.md: gh issue comment",
-    "runner/tasks/retro/prompt.md: gh issue create",
     "runner/tasks/review/prompt.md: gh api repos/{{REPO}}/pulls/{{NUMBER}}/reviews --input",
   ]);
+  for (const file of [
+    ...tasks.map((task) => `runner/tasks/${task}/prompt.md`),
+    "runner/action/agent-skills.md",
+  ]) {
+    assert.doesNotMatch(
+      readFileSync(join(ROOT, file), "utf8"),
+      /gh issue|GH_TOKEN=/,
+      `${file}: the agent reads no ticket tracker`,
+    );
+  }
 });
 
 /** `text` as a literal inside a RegExp. */
@@ -1943,7 +1948,7 @@ test("each task's agent gets a token with only its own permissions, for gh and f
     plan: { contents: "read" },
     implement: { contents: "read", pull_requests: "read" },
     "comment-response": { contents: "read", pull_requests: "read" },
-    retro: { contents: "read", issues: "write", pull_requests: "read" },
+    retro: { contents: "read", pull_requests: "read" },
   };
 
   for (const [task, permissions] of Object.entries(rows)) {

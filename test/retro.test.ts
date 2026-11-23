@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { replyTag, type Mark } from "../lib/reply.ts";
-import { ASF_REPO, BOT_LOGIN, type Subject } from "./support/fake-github.ts";
+import { BOT_LOGIN, type Subject } from "./support/fake-github.ts";
 import { REPO, World } from "./support/world.ts";
 
 let world: World;
@@ -501,7 +501,14 @@ test("a retro's run collects the PR, the tickets it closes and their runs' logs 
   assert.equal(run.code, 0, run.output);
   const inputs = join(job.runner, "temp", "inputs");
   const read = (file: string) => readFileSync(join(inputs, file), "utf8");
-  assert.deepEqual(readdirSync(inputs).sort(), ["README.md", "ci.md", "logs", "pr.md", "ticket-7.md"]);
+  assert.deepEqual(readdirSync(inputs).sort(), [
+    "README.md",
+    "ci.md",
+    "logs",
+    "open-retro-work.md",
+    "pr.md",
+    "ticket-7.md",
+  ]);
   assert.match(
     read("README.md"),
     /a review with findings, a failed CI run, a push after a review, needs-human on its ticket/,
@@ -558,17 +565,98 @@ test("a retro's run collects the PR, the tickets it closes and their runs' logs 
   assert.equal(world.filesOn("agent/7")?.includes("AGENTS.md"), false);
 });
 
-test("a retro's agent gets a token for asf-demo's retro tickets, and nothing else of asf-demo's", async () => {
+test("a retro's agent gets no token for asf-demo: its begin reads asf-demo's open retro tickets into its inputs", async () => {
   humanPr().labels.push("agent:retro");
-  const log = join(world.dir, "prompts.txt");
-  const job = world.job({ number: 20, workflow: "retro", claude: { promptLog: log } });
+  world.gh.addSubject(30, "ticket").labels.push("retro");
+  world.gh.addSubject(31, "ticket").labels.push("agent");
+  const own = world.gh.factory.addSubject(57, "ticket");
+  own.labels.push("agent", "retro");
+  own.title = "Sharpen the retro prompt";
+  world.branch("agent/retro-9");
+  world.gh.addSubject(40, "pr", "agent/retro-9").body = "Retro of #9.\nCloses #30";
+  const job = world.job({ number: 20, workflow: "retro" });
 
   await job.all();
 
-  const token = /^ASF_TICKETS_TOKEN=(.+)$/m.exec(job.exported)?.[1];
-  assert.ok(token, job.exported);
-  assert.deepEqual(world.gh.tokenPermissions.get(token), { issues: "write" });
-  assert.match(readFileSync(log, "utf8"), new RegExp(ASF_REPO));
+  assert.doesNotMatch(job.exported, /ASF_TICKETS_TOKEN/);
+  assert.ok(
+    [...world.gh.tokenPermissions.values()].some((p) => JSON.stringify(p) === '{"issues":"read"}'),
+    "begin read asf-demo's tickets with a token that only reads them",
+  );
+  const work = readFileSync(join(job.runner, "temp", "inputs", "open-retro-work.md"), "utf8");
+  assert.match(work, /<retro_ticket tracker="target" key="30" /);
+  assert.match(
+    work,
+    /<retro_ticket tracker="factory" key="57" [^>]*>\n<title>Sharpen the retro prompt<\/title>/,
+  );
+  assert.match(
+    work,
+    /<retro_pr number="40" head_ref="agent\/retro-9" [^>]*>\n<body>\nRetro of #9\.\nCloses #30\n<\/body>/,
+  );
+  assert.doesNotMatch(work, /key="31"/, "only retro tickets");
+});
+
+test("a retro's end files its tickets: the target's and the factory's, with agent and retro, on: as a comment, and their references in the PR and the reply", async () => {
+  humanPr().labels.push("agent:retro");
+  world.gh.addSubject(30, "ticket").labels.push("agent", "retro");
+  world.gh.factory.addSubject(57, "ticket").labels.push("agent", "retro");
+  const job = world.job({
+    number: 20,
+    workflow: "retro",
+    claude: {
+      commit: { file: "AGENTS.md", content: "Lint first." },
+      pr: "Retro of #20: lint first\n\nRetro of #20.\nCloses {{ticket:target/1}}\n\n1. Lint first.",
+      outbox: {
+        "tickets/target/1.md": "Lint before pushing\n\nThe CI failed on lint.",
+        "tickets/target/2.md": "on: 30\n\nAgain on #20.",
+        "tickets/factory/1.md":
+          "Tell the agent to lint\n\n`https://github.com/rubenterlingen/portfolio/pull/20`",
+        "tickets/factory/2.md": "on: 57\n\n`https://github.com/rubenterlingen/portfolio/pull/20`",
+        "replies/1.md":
+          "I filed {{ticket:target/1}} and added this to {{ticket:target/2}}, and I'm opening a retro PR for {{ticket:target/1}}.\n\n{{REPLY_TAG}}",
+      },
+    },
+  });
+
+  const { end } = await job.all();
+
+  assert.equal(end.code, 0, end.output);
+  const filed = [...world.gh.subjects.values()].find((s) => s.title === "Lint before pushing");
+  assert.ok(filed, "the target's ticket");
+  assert.deepEqual([filed.body, filed.labels], ["The CI failed on lint.", ["agent", "retro"]]);
+  assert.ok(world.gh.repoLabels.has("retro"), "the label made where it was missing");
+  assert.deepEqual(world.gh.replies(30), ["Again on #20."]);
+  const own = [...world.gh.factory.subjects.values()].find((s) => s.title === "Tell the agent to lint");
+  assert.ok(own, "the factory's ticket, in asf-demo");
+  assert.deepEqual(own.labels, ["agent", "retro"]);
+  assert.deepEqual(world.gh.factory.replies(57), ["`https://github.com/rubenterlingen/portfolio/pull/20`"]);
+  const n = String(filed.number);
+  assert.deepEqual(world.gh.replies(20), [
+    `I filed #${n} and added this to #30, and I'm opening a retro PR for #${n}.`,
+  ]);
+  const retroPr = [...world.gh.subjects.values()].find((s) => s.headRef === "agent/retro-20");
+  assert.equal(retroPr?.body, `Retro of #20.\nCloses #${n}\n\n1. Lint first.`);
+});
+
+test("a placeholder that names no ticket of the outbox fails the retro, and files nothing", async () => {
+  humanPr().labels.push("agent:retro");
+  const before = world.gh.subjects.size;
+  const job = world.job({
+    number: 20,
+    workflow: "retro",
+    claude: {
+      commit: { file: "AGENTS.md", content: "Lint first." },
+      pr: "Retro of #20: lint\n\nCloses {{ticket:target/2}}",
+      outbox: { "tickets/target/1.md": "Lint before pushing\n\nIt failed." },
+    },
+  });
+
+  const { end } = await job.all();
+
+  assert.equal(end.code, 1);
+  assert.match(end.output, /\{\{ticket:target\/2\}\} names no ticket in \.asf\/tickets/);
+  assert.equal(world.gh.subjects.size, before, "no ticket, no PR");
+  assert.equal(world.gh.factory.subjects.size, 0);
 });
 
 test("retro runs its own prompt on the closed PR, under a working comment, and its reply marks the PR's retro done", async () => {
@@ -602,21 +690,23 @@ test("retro runs its own prompt on the closed PR, under a working comment, and i
     /Write the PR to `\.asf\/pr\.md` at the repo's root: its first line is the title, `Retro of #20: /,
   );
   assert.doesNotMatch(prompt, /gh pr create|git push/);
-  assert.match(prompt, /startswith\("agent\/retro-"\)/);
-  assert.match(prompt, /--label retro --state open/);
+  assert.match(prompt, /open-retro-work\.md/);
   assert.match(prompt, /the closed PR's URL inside backticks/);
   assert.match(prompt, /one line, about this repo only/);
-  assert.match(prompt, /`gh issue create --label agent --label retro /);
   assert.match(
     prompt,
-    /`gh issue create -R rubenterlingen\/asf-demo --label agent --label retro /,
+    /Write each to `\.asf\/tickets\/target\/<n>\.md`, numbered from 1; the run files it after you, with `agent` and `retro`\./,
+  );
+  assert.match(
+    prompt,
+    /write it to `\.asf\/tickets\/factory\/<n>\.md`/,
     "a factory retro ticket waits for a person in asf-demo too",
   );
-  assert.match(prompt, /`gh label create retro --force/);
-  assert.match(prompt, /a `Closes #<ticket>` line for each ticket/);
-  assert.match(prompt, /"I filed #<a>, #<b> and #<c>, and I'm opening a retro PR for #<a> and #<b>\."/);
+  assert.match(prompt, /the file's first line is `on: <key>`/);
+  assert.match(prompt, /a `Closes \{\{ticket:target\/<n>\}\}` line for each ticket/);
   assert.match(prompt, /"Nothing to improve from this PR\."/);
-  assert.doesNotMatch(prompt, /\{\{/);
+  assert.doesNotMatch(prompt, /gh issue|gh label|ASF_TICKETS_TOKEN/, "the agent writes no ticket itself");
+  assert.doesNotMatch(prompt, /\{\{(?!ticket:)/);
   assert.doesNotMatch(prompt, /\bASF\b/, "the agent never names itself");
   assert.match(
     (await world.route({ number: 20, event: "pull_request", action: "labeled", label: "agent:retro" }))
