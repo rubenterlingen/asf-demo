@@ -997,6 +997,21 @@ test("with ASF_AGENT=copilot a task runs on Copilot CLI, with the same prompt, s
   );
 });
 
+test("on Copilot the agent reads files outside the checkout, as the skills in its home folder", async () => {
+  world.gh.addSubject(7, "ticket");
+  const out = `${world.dir}/read.md`;
+  const job = world.job({
+    number: 7,
+    agent: "copilot",
+    claude: { read: { file: "~/.claude/skills/grilling/SKILL.md", out } },
+  });
+
+  const { run } = await job.all();
+
+  assert.equal(run.code, 0, run.output);
+  assert.match(readFileSync(out, "utf8"), /^---\nname: grilling/);
+});
+
 test("ASF_EFFORT sets the agent's effort, on Claude Code and on Copilot; medium when it's unset or invalid", async () => {
   world.gh.addSubject(7, "ticket");
   const effortOf = async (options: { effort?: string; agent?: "claude" | "copilot" }) => {

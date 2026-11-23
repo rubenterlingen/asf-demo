@@ -36,6 +36,23 @@ function referencedArgs(prompt: string, args: Record<string, string>): Record<st
   return Object.fromEntries(Object.entries(args).filter(([key]) => keys.has(key)));
 }
 
+/**
+ * Copilot CLI with `--allow-all-paths`: Sandcastle passes only `--allow-all-tools`, so a
+ * non-interactive Copilot is denied every file outside the checkout, as the retro's inputs and
+ * the skills in its home folder. Sandcastle takes no extra arguments, so this appends the flag to
+ * the command it builds. The runner is exposed until the sandbox (#74): docs/adr/0001.
+ */
+function copilotAnyPath(model: string, effort: Effort): ReturnType<typeof copilot> {
+  const agent = copilot(model, { captureSessions: false, effort });
+  return {
+    ...agent,
+    buildPrintCommand: (options) => {
+      const built = agent.buildPrintCommand(options);
+      return { ...built, command: `${built.command} --allow-all-paths` };
+    },
+  };
+}
+
 /** Succeeds only when the agent emits the completion signal within `maxIterations`. */
 export async function runTask(task: Task): Promise<{ result: Result; message?: string }> {
   const log = openRunLog(task.logFile);
@@ -44,7 +61,7 @@ export async function runTask(task: Task): Promise<{ result: Result; message?: s
       name: task.name,
       agent:
         task.agent === "copilot"
-          ? copilot(task.model, { captureSessions: false, effort: task.effort })
+          ? copilotAnyPath(task.model, task.effort)
           : claudeCode(task.model, { effort: task.effort }),
       sandbox: noSandbox({ env: log.env }),
       cwd: task.checkout,

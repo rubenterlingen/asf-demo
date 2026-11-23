@@ -3,6 +3,8 @@
 // the directory it runs in.
 import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { relative, resolve } from "node:path";
 
 export type Scenario = {
   /** Commit this file on the current branch, as the agent does: the run's end pushes it. */
@@ -31,6 +33,11 @@ export type Scenario = {
   unlabels?: string[];
   /** Add these labels to the run's ticket or PR, after the reply and `unlabels`. */
   labels?: string[];
+  /**
+   * Read `file` (`~/` for the home folder), and write what it holds to `out`. Copilot without
+   * --allow-all-paths is denied a file outside the directory it runs in, as non-interactive Copilot is.
+   */
+  read?: { file: string; out: string };
   /** Run `gh` from PATH with these arguments and stdin, and write its stdout, stderr and status to `out`, as JSON. */
   gh?: { args: string[]; stdin: string; out: string };
 };
@@ -56,6 +63,17 @@ const say = (text: string) => {
 
 if (scenario.promptLog) appendFileSync(scenario.promptLog, prompt);
 if (scenario.argsLog) appendFileSync(scenario.argsLog, `${process.argv.slice(2).join(" ")}\n`);
+
+if (scenario.read) {
+  const file = resolve(scenario.read.file.replace(/^~\//, `${homedir()}/`));
+  const outside = relative(process.cwd(), file).startsWith("..");
+  if (copilot && outside && !process.argv.includes("--allow-all-paths")) {
+    say(`Permission denied because no interactive user response was available: ${file}`);
+  } else {
+    writeFileSync(scenario.read.out, readFileSync(file));
+    say(`Read ${file}.`);
+  }
+}
 
 if (scenario.gh) {
   const { args, stdin, out } = scenario.gh;
