@@ -46,8 +46,8 @@ type Faults = {
   noInline?: true;
   /** The review never comes. */
   noReview?: true;
-  /** The thread's comment response puts its working comment in the thread, as #59 does. */
-  thinkingInThread?: true;
+  /** The thread's comment response puts its working comment on the PR, as before #59, not in the thread. */
+  thinkingOnPr?: true;
   /** The thread's comment response replies on the PR, not in the thread. */
   outsideThread?: true;
   /** The retro's working comment stays. */
@@ -340,9 +340,9 @@ function factory(faults: Faults = {}): void {
           (at) => {
             if (!pr || !inline) return;
             const body = workingBody("Thinking…", "7107", { task: "comment-response" });
-            threadWorking = faults.thinkingInThread
-              ? gh.threadReply(pr.number, inline, BOT_LOGIN, body)
-              : post(pr.number, body, at);
+            threadWorking = faults.thinkingOnPr
+              ? post(pr.number, body, at)
+              : gh.reviewComment(pr.number, BOT_LOGIN, body, { replyTo: inline.id });
             threadWorking.createdAt = at;
           },
         ],
@@ -352,7 +352,7 @@ function factory(faults: Faults = {}): void {
             if (!pr || !inline) return;
             const body = `Because it's shorter.\n\n${tag("comment-response", at)}`;
             if (faults.outsideThread) post(pr.number, body, at);
-            else gh.threadReply(pr.number, inline, BOT_LOGIN, body).createdAt = at;
+            else gh.reviewComment(pr.number, BOT_LOGIN, body, { replyTo: inline.id }).createdAt = at;
             // The same run's tag, on the PR itself.
             if (faults.alsoOnPr) post(pr.number, body, at);
           },
@@ -659,8 +659,8 @@ test("a review without inline comments skips the thread, and the pass still pass
   );
 });
 
-test("a comment response whose working comment is in the review thread passes, as once #59 lands", async () => {
-  factory({ thinkingInThread: true });
+test("a comment response whose working comment is on the PR, not in the thread, passes too", async () => {
+  factory({ thinkingOnPr: true });
 
   const { code, output, summary } = await liveTest();
 

@@ -44,6 +44,17 @@ export class Conversation {
     this.frame(`${login} comments`);
   }
 
+  /** `login` replies in the review thread of comment `to`, and GitHub sends the webhook. */
+  async replyInThread(login: string, to: Comment, body: string): Promise<void> {
+    const reply = this.world.gh.reviewComment(this.number, login, body, { replyTo: to.id });
+    await this.deliver("pull_request_review_comment", login, {
+      action: "created",
+      pull_request: { number: this.number },
+      comment: { id: reply.id },
+    });
+    this.frame(`${login} replies in the thread`);
+  }
+
   /** `login` adds a label, and GitHub sends the webhook. */
   async label(login: string, label: string): Promise<void> {
     this.world.gh.subject(this.number).labels.push(label);
@@ -99,7 +110,7 @@ export class Conversation {
         workflow: task,
         runId: String(run.id),
         try: tryNumber,
-        workingComment: Number(run.inputs["working-comment"]) || undefined,
+        workingComment: run.inputs["working-comment"],
         claude: agents[task]?.shift() ?? {},
       });
       await job.begin();
@@ -124,9 +135,17 @@ export class Conversation {
     return this.frames.join("\n");
   }
 
-  /** The subject as its GitHub page shows it: labels, 👀, then each comment and review in order. */
+  /**
+   * The subject as its GitHub page shows it: labels, 👀, then each comment and review in order,
+   * with the replies in each review thread under its first comment.
+   */
   private render(): string {
     const subject = this.world.gh.subject(this.number);
+    const reviewComments = subject.reviews.flatMap((r) => r.comments);
+    const replies = (to: Comment) =>
+      reviewComments
+        .filter((c) => c.replyTo === to.id)
+        .map((c) => `    ↳ ${c.author}: ${readTag(c.body).text.trim()}`);
     const eyes = (reactions: Comment["reactions"]) =>
       reactions.some((r) => r.content === "EYES") ? ["  👀"] : [];
     const text = (body: string) =>
@@ -139,17 +158,23 @@ export class Conversation {
         at: c.createdAt,
         lines: [`${c.author}:`, ...text(c.body), ...eyes(c.reactions)],
       })),
-      ...subject.reviews.map((r) => ({
-        at: r.createdAt,
-        lines: [
-          `${r.author} reviewed${r.event ? ` (${r.event})` : ""}:`,
-          ...text(r.body),
-          ...r.comments.map(
-            (c) => `  > ${c.path ?? ""}:${String(c.line ?? "")}: ${readTag(c.body).text.trim()}`,
-          ),
-          ...eyes(r.reactions),
-        ],
-      })),
+      // A review that is only replies shows in its threads.
+      ...subject.reviews
+        .filter((r) => r.body.trim() || r.comments.some((c) => c.replyTo === undefined))
+        .map((r) => ({
+          at: r.createdAt,
+          lines: [
+            `${r.author} reviewed${r.event ? ` (${r.event})` : ""}:`,
+            ...text(r.body),
+            ...r.comments
+              .filter((c) => c.replyTo === undefined)
+              .flatMap((c) => [
+                `  > ${c.path ?? ""}:${String(c.line ?? "")}: ${readTag(c.body).text.trim()}`,
+                ...replies(c),
+              ]),
+            ...eyes(r.reactions),
+          ],
+        })),
     ].sort((a, b) => a.at.localeCompare(b.at));
     const state = { OPEN: "", CLOSED: " (closed)", MERGED: " (merged)" }[subject.state];
     const title = this.isPr

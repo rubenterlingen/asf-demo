@@ -12,10 +12,12 @@ const MARKS = ["failed", "handoff", "answers-no-input"] as const;
 export type Mark = (typeof MARKS)[number];
 
 /**
- * One of the App's comments, reviews or review comments; `commentId` only for a comment. Only a
- * body that ends with a tag is a run's reply: a review's body is, its inline findings aren't.
+ * One of the App's comments, reviews or review comments; `commentId` for a comment or a review
+ * comment, and `thread` for a review comment: its review thread, by the thread's first comment.
+ * Only a body that ends with a tag is a run's reply: a review's body is, its inline findings
+ * aren't, and an answer in a thread is.
  */
-export type Reply = { body: string; createdAt: string; commentId?: number };
+export type Reply = { body: string; createdAt: string; commentId?: number; thread?: number };
 
 /** The App's replies on a subject, as one read returned them. */
 export type History = { replies: Reply[] };
@@ -127,9 +129,16 @@ const UNCLAIMED_MS = 10 * 60_000;
 
 /**
  * A working comment: its ID, the owner and the task its tag names (null in a tag from before tags
- * named it), and when it was posted.
+ * named it), and when it was posted; `thread` for one in a review thread, by the thread's first
+ * comment.
  */
-export type WorkingComment = { commentId: number; run: string; task: string | null; createdAt: string };
+export type WorkingComment = {
+  commentId: number;
+  run: string;
+  task: string | null;
+  createdAt: string;
+  thread?: number;
+};
 
 /**
  * Whether no run has claimed a working comment yet, and it is young enough, by `readAt`, for a
@@ -138,12 +147,46 @@ export type WorkingComment = { commentId: number; run: string; task: string | nu
 export const isYoungUnclaimed = (comment: WorkingComment, readAt: string): boolean =>
   comment.run === UNCLAIMED && Date.parse(readAt) - Date.parse(comment.createdAt) <= UNCLAIMED_MS;
 
-/** The App's working comments. */
+/**
+ * A comment by its kind and ID: GitHub numbers the comments on a subject and the review comments
+ * apart, so one ID can name one of each.
+ */
+export type CommentRef = { id: number; review: boolean };
+
+/** A comment ref as a run's inputs and run-name write it: its ID, after `r` for a review comment. */
+export const refText = (ref: CommentRef): string => `${ref.review ? "r" : ""}${String(ref.id)}`;
+
+/** Reads a comment ref as refText writes it; undefined for anything else. */
+export function parseRef(text: string): CommentRef | undefined {
+  const [, prefix, digits] = /^(r?)(\d+)$/.exec(text) ?? [];
+  const id = Number(digits);
+  return id ? { id, review: prefix === "r" } : undefined;
+}
+
+/** A working comment's ref: one in a review thread is a review comment. */
+export const refOf = (comment: WorkingComment): CommentRef => ({
+  id: comment.commentId,
+  review: comment.thread !== undefined,
+});
+
+/** Whether two refs name the same comment; an undefined one names none. */
+export const sameRef = (a: CommentRef | undefined, b: CommentRef | undefined): boolean =>
+  b !== undefined && a?.id === b.id && a.review === b.review;
+
+/** The App's working comments, on the subject and in its review threads. */
 export const workingComments = ({ replies }: History): WorkingComment[] =>
-  replies.flatMap(({ body, commentId, createdAt }) => {
+  replies.flatMap(({ body, commentId, createdAt, thread }) => {
     const ending = readTag(body);
     return ending.kind === "working" && commentId !== undefined
-      ? [{ commentId, run: ending.run, task: ending.task, createdAt }]
+      ? [
+          {
+            commentId,
+            run: ending.run,
+            task: ending.task,
+            createdAt,
+            ...(thread === undefined ? {} : { thread }),
+          },
+        ]
       : [];
   });
 

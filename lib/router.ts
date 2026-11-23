@@ -5,7 +5,20 @@ import { isInputEvent, type Event } from "./event.ts";
 import type { Asf, GitHub, SubjectView } from "./github.ts";
 import { INPUT_PENDING, NEEDS_HUMAN, WORKING } from "./labels.ts";
 import { LockTimeout, NO_LOCK, RedisError, withLock, type Hold, type Redis } from "./lock.ts";
-import { hasDone, PAUSE_TAG, UNCLAIMED, workingBody, workingComments, type WorkingComment } from "./reply.ts";
+import { unhandledThread } from "./input.ts";
+import {
+  handledBefore,
+  hasDone,
+  PAUSE_TAG,
+  refOf,
+  refText,
+  sameRef,
+  UNCLAIMED,
+  workingBody,
+  workingComments,
+  type CommentRef,
+  type WorkingComment,
+} from "./reply.ts";
 import { ROUTES } from "./routes.ts";
 import { CHAIN_LIMIT, chainRuns } from "./chain.ts";
 import {
@@ -194,7 +207,7 @@ async function routeOnce(
       const comment = workingComments(view).find((c) => owns(waiting, c));
       if (comment) {
         const body = workingBody(workingText(waiting.task), comment.run, { task: waiting.task, waits: true });
-        await target.updateComment(event.subject.repo, comment.commentId, body);
+        await target.updateComment(event.subject.repo, comment.commentId, body, comment.thread);
       }
       return ended(
         `Waiting: ${waiting.task} is running on ${where}, so the input waits for it (${INPUT_PENDING}).`,
@@ -259,7 +272,7 @@ async function cancel(router: RouterContext, run: RunAtWork, known: Set<number>)
   const id = await findRun(router, `${run.task}.yml`, run.workingComment, run.since, known, [0]);
   if (id !== undefined) return asf.gh.cancelRun(asf.repo, id);
   console.error(
-    `The starting ${run.task} run with working comment ${String(run.workingComment)} wasn't found to cancel: it runs on.`,
+    `The starting ${run.task} run with working comment ${refText(run.workingComment)} wasn't found to cancel: it runs on.`,
   );
 }
 
@@ -271,7 +284,7 @@ type AtWork = { view: SubjectView; active: RunAtWork[]; running: RunAtWork[]; ho
 
 /** Whether `run` owns working comment `comment`, or was handed it as it started. */
 const owns = (run: RunAtWork, comment: WorkingComment): boolean =>
-  comment.commentId === run.workingComment || (!isStarting(run) && isOwnedBy(comment.run, run.id));
+  sameRef(refOf(comment), run.workingComment) || (!isStarting(run) && isOwnedBy(comment.run, run.id));
 
 /** The line for a route that lost its lock before it acted: it stops there. */
 const lostLock = (subject: SubjectRef, task: TaskName): string =>
@@ -298,19 +311,30 @@ async function start(
   const takesOver = TASKS[task].interruptible || event.event === "retry";
   const before = takesOver ? active.filter((r) => groupOf(r.task) === groupOf(task)) : [];
   const text = workingText(task);
-  // Rewriting the comment it takes over checks it's still there, before the run is handed it.
-  const kept = workingComments(view)
+  const thread = threadFor(task, event, view);
+  // The comment it takes over, while that is where this run's input is; a retry's stays where it
+  // is. Rewriting it checks it's still there, before the run is handed it.
+  const taken = workingComments(view)
     .filter((c) => before.some((run) => owns(run, c)))
     .at(-1);
+  const kept = taken && (event.event === "retry" || taken.thread === thread) ? taken : undefined;
   const keeps =
-    kept && (await target.updateComment(subject.repo, kept.commentId, workingBody(text, kept.run, { task })));
+    kept &&
+    (await target.updateComment(
+      subject.repo,
+      kept.commentId,
+      workingBody(text, kept.run, { task }),
+      kept.thread,
+    ));
+  const place = kept && keeps ? kept.thread : thread;
   const commentId =
     kept && keeps
       ? kept.commentId
-      : await target.createComment(subject, workingBody(text, UNCLAIMED, { task }));
+      : await target.createComment(subject, workingBody(text, UNCLAIMED, { task }), place);
+  const ref = { id: commentId, review: place !== undefined };
   const file = `${task}.yml`;
   if (!(await hold.confirm())) {
-    if (!keeps) await target.deleteComment(subject.repo, commentId).catch(() => undefined);
+    if (!keeps) await target.deleteComment(subject.repo, commentId, place).catch(() => undefined);
     return ended(lostLock(subject, task));
   }
   // A work task's agent:working goes on before its run starts, under the lock, so people see the
@@ -325,28 +349,34 @@ async function start(
       repo: repoPath(subject.repo),
       number: String(subject.number),
       try: String(event.try),
-      "working-comment": String(commentId),
+      "working-comment": refText(ref),
     });
   } catch (error) {
-    if (!keeps) await target.deleteComment(subject.repo, commentId).catch(() => undefined);
+    if (!keeps) await target.deleteComment(subject.repo, commentId, place).catch(() => undefined);
     if (addedWorking) await target.removeLabel(subject, WORKING).catch(() => undefined);
     throw error;
   }
   const known = new Set(named(active).map((r) => r.id));
   // These looks run under the subject's lock, so the next event waits for them: their delays
   // bound that to about 8 s.
-  const runId = started.runId ?? (await findRun(router, file, commentId, started.at, known));
+  const runId = started.runId ?? (await findRun(router, file, ref, started.at, known));
   if (runId === undefined) {
     console.error(
-      `The run of ${file} with working comment ${String(commentId)} wasn't found: the comment stays unclaimed.`,
+      `The run of ${file} with working comment ${refText(ref)} wasn't found: the comment stays unclaimed.`,
     );
   } else {
     // A failed claim leaves the comment to its earlier owner's end, or to the sweep.
     await target
-      .updateComment(subject.repo, commentId, workingBody(text, ownerName({ id: runId }), { task }))
+      .updateComment(subject.repo, commentId, workingBody(text, ownerName({ id: runId }), { task }), place)
       .catch((error: unknown) => {
         console.error("Claiming the working comment failed:", error);
       });
+  }
+  // The comment this run didn't take over, in the place its input left, goes: the new one says it.
+  if (taken && taken !== kept) {
+    await target.deleteComment(subject.repo, taken.commentId, taken.thread).catch((error: unknown) => {
+      console.error("Deleting the working comment this run moved from failed:", error);
+    });
   }
   const replaces = running.some((r) => r.task === task) ? ", in place of its run in progress" : "";
   return {
@@ -356,11 +386,21 @@ async function start(
   };
 }
 
+/**
+ * The review thread a run's working comment goes in, by the thread's first comment, or undefined
+ * for the subject itself: the thread that holds all the input the run starts on, when the input
+ * starts it and the task takes it.
+ */
+function threadFor(task: TaskName, event: Event, view: SubjectView): number | undefined {
+  const onInput = isInputEvent(event) || event.event === "input-pending" || event.event === "retry";
+  return onInput && takesInput(task) ? unhandledThread(handledBefore(view), view.snapshot) : undefined;
+}
+
 /** How long to wait before each look for a run GitHub started without saying its ID. */
 const FIND_RUN_DELAYS_MS = [0, 500, 1000, 2000, 4000];
 
 /**
- * The run of `file` started at `at` (GitHub's clock) for `commentId`, which its run-name carries,
+ * The run of `file` started at `at` (GitHub's clock) for working comment `comment`, which its run-name carries,
  * when the run's start didn't say its ID: the newest such run other than those already `known`,
  * looked for after each of `delays`.
  * Undefined when it isn't found, also when the listing fails: the run has started either way.
@@ -368,7 +408,7 @@ const FIND_RUN_DELAYS_MS = [0, 500, 1000, 2000, 4000];
 async function findRun(
   router: RouterContext,
   file: string,
-  commentId: number,
+  comment: CommentRef,
   at: string,
   known: Set<number>,
   delays = FIND_RUN_DELAYS_MS,
@@ -385,7 +425,7 @@ async function findRun(
       return undefined;
     }
     const ids = runs
-      .filter((r) => workingCommentOf(r.title) === commentId && !known.has(r.id))
+      .filter((r) => sameRef(workingCommentOf(r.title), comment) && !known.has(r.id))
       .map((r) => r.id);
     if (ids.length) return Math.max(...ids);
   }

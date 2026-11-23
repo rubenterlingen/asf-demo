@@ -46,7 +46,7 @@ export type Comment = {
   path?: string;
   line?: number;
   /** A reply in a review thread: the ID of the thread's first comment. */
-  inReplyTo?: number;
+  replyTo?: number;
 };
 
 /**
@@ -129,6 +129,11 @@ export type WorkflowRun = {
   startedAt?: string;
   /** Its job's log, as Actions serves it once the job is done. */
   log?: string;
+  /**
+   * How many more reads of the run, listed or by its ID, show its workflow's name as its title,
+   * as GitHub does right after it started the run, before the run-name is filled in.
+   */
+  untitledReads?: number;
 };
 
 export class FakeGitHub {
@@ -287,6 +292,29 @@ export class FakeGitHub {
     return review;
   }
 
+  /**
+   * `author` comments on a PR's line, or with `replyTo` replies in the thread of that review
+   * comment, as GitHub posts a single comment: in a review of its own, with no body.
+   */
+  reviewComment(
+    number: number,
+    author: string,
+    body: string,
+    { path = "src/fetch.ts", line = 10, replyTo }: { path?: string; line?: number; replyTo?: number } = {},
+  ): Comment {
+    const to = replyTo === undefined ? undefined : this.findReviewComment(replyTo);
+    if (replyTo !== undefined && !to) throw new Error(`No review comment ${String(replyTo)}`);
+    const review = this.review(number, author, "");
+    const comment: Comment = {
+      ...this.newComment(author, body, (id) => `${this.subject(number).url}#discussion_r${String(id)}`),
+      path: to?.path ?? path,
+      line: to?.line ?? line,
+      ...(to ? { replyTo: to.replyTo ?? to.id } : {}),
+    };
+    review.comments.push(comment);
+    return comment;
+  }
+
   editBody(number: number, editor: string): void {
     const subject = this.subject(number);
     subject.lastEditedAt = this.now();
@@ -370,23 +398,6 @@ export class FakeGitHub {
     return comment;
   }
 
-  /** `author` replies in the thread of review comment `to` on PR `number`. */
-  threadReply(number: number, to: Comment, author: string, body: string): Comment {
-    const subject = this.subject(number);
-    const review = subject.reviews.find(
-      (r) => r.comments.includes(to) || r.comments.some((c) => c.id === to.inReplyTo),
-    );
-    if (!review) throw new Error(`No thread of ${String(to.id)} on #${String(number)}`);
-    const reply = {
-      ...this.newComment(author, body, (id) => `${subject.url}#discussion_r${String(id)}`),
-      path: to.path,
-      line: to.line,
-      inReplyTo: to.inReplyTo ?? to.id,
-    };
-    review.comments.push(reply);
-    return reply;
-  }
-
   /** Closes a subject: a ticket as `reason`, a PR without merging. */
   close(number: number, reason?: string): void {
     const subject = this.subject(number);
@@ -428,6 +439,29 @@ export class FakeGitHub {
     });
   }
 
+  /** The App's working comments in a PR's review threads, as `<thread> <run> <text>`. */
+  threadWorking(number: number): string[] {
+    return this.subject(number).reviews.flatMap((r) =>
+      r.comments.flatMap((c) => {
+        const ending = readTag(c.body);
+        return c.author === BOT_LOGIN && ending.kind === "working"
+          ? [`${String(c.replyTo ?? c.id)} ${ending.run} ${ending.text}`]
+          : [];
+      }),
+    );
+  }
+
+  /** The App's replies in a PR's review threads, without their tags, as `<thread> <text>`. */
+  threadReplies(number: number): string[] {
+    return this.subject(number).reviews.flatMap((r) =>
+      r.comments.flatMap((c) =>
+        c.author === BOT_LOGIN && c.replyTo !== undefined && readTag(c.body).kind !== "working"
+          ? [`${String(c.replyTo)} ${readTag(c.body).text}`]
+          : [],
+      ),
+    );
+  }
+
   /** The App's reviews on a PR, as `<event> <body without its tag>`, each with its inline comments. */
   appReviews(number: number): { review: string; comments: string[] }[] {
     return this.subject(number)
@@ -464,6 +498,14 @@ export class FakeGitHub {
   private findComment(id: number): Comment | undefined {
     for (const subject of this.subjects.values()) {
       const found = subject.comments.find((c) => c.id === id);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  private findReviewComment(id: number): Comment | undefined {
+    for (const subject of this.subjects.values()) {
+      const found = subject.reviews.flatMap((r) => r.comments).find((c) => c.id === id);
       if (found) return found;
     }
     return undefined;
@@ -591,6 +633,46 @@ export class FakeGitHub {
       }
       return { status: 200, body: { id: comment.id, body: comment.body } };
     }
+    if ((match = new RegExp(`^${repo}/pulls/comments/(\\d+)$`).exec(path))) {
+      const comment = this.findReviewComment(Number(match[1]));
+      if (!comment) return { status: 404, body: {} };
+      if (method === "DELETE") {
+        for (const subject of this.subjects.values())
+          for (const review of subject.reviews)
+            review.comments = review.comments.filter((c) => c !== comment);
+        this.writes.push(`delete ${String(comment.id)}`);
+        return { status: 204 };
+      }
+      if (method === "PATCH") {
+        comment.body = (body as { body: string }).body;
+        comment.updatedAt = this.now();
+        this.writes.push(`edit ${String(comment.id)}`);
+      }
+      return { status: 200, body: { id: comment.id, body: comment.body } };
+    }
+    if (
+      method === "POST" &&
+      (match = new RegExp(`^${repo}/pulls/(\\d+)/comments/(\\d+)/replies$`).exec(path))
+    ) {
+      if (this.failNewComments) return { status: 500, body: { message: "Boom" } };
+      const to = this.findReviewComment(Number(match[2]));
+      // GitHub replies only to a thread's first comment.
+      if (!to || to.replyTo !== undefined) return { status: 404, body: { message: "Not Found" } };
+      const reply = this.reviewComment(Number(match[1]), viewer, (body as { body: string }).body, {
+        replyTo: to.id,
+      });
+      this.writes.push(`reply ${String(reply.id)}`);
+      return {
+        status: 201,
+        body: {
+          id: reply.id,
+          body: reply.body,
+          user: { login: viewer },
+          created_at: reply.createdAt,
+          in_reply_to_id: to.id,
+        },
+      };
+    }
     if (method === "GET" && (match = new RegExp(`^${repo}/issues/(\\d+)/comments$`).exec(path))) {
       // Oldest first, those updated at or after `since`, one page.
       const since = Date.parse(query.get("since") ?? "") || 0;
@@ -703,7 +785,7 @@ export class FakeGitHub {
       user: { login: c.author },
       created_at: c.createdAt,
       pull_request_review_id: review.id,
-      ...(c.inReplyTo ? { in_reply_to_id: c.inReplyTo } : {}),
+      ...(c.replyTo ? { in_reply_to_id: c.replyTo } : {}),
     });
 
     if ((match = at("/labels/(.+)")) && method === "GET") {
@@ -791,16 +873,6 @@ export class FakeGitHub {
       const comments = (subject?.reviews ?? []).flatMap((r) => r.comments.map((c) => reviewComment(c, r)));
       return { status: 200, body: comments.sort((a, b) => a.id - b.id) };
     }
-    if ((match = at("/pulls/(\\d+)/comments/(\\d+)/replies")) && method === "POST") {
-      const number = Number(match[1]);
-      const reviews = this.subjects.get(number)?.reviews ?? [];
-      const to = reviews.flatMap((r) => r.comments).find((c) => c.id === Number(match?.[2]));
-      if (!to) return { status: 404, body: {} };
-      const reply = this.threadReply(number, to, viewer, (body as { body: string }).body);
-      const review = reviews.find((r) => r.comments.includes(reply));
-      this.writes.push(`reply ${String(reply.id)}`);
-      return { status: 201, body: review ? reviewComment(reply, review) : {} };
-    }
     if ((match = at("/git/refs/heads/(.+)")) && method === "DELETE") {
       if (triage) return triage;
       this.deletedBranches.push(match[1] ?? "");
@@ -837,7 +909,7 @@ export class FakeGitHub {
         .reverse()
         .filter((run) => run.workflow === match?.[1] && Date.parse(run.createdAt) >= since)
         .slice(hidden ? 1 : 0)
-        .map((run) => ({ id: run.id, display_title: run.title }));
+        .map((run) => ({ id: run.id, display_title: this.titleOf(run) }));
       return { status: 200, body: { total_count: workflow_runs.length, workflow_runs } };
     }
     if (method === "GET" && path === "/runs") {
@@ -853,7 +925,7 @@ export class FakeGitHub {
           id: run.id,
           run_attempt: run.attempt,
           path: `.github/workflows/${run.workflow}`,
-          display_title: run.title,
+          display_title: this.titleOf(run),
           status: run.status,
           conclusion: run.conclusion,
         }));
@@ -870,7 +942,7 @@ export class FakeGitHub {
           id: run.id,
           run_attempt: run.attempt,
           path: `.github/workflows/${run.workflow}`,
-          display_title: run.title,
+          display_title: this.titleOf(run),
           status: run.status,
           conclusion: run.conclusion,
           run_started_at: run.startedAt ?? run.createdAt,
@@ -905,6 +977,14 @@ export class FakeGitHub {
       return { status: 202, body: {} };
     }
     return { status: 404, body: { message: `No fake for ${method} actions${path}` } };
+  }
+
+  /** A run's title as one read shows it: its workflow's name while it has `untitledReads` left. */
+  private titleOf(run: WorkflowRun): string {
+    if (!run.untitledReads) return run.title;
+    run.untitledReads--;
+    const yaml = readFileSync(join(WORKFLOWS, run.workflow), "utf8");
+    return /^name: (.+)$/m.exec(yaml)?.[1] ?? run.workflow;
   }
 
   /**
@@ -1026,7 +1106,7 @@ export class FakeGitHub {
           .flatMap((s) => s.reviews)
           .find((r) => r.nodeId === variables.id);
         return {
-          data: { node: review ? { comments: view.page(review.comments, after, view.input) } : null },
+          data: { node: review ? { comments: view.page(review.comments, after, view.reviewComment) } : null },
         };
       }
       case "AsfAddEyes": {
@@ -1096,7 +1176,16 @@ class GraphView {
     editor: { login: (c.editor ?? c.author).replace(/\[bot\]$/, "") },
   });
 
-  review = (r: Review) => ({ ...this.input(r), comments: this.page(r.comments, undefined, this.input) });
+  reviewComment = (c: Comment) => ({
+    ...this.input(c),
+    replyTo: c.replyTo === undefined ? null : { databaseId: c.replyTo },
+  });
+
+  review = (r: Review) => ({
+    ...this.input(r),
+    state: r.state ?? "COMMENTED",
+    comments: this.page(r.comments, undefined, this.reviewComment),
+  });
 
   /** One of the entries a retro reads: a comment, review or review comment. */
   entry = (c: Comment) => ({
@@ -1133,16 +1222,21 @@ class GraphView {
           comments: { totalCount: r.comments.length },
         })),
       ),
-      // One thread per review comment.
+      // One thread per review comment that isn't a reply, with the replies in it.
       reviewThreads: nodes(
-        pr.reviews.flatMap((r) =>
-          r.comments.map((c) => ({
+        pr.reviews
+          .flatMap((r) => r.comments)
+          .filter((c) => c.replyTo === undefined)
+          .map((c) => ({
             path: c.path ?? "",
             line: c.line ?? null,
             isResolved: false,
-            comments: nodes([this.entry(c)]),
+            comments: nodes(
+              [c, ...pr.reviews.flatMap((r) => r.comments).filter((reply) => reply.replyTo === c.id)].map(
+                this.entry,
+              ),
+            ),
           })),
-        ),
       ),
       commits: {
         pageInfo: { hasPreviousPage: pr.commits.length > newest.length },
