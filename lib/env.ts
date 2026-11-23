@@ -1,7 +1,7 @@
 // Reads the job's environment, as the composite action sets it. Only the entry points use this.
 import { appendFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { AgentName } from "./agent.ts";
+import type { AgentName, Effort } from "./agent.ts";
 import { connect, connectAsApp, type Asf, type Permissions } from "./github.ts";
 import type { Run } from "./base.ts";
 import { parseRepo } from "./subject.ts";
@@ -61,14 +61,21 @@ export function canaryPollMs(): number | undefined {
   return value ? Number(value) : undefined;
 }
 
-/** The agent the run uses (ASF_AGENT, Claude by default) and its model. */
-export function readAgent(): { agent: AgentName; model: string } {
+const isEffort = (level: string): level is Effort => ["low", "medium", "high"].includes(level);
+
+/**
+ * The agent the run uses (ASF_AGENT, Claude by default), its model, and its effort (ASF_EFFORT:
+ * medium when it's unset or not one of low, medium and high).
+ */
+export function readAgent(): { agent: AgentName; model: string; effort: Effort } {
   // A workflow passes an unset variable as an empty string.
   const set = (name: string) => (process.env[name] === "" ? undefined : process.env[name]);
+  const level = set("ASF_EFFORT") ?? "medium";
+  const effort = isEffort(level) ? level : "medium";
   const agent = set("ASF_AGENT") ?? "claude";
-  if (agent === "claude") return { agent, model: required("ASF_MODEL") };
+  if (agent === "claude") return { agent, model: required("ASF_MODEL"), effort };
   // auto lets Copilot pick the model.
-  if (agent === "copilot") return { agent, model: set("ASF_COPILOT_MODEL") ?? "auto" };
+  if (agent === "copilot") return { agent, model: set("ASF_COPILOT_MODEL") ?? "auto", effort };
   throw new Error(`ASF_AGENT must be claude or copilot, not '${agent}'.`);
 }
 

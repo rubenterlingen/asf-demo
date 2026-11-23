@@ -1,10 +1,12 @@
 // An ASF job end to end: begin, run and end, as the composite action runs them.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { BOT_ID, BOT_LOGIN } from "./support/fake-github.ts";
 import { World } from "./support/world.ts";
+
+const ROOT = resolve(import.meta.dirname, "..");
 
 let world: World;
 beforeEach(async () => {
@@ -702,9 +704,14 @@ test("implement runs its own prompt on a ticket, with 5 iterations, as a task th
   );
   assert.match(
     prompt,
-    /Human input no run has handled yet:\n\nNone\.\n\nAnswer only the input in this list\. Input newer than this list gets its own answer once this run ends\./,
-    "implement answers only its own input",
+    /\n6\. Reply on the ticket with the PR line alone: `gh issue comment 7 --body "I opened #<number>\."`, or `"I updated #<number>\."`/,
+    "implement's reply is the PR line, and answers no questions",
   );
+  assert.match(
+    prompt,
+    /The input listed above is what this run builds, so the PR handles it: a question in it that the build doesn't answer goes in the PR body\./,
+  );
+  assert.match(prompt, /Input that comes in during the build gets its answer from the comment response/);
   assert.doesNotMatch(prompt, /planned|needs-human/, "implement builds the ticket in whatever state it is");
   assert.doesNotMatch(prompt, /\{\{/);
 });
@@ -753,6 +760,16 @@ test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptib
   assert.match(prompt, /--remove-label agent:plan --add-label planned/);
   assert.match(
     prompt,
+    /`gh issue edit 7 --remove-label agent:implement`, then `gh issue edit 7 --add-label agent:implement`/,
+    "a go hands off as comment response does: adding the label starts implement, even when it was on",
+  );
+  // Step 8 replies by step 6's decision, one case each, in this order.
+  assert.match(
+    prompt,
+    /\n {3}- A go: `gh issue comment 7 --body "I wrote the plan in the ticket body, and I'm starting the implementation\."`\.\n {3}- Unsure: "I wrote the plan in the ticket body\." and one short question, as the `grilling` skill writes one, on whether to build it now: `gh issue comment 7 --body-file <file>`\.\n {3}- Not a go: `gh issue comment 7 --body "I wrote the plan in the ticket body\. Say go when you want me to build it\."`\.\n/,
+  );
+  assert.match(
+    prompt,
     /Human input no run has handled yet:\n\nNone\.\n\nInput newer than this list restarts planning, so answer only the input in this list\./,
     "plan answers only its own input: newer input restarts it",
   );
@@ -798,6 +815,40 @@ test("with ASF_AGENT=copilot a task runs on Copilot CLI, with the same prompt, s
     readFileSync(join(job.home, ".copilot/copilot-instructions.md"), "utf8"),
     /docs\/agents\/issue-tracker\.md/,
   );
+});
+
+test("ASF_EFFORT sets the agent's effort, on Claude Code and on Copilot; medium when it's unset or invalid", async () => {
+  world.gh.addSubject(7, "ticket");
+  const effortOf = async (options: { effort?: string; agent?: "claude" | "copilot" }) => {
+    const log = `${world.dir}/args-${String(options.agent)}-${String(options.effort)}.txt`;
+    const job = world.job({ number: 7, ...options, claude: { argsLog: log } });
+    await job.begin();
+    const run = await job.run();
+    assert.equal(run.code, 0, run.output);
+    return /--effort (\S+)/.exec(readFileSync(log, "utf8"))?.[1];
+  };
+
+  assert.equal(await effortOf({ effort: "high" }), "high");
+  assert.equal(await effortOf({ effort: "low", agent: "copilot" }), "low");
+  assert.equal(await effortOf({}), "medium", "a workflow passes an unset variable as empty");
+  assert.equal(await effortOf({ effort: "max" }), "medium");
+  assert.equal(await effortOf({ effort: "max", agent: "copilot" }), "medium");
+});
+
+test("every task workflow passes vars.ASF_EFFORT to the action", () => {
+  for (const file of readdirSync(join(ROOT, ".github/workflows"))) {
+    const yaml = readFileSync(join(ROOT, ".github/workflows", file), "utf8");
+    if (!yaml.includes("uses: ./runner/action")) continue;
+    assert.match(yaml, /^ +effort: \$\{\{ vars\.ASF_EFFORT \}\}$/m, file);
+  }
+});
+
+test("the action enables corepack after Node's setup and before the agent, for a pnpm or yarn repo", () => {
+  const yaml = readFileSync(join(ROOT, "runner/action/action.yml"), "utf8");
+  const at = (pattern: RegExp) => yaml.search(pattern);
+  const corepack = at(/^ +run: corepack enable$/m);
+  assert.ok(corepack > at(/uses: actions\/setup-node@/), "after Node's setup");
+  assert.ok(corepack < at(/run: exec node "\$GITHUB_WORKSPACE\/runner\/run\.ts"/), "before the agent");
 });
 
 test("a run that succeeds without a reply gets a short one from the cleanup, in the task's words", async () => {

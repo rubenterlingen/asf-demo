@@ -62,4 +62,4 @@ ruben:
   Blue.
 
 asf-demo[bot]:
-  I wrote the plan in the ticket body.
+  I wrote the plan in the ticket body. Say go when you want me to build it.

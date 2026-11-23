@@ -40,7 +40,7 @@ if (minutes > 0) {
   ).unref();
 }
 
-const { agent, model } = readAgent();
+const { agent, model, effort } = readAgent();
 const { result, message } = await runTask({
   agent,
   name: run.task,
@@ -68,6 +68,7 @@ const { result, message } = await runTask({
     ...state.promptArgs,
   },
   model,
+  effort,
   maxIterations: Number(required("ASF_MAX_ITERATIONS")),
   checkout,
   logFile,

@@ -1,0 +1,85 @@
+## ruben adds agent:plan
+
+Ticket #7
+Labels: agent:plan
+
+asf-demo[bot]:
+  Thinking…
+
+## while plan works
+
+Ticket #7
+Labels: agent:plan
+
+asf-demo[bot]:
+  Thinking…
+
+## when the runs are over
+
+Ticket #7
+Labels: agent:plan
+
+asf-demo[bot]:
+  ❓ Which colour should the page be? I recommend blue.
+
+## ruben comments
+
+Ticket #7
+Labels: agent:plan
+
+asf-demo[bot]:
+  ❓ Which colour should the page be? I recommend blue.
+
+ruben:
+  Blue. Looks good, go ahead and build it.
+
+asf-demo[bot]:
+  Thinking…
+
+## while plan works
+
+Ticket #7
+Labels: agent:plan
+
+asf-demo[bot]:
+  ❓ Which colour should the page be? I recommend blue.
+
+ruben:
+  Blue. Looks good, go ahead and build it.
+
+asf-demo[bot]:
+  Thinking…
+
+## while implement works
+
+Ticket #7
+Labels: planned, agent:implement, agent:working
+
+asf-demo[bot]:
+  ❓ Which colour should the page be? I recommend blue.
+
+ruben:
+  Blue. Looks good, go ahead and build it.
+
+asf-demo[bot]:
+  I wrote the plan in the ticket body, and I'm starting the implementation.
+
+asf-demo[bot]:
+  Building…
+
+## when the runs are over
+
+Ticket #7
+Labels: planned, agent:implement
+
+asf-demo[bot]:
+  ❓ Which colour should the page be? I recommend blue.
+
+ruben:
+  Blue. Looks good, go ahead and build it.
+
+asf-demo[bot]:
+  I wrote the plan in the ticket body, and I'm starting the implementation.
+
+asf-demo[bot]:
+  I opened #9.

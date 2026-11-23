@@ -37,6 +37,18 @@ person's comment or task label.
 A retro reads the Sandcastle logs of the runs on a PR from asf-demo's Actions artifacts, with
 the workflow's own token, so it needs no App permission for them.
 
+## Variables
+
+asf-demo's Actions variables choose how every task runs:
+
+- `ASF_AGENT`: `claude` (the default) or `copilot`, the CLI the agent runs on.
+- `ASF_COPILOT_MODEL`: the Copilot model; unset means `auto`, Copilot's own pick.
+- `ASF_EFFORT`: how hard the agent thinks, on either CLI: `low`, `medium` or `high`. Unset,
+  empty or anything else means `medium`.
+
+The runner enables corepack, so a target repo whose `package.json` names its `packageManager`
+(pnpm, yarn) has it on PATH; the agent installs the dependencies itself.
+
 ## Routing
 
 The webhook receiver (`web/`, on Vercel) answers GitHub at once, then routes the event in
