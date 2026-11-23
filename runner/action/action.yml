@@ -109,8 +109,8 @@ runs:
       with:
         node-version: 22
 
-    # A target repo whose package.json names its packageManager (pnpm, yarn) gets it on PATH; the
-    # agent installs the dependencies itself.
+    # A target repo whose package.json names its packageManager (pnpm, yarn) gets it on PATH, for
+    # its asf:setup script, which Begin runs (lib/setup.ts), and for the agent.
     - name: Enable corepack
       shell: bash
       run: corepack enable

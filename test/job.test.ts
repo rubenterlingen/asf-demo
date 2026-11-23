@@ -1,6 +1,6 @@
 // An ASF job end to end: begin, run and end, as the composite action runs them.
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { readTag } from "../lib/reply.ts";
@@ -1239,12 +1239,131 @@ test("every task workflow passes vars.ASF_EFFORT to the action", () => {
   }
 });
 
-test("the action enables corepack after Node's setup and before the agent, for a pnpm or yarn repo", () => {
+/** A target repo package.json with `asf:setup` as `setup`, and `packageManager` when given. */
+const packageJson = (setup: string | undefined, packageManager?: string) =>
+  JSON.stringify({
+    name: "portfolio",
+    ...(packageManager ? { packageManager } : {}),
+    scripts: { test: "true", ...(setup === undefined ? {} : { "asf:setup": setup }) },
+  });
+
+test("begin runs the target's asf:setup in its checkout before the agent, with the run's environment minus ASF's secrets", async () => {
+  world.gh.addSubject(7, "ticket");
+  const dump = join(world.dir, "setup-env.json");
+  world.commitToMain({
+    "package.json": packageJson(
+      `node -e "console.log('Installing the browsers.'); require('fs').writeFileSync(process.argv[1], JSON.stringify({ cwd: process.cwd(), env: process.env }))" ${dump}`,
+      "npm@10.9.2",
+    ),
+  });
+  const job = world.job({
+    number: 7,
+    claude: { read: { file: dump, out: join(world.dir, "agent-saw.json") } },
+  });
+
+  const { begin, run } = await job.all();
+
+  assert.equal(begin.code, 0, begin.output);
+  assert.equal(run.code, 0, run.output);
+  assert.match(begin.output, /Installing the browsers\./, "its output is in the job's log");
+  assert.match(job.uploadedLog() ?? "", /^\S+Z Installing the browsers\.$/m, "and in the run log");
+  assert.ok(existsSync(join(world.dir, "agent-saw.json")), "the agent started after it");
+  const { cwd, env } = JSON.parse(readFileSync(dump, "utf8")) as { cwd: string; env: Record<string, string> };
+  assert.equal(cwd, job.checkout);
+  assert.equal(env.HOME, job.home);
+  assert.equal(env.ASF_REPO, undefined);
+  for (const name of [
+    "ASF_APP_PRIVATE_KEY",
+    "ASF_APP_CLIENT_ID",
+    "ASF_ACTIONS_TOKEN",
+    "JIRA_API_TOKEN",
+    "JIRA_EMAIL",
+    "KV_REST_API_URL",
+    "KV_REST_API_TOKEN",
+    "GH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "COPILOT_GITHUB_TOKEN",
+    "GITHUB_ENV",
+  ]) {
+    assert.equal(env[name], undefined, `${name} stays out of the setup`);
+  }
+  assert.ok(env.PATH?.includes(world.bin), "the run's PATH");
+});
+
+test("asf:setup runs with the package manager the repo names", async () => {
+  const calls = join(world.dir, "calls.txt");
+  for (const manager of ["pnpm", "yarn"]) {
+    writeFileSync(join(world.bin, manager), `#!/bin/sh\necho "${manager} $*" >> ${calls}\n`);
+    chmodSync(join(world.bin, manager), 0o755);
+  }
+  const cases = [
+    ["pnpm@9.15.0+sha512.abc", "pnpm run asf:setup"],
+    ["yarn@4.5.0", "yarn run asf:setup"],
+  ];
+  for (const [i, [packageManager]] of cases.entries()) {
+    world.gh.addSubject(7 + i, "ticket");
+    world.commitToMain({ "package.json": packageJson("false", packageManager) });
+    const begin = await world.job({ number: 7 + i }).begin();
+    assert.equal(begin.code, 0, begin.output);
+  }
+
+  assert.deepEqual(
+    readFileSync(calls, "utf8").trim().split("\n"),
+    cases.map(([, call]) => call),
+  );
+});
+
+test("a failing asf:setup fails the run before the agent, with its output in the run log", async () => {
+  world.gh.addSubject(7, "ticket");
+  world.commitToMain({
+    "package.json": packageJson(`node -e "console.error('No Playwright browser.'); process.exit(4)"`),
+  });
+  const log = join(world.dir, "prompts.txt");
+  const job = world.job({ number: 7, claude: { promptLog: log } });
+
+  const { begin, run, end } = await job.all();
+
+  assert.equal(begin.code, 1);
+  assert.match(begin.output, /asf:setup failed with exit code [1-9]/);
+  assert.equal(run.output, "skipped");
+  assert.equal(existsSync(log), false, "the agent never started");
+  assert.equal(end.code, 0, end.output);
+  assert.match(job.uploadedLog() ?? "", /No Playwright browser\./);
+  assert.deepEqual(world.gh.replies(7), ["I couldn't finish implementing this. Reply to try again."]);
+  assert.deepEqual(world.gh.working(7), []);
+});
+
+test("asf:setup with a package manager corepack doesn't bring fails the run before the agent", async () => {
+  world.gh.addSubject(7, "ticket");
+  world.commitToMain({ "package.json": packageJson("true", "bun@1.1.0") });
+
+  const { begin } = await world.job({ number: 7 }).all();
+
+  assert.equal(begin.code, 1);
+  assert.match(begin.output, /packageManager is bun@1\.1\.0: asf:setup runs with npm, pnpm or yarn\./);
+  assert.deepEqual(world.gh.replies(7), ["I couldn't finish implementing this. Reply to try again."]);
+});
+
+test("a target without asf:setup, or without a package.json, skips it", async () => {
+  world.gh.addSubject(7, "ticket");
+  world.gh.addSubject(8, "ticket");
+
+  const without = await world.job({ number: 7 }).begin();
+  world.commitToMain({ "package.json": packageJson(undefined) });
+  const none = await world.job({ number: 8 }).begin();
+
+  for (const begin of [without, none]) {
+    assert.equal(begin.code, 0, begin.output);
+    assert.match(begin.output, /No asf:setup in the target's package\.json: skipped\./);
+  }
+});
+
+test("the action enables corepack after Node's setup and before Begin, which runs asf:setup, for a pnpm or yarn repo", () => {
   const yaml = readFileSync(join(ROOT, "runner/action/action.yml"), "utf8");
   const at = (pattern: RegExp) => yaml.search(pattern);
   const corepack = at(/^ +run: corepack enable$/m);
   assert.ok(corepack > at(/uses: actions\/setup-node@/), "after Node's setup");
-  assert.ok(corepack < at(/run: exec node "\$GITHUB_WORKSPACE\/runner\/run\.ts"/), "before the agent");
+  assert.ok(corepack < at(/run: node "\$GITHUB_WORKSPACE\/runner\/bin\/begin\.ts"/), "before Begin");
 });
 
 test("a run that succeeds without a reply gets a short one from the cleanup, in the task's words, where its reply is optional", async () => {

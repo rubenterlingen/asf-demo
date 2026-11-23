@@ -12,13 +12,14 @@ import {
 } from "../../lib/env.ts";
 import { begin } from "../../lib/base.ts";
 import { prepareRun } from "../../lib/prepare.ts";
+import { runSetup } from "../../lib/setup.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
 import { describeSubject, repoPath } from "../../lib/subject.ts";
 import { agentTokenOf } from "../../lib/tasks.ts";
 import { prepare } from "../../lib/workspace.ts";
 
 const run = readRun();
-const { checkout, stateFile, inputs } = stepFiles();
+const { checkout, stateFile, inputs, logFile } = stepFiles();
 // Begin and End work with the App's full token; the agent gets its task's own, for its gh calls
 // and, through prepare(), for git.
 const { gh, token, login } = await connectFromEnv(run);
@@ -44,4 +45,6 @@ const { branch } = await prepare({
 const asf = connectAsf();
 await begin(run, tracker, view, stateFile, asf, branch);
 await prepareRun(run, { gh, trackers, asf, dir: inputs, view }, stateFile);
+// Last, once the state is written: a setup that fails ends the run, and its end replies.
+await runSetup(checkout, logFile, process.env);
 console.log(`${run.task} on ${describeSubject(run.subject)}, branch ${branch}.`);
