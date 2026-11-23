@@ -4,9 +4,9 @@ Human input no run has handled yet:
 
 {{CHANGES}}
 
-Answer only the input in this list. Input newer than this list gets its own answer once this run ends.
+Input that comes in during the build gets its answer from the comment response after this run.
 
-Your reply ends the run: post it after every other change, and end it with `{{REPLY_TAG}}`. It's required, because it tells the humans the run is over. The run's one reply is step 6's.
+Your reply ends the run: post it after every other change, and end it with `{{REPLY_TAG}}`. It's required, because it tells the humans the run is over. The run's one reply is step 6's PR line, and only that line.
 
 1. Read the ticket: `gh issue view {{NUMBER}} --json title,body,labels,comments`.
 2. Look for an open PR from this branch: `gh pr list --head agent/{{NUMBER}} --state open --json number,url`. With one, read its comments and reviews: `gh pr view <number> --comments` and `gh api repos/{{REPO}}/pulls/<number>/comments`. Every piece of human input there that no later commit or reply has dealt with is part of what you build, beside the plan.
@@ -15,5 +15,5 @@ Your reply ends the run: post it after every other change, and end it with `{{RE
 5. Write the PR body with the `pr` skill. Its first line is `Closes #{{NUMBER}}`, and any workflow YAML from step 4 goes under a "Workflow changes" heading.
    - With an open PR from step 2: `gh pr edit <number> --body-file <file>`.
    - Otherwise: `gh pr create --head agent/{{NUMBER}} --title "<the ticket's title>" --body-file <file> --label agent --label agent:review`. `agent:review` starts the PR's review.
-6. Reply on the ticket with one line naming the PR: `gh issue comment {{NUMBER}} --body "I opened #<number>."`, or `"I updated #<number>."` for the PR from step 2.
+6. Reply on the ticket with the PR line alone: `gh issue comment {{NUMBER}} --body "I opened #<number>."`, or `"I updated #<number>."` for the PR from step 2.
 7. Print <promise>COMPLETE</promise> on a line of its own.

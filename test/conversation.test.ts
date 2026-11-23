@@ -49,9 +49,31 @@ test("a plan round: a question, an answer, the plan", async () => {
   await talk.label("ruben", "agent:plan");
   await talk.settle({ plan: [{ reply: QUESTION }] });
   await talk.comment("ruben", "Blue.");
-  await talk.settle({ plan: [{ reply: "I wrote the plan in the ticket body." }] });
+  await talk.settle({
+    plan: [{ reply: "I wrote the plan in the ticket body. Say go when you want me to build it." }],
+  });
 
   matchSnapshot("plan-round", talk.timeline);
+});
+
+test("an answer that says go: plan writes the plan and hands the ticket to implement", async () => {
+  const talk = ticket();
+
+  await talk.label("ruben", "agent:plan");
+  await talk.settle({ plan: [{ reply: QUESTION }] });
+  await talk.comment("ruben", "Blue. Looks good, go ahead and build it.");
+  await talk.settle({
+    plan: [
+      {
+        reply: "I wrote the plan in the ticket body, and I'm starting the implementation.",
+        unlabels: ["agent:plan"],
+        labels: ["planned", "agent:implement"],
+      },
+    ],
+    implement: [{ reply: "I opened #9." }],
+  });
+
+  matchSnapshot("plan-go", talk.timeline);
 });
 
 test("triage on a ticket hands it to plan", async () => {
