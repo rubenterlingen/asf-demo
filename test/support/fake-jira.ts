@@ -19,8 +19,6 @@ export type JiraUser = {
   accountId: string;
   displayName: string;
   accountType: "atlassian" | "app" | "customer";
-  /** Whether the permission scheme gives them Edit issues on the project's tickets. */
-  editIssues: boolean;
   groups: string[];
 };
 
@@ -59,8 +57,6 @@ export type JiraIssue = {
 export class FakeJira {
   readonly issues = new Map<string, JiraIssue>();
   readonly users = new Map<string, JiraUser>();
-  /** The project's roles: their names, and the account IDs and groups in each. */
-  readonly roles = new Map<string, { id: number; users: string[]; groups: string[] }>();
   /** The writes made, in order, as `<what> <key>`. */
   readonly writes: string[] = [];
   /** Every call, as `<method> <path>`. */
@@ -76,7 +72,7 @@ export class FakeJira {
   });
 
   constructor() {
-    this.addUser({ accountId: SERVICE_ID, displayName: "ASF", accountType: "app", editIssues: true });
+    this.addUser({ accountId: SERVICE_ID, displayName: "ASF", accountType: "app" });
     this.addUser({ accountId: "ruben-id", displayName: "Ruben Terlingen" });
   }
 
@@ -97,7 +93,7 @@ export class FakeJira {
   }
 
   addUser(user: Partial<JiraUser> & { accountId: string; displayName: string }): JiraUser {
-    const full: JiraUser = { accountType: "atlassian", editIssues: true, groups: [], ...user };
+    const full: JiraUser = { accountType: "atlassian", groups: [], ...user };
     this.users.set(user.accountId, full);
     return full;
   }
@@ -266,13 +262,9 @@ export class FakeJira {
     const notFound = { status: 404, body: { errorMessages: ["Issue does not exist"] } };
     if (method === "GET" && path === "/myself") return { status: 200, body: this.userOf(caller) };
 
-    if (method === "GET" && path === "/user/permission/search") {
-      const id = query.get("accountId") ?? "";
-      const user = this.users.get(id);
-      const key = query.get("issueKey") ?? "";
-      if (!this.issues.has(key) || query.get("permissions") !== "EDIT_ISSUES") return notFound;
-      return { status: 200, body: user?.editIssues ? [this.userOf(id)] : [] };
-    }
+    // As for a service account that is only a project Member: the factory never needs these.
+    if (method === "GET" && (path === "/user/permission/search" || path.includes("/role")))
+      return { status: 403, body: { errorMessages: [], errors: {} } };
     if (method === "GET" && path === "/user") {
       const id = query.get("accountId") ?? "";
       const user = this.users.get(id);
@@ -282,37 +274,6 @@ export class FakeJira {
         body: {
           ...this.userOf(id),
           groups: { items: user.groups.map((name) => ({ name, groupId: `g-${name}` })) },
-        },
-      };
-    }
-    if (method === "GET" && (match = /^\/project\/([A-Z]+)\/role$/.exec(path))) {
-      const project = match[1] ?? "";
-      return {
-        status: 200,
-        body: Object.fromEntries(
-          [...this.roles].map(([name, role]) => [
-            name,
-            `${this.url}/rest/api/3/project/${project}/role/${String(role.id)}`,
-          ]),
-        ),
-      };
-    }
-    if (method === "GET" && (match = /^\/project\/[A-Z]+\/role\/(\d+)$/.exec(path))) {
-      const role = [...this.roles.values()].find((r) => String(r.id) === match?.[1]);
-      if (!role) return { status: 404 };
-      return {
-        status: 200,
-        body: {
-          actors: [
-            ...role.users.map((accountId) => ({
-              type: "atlassian-user-role-actor",
-              actorUser: { accountId },
-            })),
-            ...role.groups.map((name) => ({
-              type: "atlassian-group-role-actor",
-              actorGroup: { name, groupId: `g-${name}` },
-            })),
-          ],
         },
       };
     }

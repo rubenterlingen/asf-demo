@@ -20,11 +20,6 @@ export type JiraConfig = {
   site: string;
   /** The project's key, as `POR`: its tickets' keys start with it. */
   project: string;
-  /**
-   * Who may direct the factory, when it isn't everyone with Edit issues on the ticket: the people
-   * in this project role, as `Members`, such as for a scheme that grants Edit issues to anyone.
-   */
-  role?: string;
   /** The issue type a ticket the factory files gets; `Task` by default. */
   issueType?: string;
 };
@@ -232,56 +227,20 @@ export function connectJira(config: JiraConfig, credentials: JiraCredentials): J
     return { body: body as Issue, date };
   }
 
-  /** Who may direct, by account ID: a person, never an app or a customer, with Edit issues on the ticket, or in the configured role. */
-  const directs = new Map<string, Promise<boolean>>();
-  const mayDirect = (ticket: TicketRef, actor: string): Promise<boolean> => {
-    const id = `${ticket.key} ${actor}`;
-    let allowed = directs.get(id);
-    if (!allowed) {
-      allowed = (config.role ? inRole(actor) : mayEdit(keyOf(ticket), actor)).catch((error: unknown) => {
-        directs.delete(id);
-        throw error;
-      });
-      directs.set(id, allowed);
-    }
-    return allowed;
+  /**
+   * Who may direct: a person (an `atlassian` account, never an `app` or a `customer`) who wrote on
+   * the ticket. Jira lets only those with access to the project write there, so the project's own
+   * permissions are the gate (README, "Jira"). The accounts come from what `read` saw: the ticket's
+   * reporter, its comments' authors and its changelog's.
+   */
+  const people = new Map<string, boolean>();
+  const see = (user: User | null | undefined) => {
+    if (user) people.set(user.accountId, user.accountType === "atlassian");
   };
-  async function mayEdit(key: string, actor: string): Promise<boolean> {
-    const query = `accountId=${encodeURIComponent(actor)}&permissions=EDIT_ISSUES&issueKey=${key}`;
-    const users = await call<User[]>("GET", `/user/permission/search?${query}`);
-    return users.some((user) => user.accountId === actor && user.accountType === "atlassian");
-  }
-  let roleActors: Promise<{ users: Set<string>; groups: Set<string> }> | undefined;
-  async function inRole(actor: string): Promise<boolean> {
-    roleActors ??= (async () => {
-      const roles = await call<Record<string, string>>("GET", `/project/${config.project}/role`);
-      const url = Object.entries(roles).find(([name]) => name === config.role)?.[1];
-      const roleId = url && /\/(\d+)$/.exec(url)?.[1];
-      if (!roleId) throw new Error(`Jira project ${config.project} has no role '${config.role ?? ""}'.`);
-      type Actor = { actorUser?: { accountId: string }; actorGroup?: { groupId?: string; name?: string } };
-      const role = await call<{ actors?: Actor[] }>("GET", `/project/${config.project}/role/${roleId}`);
-      const actors = role.actors ?? [];
-      return {
-        users: new Set(actors.flatMap((a) => (a.actorUser ? [a.actorUser.accountId] : []))),
-        groups: new Set(
-          actors.flatMap((a) => [a.actorGroup?.groupId, a.actorGroup?.name].filter((g) => g !== undefined)),
-        ),
-      };
-    })();
-    const { users, groups } = await roleActors;
-    type Groups = { groups?: { items?: { groupId?: string; name?: string }[] } };
-    const user = await call<User & Groups>(
-      "GET",
-      `/user?accountId=${encodeURIComponent(actor)}&expand=groups`,
-    );
-    if (user.accountType !== "atlassian") return false;
-    return (
-      users.has(actor) ||
-      (user.groups?.items ?? []).some((g) =>
-        [g.groupId, g.name].some((name) => name !== undefined && groups.has(name)),
-      )
-    );
-  }
+  const mayDirect = async (ticket: TicketRef, actor: string): Promise<boolean> => {
+    if (!people.has(actor)) await tracker.read(ticket);
+    return people.get(actor) === true;
+  };
 
   /** A comment's body as the factory reads it: Markdown, and its tag back at its end. */
   const bodyOf = (comment: JiraComment, tagged: Map<string, string>): string => {
@@ -328,9 +287,13 @@ export function connectJira(config: JiraConfig, credentials: JiraCredentials): J
       const list = await comments(key);
       const tagged = await tags(list);
       const own = await accountId();
-      const edit = lastEdit(await changelog(key));
-      const direct = (user: User | null | undefined) =>
-        user && user.accountId !== own ? mayDirect(ticket, user.accountId) : Promise.resolve(false);
+      const history = await changelog(key);
+      const edit = lastEdit(history);
+      for (const user of [found.fields.reporter, found.fields.creator, ...list.map((c) => c.author)])
+        see(user);
+      for (const change of history) see(change.author);
+      const direct = (user: User | null | undefined): boolean =>
+        !!user && user.accountId !== own && user.accountType === "atlassian";
 
       const inputs: Input[] = [];
       const replies: Reply[] = [];
@@ -339,7 +302,7 @@ export function connectJira(config: JiraConfig, credentials: JiraCredentials): J
           kind: "ticket body",
           author: nameOf(found.fields.reporter ?? found.fields.creator),
           byApp: (found.fields.creator ?? found.fields.reporter)?.accountId === own,
-          mayDirect: await direct(found.fields.reporter),
+          mayDirect: direct(found.fields.reporter),
           createdAt: isoTime(found.fields.created),
           url: browse(found.key),
           body: adfToMarkdown(found.fields.description),
@@ -348,7 +311,7 @@ export function connectJira(config: JiraConfig, credentials: JiraCredentials): J
       ];
       for (const comment of list) {
         const byApp = comment.author?.accountId === own;
-        const allowed = await direct(comment.author);
+        const allowed = direct(comment.author);
         const body = bodyOf(comment, tagged);
         const url = commentUrl(found.key, comment.id);
         const createdAt = isoTime(comment.created);
@@ -383,7 +346,7 @@ export function connectJira(config: JiraConfig, credentials: JiraCredentials): J
             nodeId: found.id,
             url: browse(found.key),
             editedAt: edit ? isoTime(edit.created) : null,
-            humanEdit: await direct(edit?.author),
+            humanEdit: direct(edit?.author),
           },
           comments: inputs,
           reviews: [],
@@ -452,8 +415,9 @@ export function connectJira(config: JiraConfig, credentials: JiraCredentials): J
       const own = await accountId();
       const history = await changelog(key);
       // Jira has no author association: a person who may direct counts as the repo's member.
+      // eslint-disable-next-line @typescript-eslint/require-await -- the callers await it
       const association = async (user: User | null | undefined) =>
-        user && user.accountId !== own && (await mayDirect(ticket, user.accountId)) ? "MEMBER" : "NONE";
+        user && user.accountId !== own && user.accountType === "atlassian" ? "MEMBER" : "NONE";
       const entries: Entry[] = [];
       for (const comment of list) {
         entries.push({
