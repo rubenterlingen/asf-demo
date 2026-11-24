@@ -1,6 +1,6 @@
 # Decision: the ASF tool set (#79) and the orchestrator's open questions (2026-11-24)
 
-Grilled with Ruben on 2026-11-24. Not yet written into asf-demo #79's body: do that first, then build #103, then #79 (here, Opus subagent).
+Grilled with Ruben on 2026-11-24. Written into asf-demo #79's body (2026-11-24); glossary terms go in #79's PR.
 
 ## Order
 #103 (review checks a suggested fix holds) → #79 (tool set) → #80 (orchestrator). The orchestrator and the sandbox (#74) arrive together: the orchestrator never runs target code, so any commit is a worker's, in a sandbox.
