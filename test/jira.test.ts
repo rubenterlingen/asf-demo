@@ -320,7 +320,15 @@ test("implement on a Jira ticket opens its PR with the key at the title's start,
   const pr = [...world.gh.subjects.values()].find((s) => s.kind === "pr");
   assert.ok(pr);
   assert.deepEqual([pr.headRef, pr.title, pr.body], ["agent/POR-1", "POR-1 Add a page", "A page."]);
-  assert.deepEqual(world.jira.replies(KEY), [`I opened #${String(pr.number)}.`]);
+  const n = String(pr.number);
+  const [reply] = world.jira.replies(KEY);
+  assert.match(
+    reply ?? "",
+    new RegExp(
+      `^I opened \\[rubenterlingen/portfolio#${n}\\]\\([^)]+/rubenterlingen/portfolio/pull/${n}\\)\\.$`,
+    ),
+    "on Jira, #N is no link: the PR line links to the PR",
+  );
 });
 
 test("review reads the Jira ticket a PR names by its title's key, with its plan", async () => {

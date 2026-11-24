@@ -77,6 +77,29 @@ test("a ticket run works on agent/<n>, and ends with the agent's reply", async (
   );
 });
 
+test("implement that opens a PR without its code review's result in .asf/review.md fails, and opens nothing", async () => {
+  world.gh.addSubject(7, "ticket");
+  world.gh.comment(7, "ruben", "Please add a page.");
+  const job = world.job({
+    number: 7,
+    claude: {
+      commit: { file: "page.md", content: "A page" },
+      pr: "Add a page\n\nCloses #7\n\nA page.\n",
+      codeReview: null,
+    },
+  });
+
+  const { end } = await job.all();
+
+  assert.notEqual(end.code, 0);
+  assert.match(end.output, /implement wrote no code review in \.asf\/review\.md/);
+  assert.equal(
+    [...world.gh.subjects.values()].some((s) => s.kind === "pr"),
+    false,
+    "a skipped review opens no PR",
+  );
+});
+
 test("the end pushes the run's own branch only, and only the new commits of a run that succeeded", async () => {
   world.gh.addSubject(7, "ticket");
   world.gh.comment(7, "ruben", "Please plan a page.");

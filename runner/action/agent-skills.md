@@ -10,7 +10,7 @@ Your replies, label changes, the ticket's new body and a retro's tickets go in y
 - Label changes: `.asf/labels`, one per line, made in order: `add <label>` or `remove <label>`, then ` on <key>`, its number or key, for a ticket or PR other than this run's.
 - The ticket's new body, in full: `.asf/body.md`.
 - A retro's tickets: `.asf/tickets/target/<n>.md` and `.asf/tickets/factory/<n>.md`, as its task says.
-- A PR: `.asf/pr.md`, as your task says.
+- A PR: `.asf/pr.md`, and the code review's result before it, `.asf/review.md`, as your task says.
 
 A file the run can't read fails the run, and nothing in the outbox is posted.
 Your task's reply and `<promise>COMPLETE</promise>` say the task is done. When you can't do it, as when a read you need is refused, end the run with neither: say why in your last message, and stop. The run then fails, and the factory tells the humans it couldn't finish.

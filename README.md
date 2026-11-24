@@ -42,7 +42,9 @@ review is the agent's only own write. Why:
 The agent commits; the run's end pushes the run's branch alone, when it has new commits, after a
 run that succeeded. For implement and a retro, the agent writes the PR's title and body to
 `.asf/pr.md`, and the end opens the PR with `agent` and `agent:review`, or puts the body on the
-open one; for implement, it then replies "I opened #N." or "I updated #N.". Why:
+open one; for implement, it then replies "I opened #N." or "I updated #N." (on a Jira ticket, a
+link to the PR). Implement also writes its code review's result to `.asf/review.md` (`mustReview`
+in `lib/tasks.ts`): a PR without it fails the run, and the result goes in the run's log. Why:
 [`docs/adr/0001-the-agent-gets-a-narrow-token.md`](docs/adr/0001-the-agent-gets-a-narrow-token.md).
 
 In asf-demo, Issues: write also files the retro tickets: a retro's begin reads the open ones with

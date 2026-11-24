@@ -13,6 +13,8 @@ export type Scenario = {
   strayCommit?: { branch: string; file: string };
   /** Write this as `.asf/pr.md`, the PR's title and body. */
   pr?: string;
+  /** Write this as `.asf/review.md`, the code review's result; with a PR, "No findings." unless null. */
+  codeReview?: string | null;
   /** Emit the completion signal (default true). */
   complete?: boolean;
   /** Write this file once started, then hang until killed. */
@@ -107,6 +109,12 @@ if (scenario.pr !== undefined) {
   mkdirSync(".asf", { recursive: true });
   writeFileSync(".asf/pr.md", scenario.pr);
   say("Wrote the PR.");
+}
+const codeReview =
+  scenario.codeReview === undefined && scenario.pr !== undefined ? "No findings." : scenario.codeReview;
+if (typeof codeReview === "string") {
+  mkdirSync(".asf", { recursive: true });
+  writeFileSync(".asf/review.md", codeReview);
 }
 
 /** Writes `content` to `path` in the outbox, `.asf/`. */

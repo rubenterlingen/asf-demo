@@ -34,6 +34,8 @@ export type Outbox = {
   labels: { action: "add" | "remove"; label: string; key?: string }[];
   /** The ticket's new body, in full. */
   body?: string;
+  /** The code review's result, from `.asf/review.md`: each finding and its fix, or none. */
+  review?: string;
 };
 
 /** A reply's file name in `.asf/replies/`: its number, and the review thread it goes in. */
@@ -124,6 +126,12 @@ export async function readOutbox(checkout: string): Promise<Outbox> {
 
   const pr = await readPrFile(checkout);
   if (pr) outbox.pr = pr;
+
+  const reviewFile = join(dir, "review.md");
+  if (existsSync(reviewFile)) {
+    const review = (await readFile(reviewFile, "utf8")).trim();
+    if (review) outbox.review = review;
+  }
 
   // Every placeholder names a ticket of the outbox, so nothing is filed for a run that fails here.
   const texts = [
