@@ -41,7 +41,7 @@ import {
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
 import { postOutbox, readOutbox, type TrackerOf } from "./outbox.ts";
 import type { SubjectView, TicketTracker } from "./tracker.ts";
-import { namingTicket, type Trackers } from "./trackers.ts";
+import { namingTicket, trackerConfigOf, type Trackers } from "./trackers.ts";
 import { pushBranch, type Push } from "./workspace.ts";
 import {
   afterCloseOf,
@@ -50,6 +50,7 @@ import {
   isTask,
   labelsUnlessOf,
   mustReply,
+  mustReview,
   prOf,
   repliesFirst,
   showsConversation,
@@ -195,6 +196,16 @@ export type EndOptions = {
 };
 
 /**
+ * The run's PR as its ticket's tracker shows it: `#9` on GitHub, which links it there; on Jira,
+ * where `#9` is plain text, a link to the PR.
+ */
+function prReference(run: Run, options: EndOptions, number: number): string {
+  if (trackerConfigOf(run.subject).kind !== "jira") return `#${String(number)}`;
+  const path = `${repoPath(run.subject.repo)}#${String(number)}`;
+  return `[${path}](${options.workspace.serverUrl}/${repoPath(run.subject.repo)}/pull/${String(number)})`;
+}
+
+/**
  * Delivers a successful run's work, which the agent committed but can't push: pushes the run's
  * branch when it has new commits, then, for a task with a PR, opens it from `.asf/pr.md` or
  * edits the open one's body, and with the task's reply says which.
@@ -214,7 +225,7 @@ async function deliver(
   let reply: string;
   if (open) {
     if (file) await gh.editPullBody({ repo, number: open.number }, file.body);
-    reply = `I updated #${String(open.number)}.`;
+    reply = `I updated ${prReference(run, options, open.number)}.`;
   } else {
     if (!file) throw new Error(`${run.task} pushed ${state.branch}, but left no .asf/pr.md for its PR.`);
     const head = state.branch;
@@ -222,7 +233,7 @@ async function deliver(
     const pull = state.kind === "ticket" ? namingTicket(file, run.subject) : file;
     const number = await gh.openPull(repo, { ...pull, head, base: await gh.defaultBranch(repo) });
     for (const label of ["agent", "agent:review"]) await gh.addLabel({ repo, number }, label);
-    reply = `I opened #${String(number)}.`;
+    reply = `I opened ${prReference(run, options, number)}.`;
   }
   if (pr.reply) {
     await options.trackers
@@ -265,6 +276,11 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
     if (result === "success" && mustReply(run.task) && outbox.replies.length === 0) {
       throw new Error(`${run.task} wrote no reply in .asf/replies, which its prompt asks for.`);
     }
+    // A PR whose code review left no result is work nobody checked: the review task finds it later.
+    if (result === "success" && mustReview(run.task) && outbox.pr && !outbox.review) {
+      throw new Error(`${run.task} wrote no code review in .asf/review.md, which its prompt asks for.`);
+    }
+    if (outbox.review) console.log(`The code review before the PR:\n${outbox.review}`);
     return postOutbox(outbox, {
       trackers,
       gh,

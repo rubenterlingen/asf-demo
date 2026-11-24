@@ -28,6 +28,8 @@ export type TaskInfo = {
    * Implement's reply is optional, as End posts its PR line, and review posts its own review.
    */
   mustReply?: true;
+  /** A PR it writes needs the code review's result in `.asf/review.md`; without it the run fails. */
+  mustReview?: true;
   /**
    * Triage: End posts its reply before its labels, as a label starts the next task. Every other
    * task's reply ends its run, after its other changes.
@@ -94,6 +96,7 @@ export const TASKS = {
     working: "Building…",
     agentToken: READS,
     pr: { reply: true },
+    mustReview: true,
   },
   "comment-response": {
     interruptible: true,
@@ -182,6 +185,9 @@ export const labelsUnlessOf = (task: string): readonly string[] => info(task).la
 
 /** Whether a task's prompt asks for a reply in the outbox, without which its run fails. */
 export const mustReply = (task: string): boolean => info(task).mustReply ?? false;
+
+/** Whether a PR the task writes needs the code review's result in the outbox. */
+export const mustReview = (task: string): boolean => info(task).mustReview ?? false;
 
 /** Whether End posts a task's replies before its other changes. */
 export const repliesFirst = (task: string): boolean => info(task).repliesFirst ?? false;
