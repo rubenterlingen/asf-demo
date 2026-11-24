@@ -22,3 +22,4 @@ Token use, agreed with Ruben on 2026-11-23 (supersedes the above where they diff
 - Agent worktrees: the session's cwd may not be a repo, so create the worktree by hand (`git worktree add`) and point the subagent at it.
 - Learned on 2026-11-23: don't comment from Ruben's account on a ticket or PR with the `agent` label unless a factory run is wanted: the comment starts a comment response. Put decisions in the ticket body or the PR instead.
 - Setup steps for Ruben (Jira, secrets): written out in chat after the PR merges, not a /wizard (Ruben, 2026-11-23).
+- Implementation happens in this session (Opus subagents), not through ASF's own implement runs (Ruben, 2026-11-24).
