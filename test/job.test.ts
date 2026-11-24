@@ -1728,6 +1728,21 @@ test("review's spec is the plan with the PR's later instructions over it, and an
   );
 });
 
+test("a review suggests a fix only once it checked the fix holds, against a source the finding names", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
+  const log = `${world.dir}/prompts.txt`;
+
+  await world.job({ number: 8, workflow: "review", claude: { promptLog: log, complete: false } }).all();
+
+  const prompt = readFileSync(log, "utf8");
+  assert.match(
+    prompt,
+    /A finding suggests a fix only when you've checked that it holds: against the repo's own code and docs, or a primary source for a platform rule, such as WAI-ARIA for accessibility\. It names what you checked it against\./,
+  );
+  assert.match(prompt, /When you couldn't check a fix, the finding says so, and names only the problem\./);
+});
+
 test("a review the App posts is the run's reply, but answers no input: a comment response still sees it", async () => {
   world.branch("agent/7");
   world.gh.addSubject(8, "pr", "agent/7");
