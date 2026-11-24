@@ -44,4 +44,5 @@ Memory of the chief-of-staff session for ASF (`rubenterlingen/asf-demo`). Every 
 ## Retros
 - [retro-2026-11-20-skills-install](retro-2026-11-20-skills-install.md): the skills install subagent.
 - [research-orchestrator-hosting](research-orchestrator-hosting.md): host and sandbox options for #80 (2026-11-24).
+- [research-test-audit-2026-11-24](research-test-audit-2026-11-24.md): test/ audit for cuts (~610 lines now, ~3.2k goes with router/outbox).
 - [decision-tool-set](decision-tool-set.md): ASF tool set (#79) design and security rules; orchestrator open questions (2026-11-24).
