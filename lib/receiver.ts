@@ -115,10 +115,14 @@ export async function receive(request: Request, config: ReceiverConfig): Promise
  */
 export async function receiveJira(request: Request, config: ReceiverConfig): Promise<Delivery> {
   const body = await request.text();
-  if (
-    !config.jiraSecret ||
-    !signatureMatches(body, request.headers.get("x-hub-signature"), config.jiraSecret)
-  ) {
+  // Each refusal names its reason, never a secret: the answer is how a setup is checked from outside.
+  if (!config.jiraSecret)
+    return {
+      response: reply(401, "Refused: the receiver has no Jira webhook secret (JIRA_WEBHOOK_SECRET)."),
+    };
+  const signature = request.headers.get("x-hub-signature");
+  if (!signature) return { response: reply(401, "Refused: no X-Hub-Signature header.") };
+  if (!signatureMatches(body, signature, config.jiraSecret)) {
     return { response: reply(401, "Refused: the signature doesn't match.") };
   }
   const webhook = JSON.parse(body) as JiraWebhook;

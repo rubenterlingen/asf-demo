@@ -134,15 +134,17 @@ Implement's end puts the key there; review and retro read every ticket a PR name
 On Jira the factory sets the same labels, and never a ticket's status. Begin shows the agent Jira's
 rich text as Markdown, a mention as `@Display Name`, and End posts the agent's Markdown as Jira's
 (`lib/adf.ts`). A comment's hidden tag is a comment property, `asf`, which people don't see. A
-person directs the factory on a Jira ticket when their account is a person's (type `atlassian`,
-not `app` or `customer`) with Edit issues on it, or, when the project's entry in `TARGETS` names a
-`role`, is in that project role.
+person directs the factory on a Jira ticket when they wrote on it (its body, a comment, a label
+or an edit) with a person's account (type `atlassian`, not `app` or `customer`). Jira lets only
+those with access to the project write there, so **whoever may comment on a paired project may
+direct the factory there**: the project's permission scheme is the gate. The service account needs
+no admin role for this.
 
 ASF calls Jira's REST API v3 as an Atlassian service account, through Atlassian's API gateway
 (`https://api.atlassian.com/ex/jira/<cloud ID>`; the cloud ID comes from the site's
 `/_edge/tenant_info`): with Basic auth when `JIRA_EMAIL` is set, else with the token as a Bearer
 token. Its token needs the scopes `read:jira-work`, `write:jira-work` and `read:jira-user`: the last
-reads who may direct and who the service account is.
+reads who the service account is.
 
 To set it up:
 

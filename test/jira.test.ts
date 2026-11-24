@@ -7,10 +7,9 @@ import { adfToMarkdown } from "../lib/adf.ts";
 import { connectJira } from "../lib/jira.ts";
 import { receiveJira } from "../lib/receiver.ts";
 import { readTag } from "../lib/reply.ts";
-import { parseRepo } from "../lib/subject.ts";
 import { TASKS, type TaskName } from "../lib/tasks.ts";
 import { BOT_LOGIN } from "./support/fake-github.ts";
-import { JIRA_EMAIL, JIRA_SITE, JIRA_TOKEN, SERVICE_ID } from "./support/fake-jira.ts";
+import { JIRA_SITE, JIRA_TOKEN, SERVICE_ID } from "./support/fake-jira.ts";
 import type { Scenario } from "./support/fake-claude.ts";
 import { REPO, World, type Job } from "./support/world.ts";
 
@@ -108,6 +107,18 @@ test("the receiver takes Jira's webhook only with a good signature, and only for
     world.receiverConfig("github-secret"),
   );
   assert.equal(unsigned.response.status, 401);
+  assert.equal(await unsigned.response.text(), "Refused: no X-Hub-Signature header.");
+  const withoutSecret = { ...world.receiverConfig("github-secret") };
+  delete withoutSecret.jiraSecret;
+  const unconfigured = await receiveJira(
+    new Request("https://asf.example/api/jira", { method: "POST", body: JSON.stringify(labelled(KEY)) }),
+    withoutSecret,
+  );
+  assert.equal(unconfigured.response.status, 401);
+  assert.equal(
+    await unconfigured.response.text(),
+    "Refused: the receiver has no Jira webhook secret (JIRA_WEBHOOK_SECRET).",
+  );
   assert.deepEqual(await deliver(labelled("OTHER-1")), {
     answer: "200 Ignored: ASF has no target repo for Jira project OTHER.",
     line: "",
@@ -223,54 +234,28 @@ test("a comment the factory replied to is handled: the tag read back from its pr
   );
 });
 
-test("only a person with Edit issues gives human input on Jira: never an app or a customer", async () => {
+test("a person who writes on a Jira ticket gives human input there; an app or a customer never does", async () => {
   world.jira.addIssue(KEY, { labels: ["agent"] });
   world.jira.addUser({ accountId: "bot-id", displayName: "Some app", accountType: "app" });
   world.jira.addUser({ accountId: "customer-id", displayName: "A customer", accountType: "customer" });
-  world.jira.addUser({ accountId: "viewer-id", displayName: "A viewer", editIssues: false });
+  world.jira.addUser({ accountId: "member-id", displayName: "A member" });
 
-  for (const actor of ["bot-id", "customer-id", "viewer-id"]) {
+  for (const actor of ["bot-id", "customer-id"]) {
     const { line } = await comment(KEY, "Do something.", actor);
     assert.equal(line.split(" (")[0], `Ignored: ${actor} doesn't direct the factory on ${REPO}.`);
   }
   assert.deepEqual(world.gh.workflowRuns, []);
 
-  const { line } = await comment(KEY, "Help me plan this.");
-  assert.match(line, /^Started comment-response on/);
+  const { line } = await comment(KEY, "Help me plan this.", "member-id");
+  assert.match(line, /^Started comment-response on/, "writing there is access enough: no admin call");
   const job = await begin("comment-response", KEY, { promptLog: `${world.dir}/prompt.txt`, reply: "Sure." });
   await finish(job);
   const prompt = readFileSync(`${world.dir}/prompt.txt`, "utf8");
   assert.match(
     prompt,
-    /<comment author="A viewer" may_direct="false" url="[^"]+" created="[^"]+" omitted="true"\/>/,
+    /<comment author="Some app" may_direct="false" url="[^"]+" created="[^"]+" omitted="true"\/>/,
   );
-  assert.match(prompt, /<comment author="Ruben Terlingen" may_direct="true"[^>]*>\nHelp me plan this\./);
-});
-
-test("a project role in the config names who directs, in place of Edit issues", async () => {
-  world.jira.addIssue(KEY);
-  world.jira.addUser({ accountId: "member-id", displayName: "A member", editIssues: false });
-  world.jira.addUser({
-    accountId: "grouped-id",
-    displayName: "In a group",
-    editIssues: false,
-    groups: ["devs"],
-  });
-  world.jira.addUser({ accountId: "outsider-id", displayName: "An outsider" });
-  world.jira.addUser({ accountId: "app-id", displayName: "An app", accountType: "app" });
-  world.jira.roles.set("Members", { id: 10002, users: ["member-id", "app-id"], groups: ["devs"] });
-  const tracker = connectJira(
-    { kind: "jira", site: JIRA_SITE, project: "POR", role: "Members" },
-    { email: JIRA_EMAIL, token: JIRA_TOKEN, apiUrl: world.jira.url },
-  );
-  const ticket = { repo: parseRepo(REPO), key: KEY };
-
-  assert.deepEqual(
-    await Promise.all(
-      ["member-id", "grouped-id", "outsider-id", "app-id"].map((id) => tracker.mayDirect(ticket, id)),
-    ),
-    [true, true, false, false],
-  );
+  assert.match(prompt, /<comment author="A member" may_direct="true"[^>]*>\nHelp me plan this\./);
 });
 
 test("a service account's Bearer token works as well as Basic auth with its email", async () => {
