@@ -28,9 +28,6 @@ export const BOT_ID = 4242;
 export const TESTER_TOKEN = "tester-token";
 export const TESTER_LOGIN = "asf-tester";
 
-/** ROCKET only on input that older runs handled: the App no longer adds it. */
-type Reaction = { content: "EYES" | "ROCKET"; by: string };
-
 export type Comment = {
   id: number;
   nodeId: string;
@@ -41,7 +38,6 @@ export type Comment = {
   editor?: string;
   createdAt: string;
   updatedAt: string;
-  reactions: Reaction[];
   /** A review comment's file and line. */
   path?: string;
   line?: number;
@@ -98,7 +94,6 @@ export type Subject = {
   /** When it closed, and why, for a ticket: completed or not_planned. */
   closedAt?: string;
   stateReason?: string;
-  reactions: Reaction[];
   comments: Comment[];
   reviews: Review[];
   /** A PR's commits, oldest first. */
@@ -260,7 +255,6 @@ export class FakeGitHub {
       editor: null,
       labels: [],
       state: "OPEN",
-      reactions: [],
       comments: [],
       reviews: [],
       // A PR has its head commit.
@@ -499,7 +493,6 @@ export class FakeGitHub {
       author,
       createdAt: now,
       updatedAt: now,
-      reactions: [],
     };
   }
 
@@ -514,16 +507,6 @@ export class FakeGitHub {
   private findReviewComment(id: number): Comment | undefined {
     for (const subject of this.subjects.values()) {
       const found = subject.reviews.flatMap((r) => r.comments).find((c) => c.id === id);
-      if (found) return found;
-    }
-    return undefined;
-  }
-
-  private findReactable(nodeId: string): { reactions: Reaction[] } | undefined {
-    for (const subject of this.subjects.values()) {
-      if (subject.nodeId === nodeId) return subject;
-      const items = [...subject.comments, ...subject.reviews, ...subject.reviews.flatMap((r) => r.comments)];
-      const found = items.find((item) => item.nodeId === nodeId);
       if (found) return found;
     }
     return undefined;
@@ -1180,22 +1163,6 @@ export class FakeGitHub {
           data: { node: review ? { comments: view.page(review.comments, after, view.reviewComment) } : null },
         };
       }
-      case "AsfAddEyes": {
-        const target = this.findReactable(variables.id as string);
-        if (!target) return { errors: [{ message: `Could not resolve '${String(variables.id)}'` }] };
-        if (!target.reactions.some((r) => r.content === "EYES" && r.by === viewer)) {
-          target.reactions.push({ content: "EYES", by: viewer });
-        }
-        this.writes.push(`eyes ${String(variables.id)}`);
-        return { data: { addReaction: { clientMutationId: null } } };
-      }
-      case "AsfRemoveEyes": {
-        const target = this.findReactable(variables.id as string);
-        if (!target) return { errors: [{ message: `Could not resolve '${String(variables.id)}'` }] };
-        target.reactions = target.reactions.filter((r) => !(r.content === "EYES" && r.by === viewer));
-        this.writes.push(`uneyes ${String(variables.id)}`);
-        return { data: { removeReaction: { clientMutationId: null } } };
-      }
       default:
         return { errors: [{ message: `Unknown operation ${String(operation)}` }] };
     }
@@ -1222,12 +1189,6 @@ class GraphView {
     };
   }
 
-  groups = (reactions: Reaction[]) =>
-    (["EYES", "ROCKET"] as const).map((content) => ({
-      content,
-      viewerHasReacted: reactions.some((r) => r.content === content && r.by === this.viewer),
-    }));
-
   input = (c: Comment) => ({
     id: c.nodeId,
     databaseId: c.id,
@@ -1238,7 +1199,6 @@ class GraphView {
     viewerDidAuthor: c.author === this.viewer,
     // GraphQL drops the [bot] suffix from an App's login.
     author: { login: c.author.replace(/\[bot\]$/, "") },
-    reactionGroups: this.groups(c.reactions),
   });
 
   comment = (c: Comment) => ({
@@ -1372,7 +1332,6 @@ class GraphView {
       labels: { nodes: subject.labels.map((name) => ({ name })) },
       lastEditedAt: subject.lastEditedAt,
       editor: subject.editor ? { login: subject.editor.replace(/\[bot\]$/, "") } : null,
-      reactionGroups: this.groups(subject.reactions),
       ...(subject.kind === "pr"
         ? { headRefName: subject.headRef, isCrossRepository: subject.fromFork ?? false }
         : {}),

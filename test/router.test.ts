@@ -1225,7 +1225,6 @@ test("a failing task tries again until the chain guard stops it, then says so on
   assert.deepEqual(world.gh.replies(7), [
     "I couldn't finish answering you after 3 tries. Reply to try again.",
   ]);
-  assert.deepEqual(input.reactions, []);
 });
 
 test("a push by someone other than the App resets the chain guard's count, but isn't input", async () => {

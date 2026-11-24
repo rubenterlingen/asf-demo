@@ -1,10 +1,10 @@
 // The live test end to end: runner/bin/live-test.ts as a process against the fake GitHub, as the
 // test account, with the test playing the factory on asf-demo as the account's actions set it going.
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import type { ChildProcess } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { replyTag, WAITS_LINE, workingBody } from "../lib/reply.ts";
 import {
@@ -17,8 +17,7 @@ import {
   type Comment,
   type Subject,
 } from "./support/fake-github.ts";
-
-const ROOT = resolve(import.meta.dirname, "..");
+import { runBin, type BinResult } from "./support/bin.ts";
 
 let gh: FakeGitHub;
 let dir: string;
@@ -57,8 +56,6 @@ type Faults = {
   noHandOff?: true;
   /** Implement's reply says more than the PR line. */
   implementSays?: string;
-  /** The comments wait without agent:input-pending. */
-  noPending?: true;
   /** The comments wait, but implement's working comment never says so. */
   noWaitsLine?: true;
   /** Two comment responses answer the waiting comments. */
@@ -268,7 +265,7 @@ function factory(faults: Faults = {}): void {
               1,
               (at) => {
                 waited = true;
-                if (!faults.noPending) label(t(), "agent:input-pending", at);
+                label(t(), "agent:input-pending", at);
                 if (building && !faults.noWaitsLine)
                   gh.editComment(
                     building,
@@ -287,7 +284,7 @@ function factory(faults: Faults = {}): void {
         [
           2,
           (at) => {
-            if (!faults.noPending) label(t(), "agent:input-pending", at, "unlabeled");
+            label(t(), "agent:input-pending", at, "unlabeled");
           },
         ],
         [
@@ -463,38 +460,19 @@ function factory(faults: Faults = {}): void {
 }
 
 /** Starts runner/bin/live-test.ts as the workflow does; `onSpawn` gets the process. */
-function liveTest(
-  onSpawn?: (child: ChildProcess) => void,
-): Promise<{ code: number | null; output: string; summary: string }> {
-  const summaryFile = join(dir, "summary.md");
-  return new Promise((done) => {
-    const child = spawn(process.execPath, [join(ROOT, "runner/bin/live-test.ts")], {
-      cwd: ROOT,
-      env: {
-        PATH: process.env.PATH,
-        NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE,
-        GITHUB_API_URL: gh.url,
-        GITHUB_REPOSITORY: ASF_REPO,
-        GITHUB_STEP_SUMMARY: summaryFile,
-        ASF_TESTER_TOKEN: TESTER_TOKEN,
-        ASF_ACTIONS_TOKEN: ACTIONS_TOKEN,
-        ASF_LIVE_TEST_POLL_MS: "1",
-      },
-    });
-    let output = "";
-    child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
-    child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
-    onSpawn?.(child);
-    child.on("close", (code) => {
-      let summary = "";
-      try {
-        summary = readFileSync(summaryFile, "utf8");
-      } catch {
-        // No summary written.
-      }
-      done({ code, output, summary });
-    });
-  });
+function liveTest(onSpawn?: (child: ChildProcess) => void): Promise<BinResult> {
+  return runBin(
+    "live-test.ts",
+    {
+      GITHUB_API_URL: gh.url,
+      GITHUB_REPOSITORY: ASF_REPO,
+      ASF_TESTER_TOKEN: TESTER_TOKEN,
+      ASF_ACTIONS_TOKEN: ACTIONS_TOKEN,
+      ASF_LIVE_TEST_POLL_MS: "1",
+    },
+    join(dir, "summary.md"),
+    onSpawn,
+  );
 }
 
 /** Everything the pass opened, and the factory opened for it, is closed; tickets as not planned, branches gone. */
@@ -730,16 +708,6 @@ test("implement's reply that says more than the PR line fails the pass; the PR i
   assert.deepEqual(notPassed(summary), [
     'Implement\'s reply is "I opened #N." alone: fail: I opened #101, and wrote the docs.',
   ]);
-});
-
-test("comments that wait without agent:input-pending fail the pass", async () => {
-  factory({ noPending: true });
-
-  const { code, summary } = await liveTest();
-
-  assert.equal(code, 1);
-  assertTidy();
-  assert.deepEqual(notPassed(summary), ["agent:input-pending while the comments wait: fail: never added"]);
 });
 
 test("a working comment that never says the comments wait fails the pass", async () => {

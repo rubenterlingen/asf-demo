@@ -1,10 +1,10 @@
 // The canary end to end: runner/bin/canary.ts as a process against the fake GitHub, with the test
 // playing the rest of the factory on asf-demo#44 as the label's webhook would set it going.
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import type { ChildProcess } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { replyTag, workingBody } from "../lib/reply.ts";
 import {
@@ -17,8 +17,8 @@ import {
   type Comment,
   type WorkflowRun,
 } from "./support/fake-github.ts";
+import { runBin, type BinResult } from "./support/bin.ts";
 
-const ROOT = resolve(import.meta.dirname, "..");
 const TICKET = 44;
 const SMOKE = "agent:smoke";
 
@@ -133,39 +133,20 @@ function factory(steps: Factory): void {
 }
 
 /** Starts runner/bin/canary.ts as the workflow does; `onSpawn` gets the process. */
-function canary(
-  onSpawn?: (child: ChildProcess) => void,
-): Promise<{ code: number | null; output: string; summary: string }> {
-  const summaryFile = join(dir, "summary.md");
-  return new Promise((done) => {
-    const child = spawn(process.execPath, [join(ROOT, "runner/bin/canary.ts")], {
-      cwd: ROOT,
-      env: {
-        PATH: process.env.PATH,
-        NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE,
-        GITHUB_API_URL: gh.url,
-        GITHUB_REPOSITORY: ASF_REPO,
-        GITHUB_STEP_SUMMARY: summaryFile,
-        ASF_APP_CLIENT_ID: CLIENT_ID,
-        ASF_APP_PRIVATE_KEY: APP_KEYS.privateKey,
-        ASF_ACTIONS_TOKEN: ACTIONS_TOKEN,
-        ASF_CANARY_POLL_MS: "1",
-      },
-    });
-    let output = "";
-    child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
-    child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
-    onSpawn?.(child);
-    child.on("close", (code) => {
-      let summary = "";
-      try {
-        summary = readFileSync(summaryFile, "utf8");
-      } catch {
-        // No summary written.
-      }
-      done({ code, output, summary });
-    });
-  });
+function canary(onSpawn?: (child: ChildProcess) => void): Promise<BinResult> {
+  return runBin(
+    "canary.ts",
+    {
+      GITHUB_API_URL: gh.url,
+      GITHUB_REPOSITORY: ASF_REPO,
+      ASF_APP_CLIENT_ID: CLIENT_ID,
+      ASF_APP_PRIVATE_KEY: APP_KEYS.privateKey,
+      ASF_ACTIONS_TOKEN: ACTIONS_TOKEN,
+      ASF_CANARY_POLL_MS: "1",
+    },
+    join(dir, "summary.md"),
+    onSpawn,
+  );
 }
 
 /** The App took `agent:smoke` off #44 again, after it added it, and left none of the run's comments. */
