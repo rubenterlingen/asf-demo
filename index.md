@@ -43,3 +43,4 @@ Memory of the chief-of-staff session for ASF (`rubenterlingen/asf-demo`). Every 
 
 ## Retros
 - [retro-2026-11-20-skills-install](retro-2026-11-20-skills-install.md): the skills install subagent.
+- [research-orchestrator-hosting](research-orchestrator-hosting.md): host and sandbox options for #80 (2026-11-24).
