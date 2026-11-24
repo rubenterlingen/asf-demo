@@ -33,7 +33,10 @@ conversation, triage's labels, the tickets a reviewed PR closes) or in the retro
 agent writes its replies, label changes and a ticket's new body to its outbox, `.asf/` in the
 checkout, and the run's end posts them through the ticket tracker (`lib/outbox.ts`,
 `lib/tracker.ts`), whatever the run's result, before anything else. A retro's tickets go there
-too, and the end files them first. A review's review is the agent's only own write. Why:
+too, and the end files them first. A run of a task whose prompt asks for a reply (triage, plan,
+comment response, smoke, retro: `mustReply` in `lib/tasks.ts`) that signals completion with no
+reply in its outbox has failed: the end posts none of its outbox, and it tries again. A review's
+review is the agent's only own write. Why:
 [`docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md`](docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md).
 
 The agent commits; the run's end pushes the run's branch alone, when it has new commits, after a
@@ -53,7 +56,9 @@ gets no retro: its words are untrusted, and the factory never ran on it. The lab
 (`agent`, `agent:plan`, `agent:implement`, `agent:review`, `agent:retro`,
 `agent:input-pending`, `agent:working`, `needs-human`, `planned`) must exist in the target
 repo: `gh pr create --label` fails on a missing one. A retro's end makes `retro` where it is
-missing, in the target repo and in asf-demo.
+missing, in the target repo and in asf-demo. A person or a check puts `throwaway` on a PR, or on
+a ticket it closes, that is no real work: that PR gets no retro when it closes, whatever went
+wrong on it, and the router logs "Ignored: … is a throwaway".
 
 A retro files each proposal as a retro ticket with `agent` and `retro`: one for the target repo
 there, one for the factory in asf-demo. It opens one retro PR that closes the target repo's tickets
@@ -77,7 +82,14 @@ asf-demo's Actions variables choose how every task runs:
   empty or anything else means `medium`.
 
 The runner enables corepack, so a target repo whose `package.json` names its `packageManager`
-(pnpm, yarn) has it on PATH; the agent installs the dependencies itself.
+(pnpm, yarn) has it on PATH. A target repo sets itself up for the agent with an `asf:setup` script
+in its `package.json`, such as
+`"asf:setup": "pnpm install && pnpm exec playwright install --with-deps chromium"`: Begin runs it
+in the target checkout before the agent, with that package manager (`pnpm run asf:setup`; npm
+without one), and skips it when there is none. It runs with the job's environment without ASF's
+secrets (`lib/setup.ts`): no App key or token, no Jira or Redis credentials, no Actions file that
+sets a later step's environment. Its output goes in the job's log and the run log; a setup that
+fails fails the run before the agent starts. Without one, the agent installs what it needs itself.
 
 ## Routing
 

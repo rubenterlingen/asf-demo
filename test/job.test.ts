@@ -1,6 +1,6 @@
 // An ASF job end to end: begin, run and end, as the composite action runs them.
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { readTag } from "../lib/reply.ts";
@@ -457,7 +457,7 @@ test("once a subject has a tag, the legacy cutoff is gone: with only failed runs
 test("a run started by hand posts a working comment as it begins, and its reply replaces it", async () => {
   world.gh.addSubject(7, "ticket");
   const implement = world.job({ number: 7, claude: { reply: "I opened #9." } });
-  const plan = world.job({ number: 7, task: "plan", interruptible: true });
+  const plan = world.job({ number: 7, task: "plan", interruptible: true, claude: { reply: "Planned." } });
 
   await implement.begin();
   const building = world.gh.working(7);
@@ -471,7 +471,7 @@ test("a run started by hand posts a working comment as it begins, and its reply 
   assert.deepEqual(building, [`${implement.runId} Building…`]);
   assert.deepEqual(thinking, [`${plan.runId} Thinking…`]);
   assert.deepEqual(world.gh.working(7), []);
-  assert.deepEqual(world.gh.replies(7), ["I opened #9.", "I've finished planning this."]);
+  assert.deepEqual(world.gh.replies(7), ["I opened #9.", "Planned."]);
 });
 
 test("a failed run hands its working comment to its retry, and its last try's fallback says it couldn't finish", async () => {
@@ -619,7 +619,12 @@ test("an approval or a change request with no body is input, with its decision; 
 
 test("an interruptible run sets no agent:working and leaves pending input to the run it waits for", async () => {
   world.gh.addSubject(7, "ticket");
-  const job = world.job({ number: 7, task: "comment-response", interruptible: true });
+  const job = world.job({
+    number: 7,
+    task: "comment-response",
+    interruptible: true,
+    claude: { reply: "Hi." },
+  });
   world.gh.addRun(8001, "implement", 7);
 
   await job.begin();
@@ -635,7 +640,13 @@ test("an interruptible run sets no agent:working and leaves pending input to the
 test("a run that ends after a newer one in its group started leaves the reply to the newer one", async () => {
   world.gh.addSubject(7, "ticket");
   const input = world.gh.comment(7, "ruben", "Hello.");
-  const older = world.job({ number: 7, task: "comment-response", interruptible: true });
+  const older = world.job({
+    number: 7,
+    task: "comment-response",
+    interruptible: true,
+    maxIterations: 1,
+    claude: { complete: false },
+  });
   const newer = world.job({ number: 7, task: "triage", interruptible: true });
 
   await older.begin();
@@ -738,9 +749,19 @@ test("a newer run in the other group, or one that already replied, leaves this r
   world.gh.addSubject(7, "ticket");
   world.gh.addSubject(8, "ticket");
   const inputs = [7, 8].map((n) => world.gh.comment(n, "ruben", "Hello."));
-  const respond = world.job({ number: 7, task: "comment-response", interruptible: true });
+  const respond = world.job({
+    number: 7,
+    task: "comment-response",
+    interruptible: true,
+    claude: { reply: "Hi." },
+  });
   const work = world.job({ number: 7 });
-  const older = world.job({ number: 8, task: "plan", interruptible: true });
+  const older = world.job({
+    number: 8,
+    task: "plan",
+    interruptible: true,
+    claude: { reply: "Planned too." },
+  });
   const replied = world.job({ number: 8, task: "plan", interruptible: true, claude: { reply: "Planned." } });
 
   await respond.begin();
@@ -755,15 +776,20 @@ test("a newer run in the other group, or one that already replied, leaves this r
   await older.run();
   await older.end();
 
-  assert.deepEqual(world.gh.replies(7), ["I've finished answering you."], "implement works beside it");
-  assert.deepEqual(world.gh.replies(8), ["Planned.", "I've finished planning this."]);
+  assert.deepEqual(world.gh.replies(7), ["Hi."], "implement works beside it");
+  assert.deepEqual(world.gh.replies(8), ["Planned.", "Planned too."]);
   assert.equal(inputs.length, 2);
 });
 
 test("a run that ended on Actions doesn't count as newer", async () => {
   world.gh.addSubject(7, "ticket");
   const input = world.gh.comment(7, "ruben", "Hello.");
-  const older = world.job({ number: 7, task: "comment-response", interruptible: true });
+  const older = world.job({
+    number: 7,
+    task: "comment-response",
+    interruptible: true,
+    claude: { reply: "Hi." },
+  });
 
   await older.begin();
   world.gh.addRun(Number(older.runId) + 1, "comment-response", 7, { status: "completed" });
@@ -771,7 +797,7 @@ test("a run that ended on Actions doesn't count as newer", async () => {
   await older.run();
   await older.end();
 
-  assert.deepEqual(world.gh.replies(7), ["I've finished answering you."]);
+  assert.deepEqual(world.gh.replies(7), ["Hi."]);
   assert.equal(input.author, "ruben");
 });
 
@@ -1213,28 +1239,198 @@ test("every task workflow passes vars.ASF_EFFORT to the action", () => {
   }
 });
 
-test("the action enables corepack after Node's setup and before the agent, for a pnpm or yarn repo", () => {
+/** A target repo package.json with `asf:setup` as `setup`, and `packageManager` when given. */
+const packageJson = (setup: string | undefined, packageManager?: string) =>
+  JSON.stringify({
+    name: "portfolio",
+    ...(packageManager ? { packageManager } : {}),
+    scripts: { test: "true", ...(setup === undefined ? {} : { "asf:setup": setup }) },
+  });
+
+test("begin runs the target's asf:setup in its checkout before the agent, with the run's environment minus ASF's secrets", async () => {
+  world.gh.addSubject(7, "ticket");
+  const dump = join(world.dir, "setup-env.json");
+  world.commitToMain({
+    "package.json": packageJson(
+      `node -e "console.log('Installing the browsers.'); require('fs').writeFileSync(process.argv[1], JSON.stringify({ cwd: process.cwd(), env: process.env }))" ${dump}`,
+      "npm@10.9.2",
+    ),
+  });
+  const job = world.job({
+    number: 7,
+    claude: { read: { file: dump, out: join(world.dir, "agent-saw.json") } },
+  });
+
+  const { begin, run } = await job.all();
+
+  assert.equal(begin.code, 0, begin.output);
+  assert.equal(run.code, 0, run.output);
+  assert.match(begin.output, /Installing the browsers\./, "its output is in the job's log");
+  assert.match(job.uploadedLog() ?? "", /^\S+Z Installing the browsers\.$/m, "and in the run log");
+  assert.ok(existsSync(join(world.dir, "agent-saw.json")), "the agent started after it");
+  const { cwd, env } = JSON.parse(readFileSync(dump, "utf8")) as { cwd: string; env: Record<string, string> };
+  assert.equal(cwd, job.checkout);
+  assert.equal(env.HOME, job.home);
+  assert.equal(env.ASF_REPO, undefined);
+  for (const name of [
+    "ASF_APP_PRIVATE_KEY",
+    "ASF_APP_CLIENT_ID",
+    "ASF_ACTIONS_TOKEN",
+    "JIRA_API_TOKEN",
+    "JIRA_EMAIL",
+    "KV_REST_API_URL",
+    "KV_REST_API_TOKEN",
+    "GH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "COPILOT_GITHUB_TOKEN",
+    "GITHUB_ENV",
+  ]) {
+    assert.equal(env[name], undefined, `${name} stays out of the setup`);
+  }
+  assert.ok(env.PATH?.includes(world.bin), "the run's PATH");
+});
+
+test("asf:setup runs with the package manager the repo names", async () => {
+  const calls = join(world.dir, "calls.txt");
+  for (const manager of ["pnpm", "yarn"]) {
+    writeFileSync(join(world.bin, manager), `#!/bin/sh\necho "${manager} $*" >> ${calls}\n`);
+    chmodSync(join(world.bin, manager), 0o755);
+  }
+  const cases = [
+    ["pnpm@9.15.0+sha512.abc", "pnpm run asf:setup"],
+    ["yarn@4.5.0", "yarn run asf:setup"],
+  ];
+  for (const [i, [packageManager]] of cases.entries()) {
+    world.gh.addSubject(7 + i, "ticket");
+    world.commitToMain({ "package.json": packageJson("false", packageManager) });
+    const begin = await world.job({ number: 7 + i }).begin();
+    assert.equal(begin.code, 0, begin.output);
+  }
+
+  assert.deepEqual(
+    readFileSync(calls, "utf8").trim().split("\n"),
+    cases.map(([, call]) => call),
+  );
+});
+
+test("a failing asf:setup fails the run before the agent, with its output in the run log", async () => {
+  world.gh.addSubject(7, "ticket");
+  world.commitToMain({
+    "package.json": packageJson(`node -e "console.error('No Playwright browser.'); process.exit(4)"`),
+  });
+  const log = join(world.dir, "prompts.txt");
+  const job = world.job({ number: 7, claude: { promptLog: log } });
+
+  const { begin, run, end } = await job.all();
+
+  assert.equal(begin.code, 1);
+  assert.match(begin.output, /asf:setup failed with exit code [1-9]/);
+  assert.equal(run.output, "skipped");
+  assert.equal(existsSync(log), false, "the agent never started");
+  assert.equal(end.code, 0, end.output);
+  assert.match(job.uploadedLog() ?? "", /No Playwright browser\./);
+  assert.deepEqual(world.gh.replies(7), ["I couldn't finish implementing this. Reply to try again."]);
+  assert.deepEqual(world.gh.working(7), []);
+});
+
+test("asf:setup with a package manager corepack doesn't bring fails the run before the agent", async () => {
+  world.gh.addSubject(7, "ticket");
+  world.commitToMain({ "package.json": packageJson("true", "bun@1.1.0") });
+
+  const { begin } = await world.job({ number: 7 }).all();
+
+  assert.equal(begin.code, 1);
+  assert.match(begin.output, /packageManager is bun@1\.1\.0: asf:setup runs with npm, pnpm or yarn\./);
+  assert.deepEqual(world.gh.replies(7), ["I couldn't finish implementing this. Reply to try again."]);
+});
+
+test("a target without asf:setup, or without a package.json, skips it", async () => {
+  world.gh.addSubject(7, "ticket");
+  world.gh.addSubject(8, "ticket");
+
+  const without = await world.job({ number: 7 }).begin();
+  world.commitToMain({ "package.json": packageJson(undefined) });
+  const none = await world.job({ number: 8 }).begin();
+
+  for (const begin of [without, none]) {
+    assert.equal(begin.code, 0, begin.output);
+    assert.match(begin.output, /No asf:setup in the target's package\.json: skipped\./);
+  }
+});
+
+test("the action enables corepack after Node's setup and before Begin, which runs asf:setup, for a pnpm or yarn repo", () => {
   const yaml = readFileSync(join(ROOT, "runner/action/action.yml"), "utf8");
   const at = (pattern: RegExp) => yaml.search(pattern);
   const corepack = at(/^ +run: corepack enable$/m);
   assert.ok(corepack > at(/uses: actions\/setup-node@/), "after Node's setup");
-  assert.ok(corepack < at(/run: exec node "\$GITHUB_WORKSPACE\/runner\/run\.ts"/), "before the agent");
+  assert.ok(corepack < at(/run: node "\$GITHUB_WORKSPACE\/runner\/bin\/begin\.ts"/), "before Begin");
 });
 
-test("a run that succeeds without a reply gets a short one from the cleanup, in the task's words", async () => {
+test("a run that succeeds without a reply gets a short one from the cleanup, in the task's words, where its reply is optional", async () => {
   world.gh.addSubject(7, "ticket");
 
   await world.job({ number: 7 }).all();
-  await world.job({ number: 7, task: "smoke", interruptible: false }).all();
   await world.job({ number: 7, task: "review", interruptible: true }).all();
   await world.job({ number: 7, task: "lint" }).all();
 
   assert.deepEqual(world.gh.replies(7), [
     "I've finished implementing this.",
-    "I've finished the smoke test.",
     "I've finished reviewing this.",
     "I've finished lint.",
   ]);
+});
+
+test("a run of a task that must reply, which signals completion with no reply in its outbox, fails and tries again", async () => {
+  for (const [number, task] of [
+    [7, "plan"],
+    [8, "triage"],
+    [9, "comment-response"],
+    [10, "smoke"],
+  ] as const) {
+    world.gh.addSubject(number, "ticket").labels.push("agent");
+    const { run, end } = await world
+      .job({ number, task, interruptible: task !== "smoke", claude: { labels: ["planned"] } })
+      .all();
+
+    assert.equal(run.code, 0, run.output);
+    assert.equal(end.code, 1, `${task}: the step fails`);
+    assert.match(
+      end.output,
+      new RegExp(`${task} wrote no reply in \\.asf/replies, which its prompt asks for`),
+    );
+    assert.deepEqual(world.gh.replies(number), [], `${task}: a try that will be retried says nothing`);
+    assert.ok(!world.gh.subject(number).labels.includes("planned"), `${task}: none of the outbox is posted`);
+  }
+  assert.deepEqual(routed(), ["plan try 2", "triage try 2", "comment-response try 2", "smoke try 2"]);
+});
+
+test("the last try of a task that must reply, with no reply in its outbox, says it couldn't finish", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+
+  await world.job({ number: 7, task: "plan", interruptible: true, try: 3 }).all();
+
+  assert.deepEqual(routed(), []);
+  assert.deepEqual(world.gh.replies(7), [
+    "I couldn't finish planning this after 3 tries. Reply to try again.",
+  ]);
+});
+
+test("a run of a task that must reply whose replies all went in review threads has replied", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(8, "pr", "agent/7");
+  const thread = world.gh.reviewComment(8, "ruben", "Why this name?");
+
+  const { end } = await world
+    .job({
+      number: 8,
+      task: "comment-response",
+      interruptible: true,
+      claude: { threadReply: { to: thread.id, body: "It says what it holds." } },
+    })
+    .all();
+
+  assert.equal(end.code, 0, end.output);
+  assert.deepEqual(routed(), []);
 });
 
 test("a failed read of the Actions runs still lets the cleanup reply and delete its working comment", async () => {
@@ -1529,13 +1725,18 @@ test("a review the App posts is the run's reply, but answers no input: a comment
   const after = world.gh.comment(8, "ruben", "Fix 1.");
   const log = `${world.dir}/prompts.txt`;
   await world
-    .job({ number: 8, task: "comment-response", interruptible: true, claude: { promptLog: log } })
+    .job({
+      number: 8,
+      task: "comment-response",
+      interruptible: true,
+      claude: { promptLog: log, reply: "Fixed 1." },
+    })
     .all();
 
   assert.deepEqual(world.gh.appReviews(8), [
     { review: "COMMENT 1 Standards finding.", comments: ["src/a.ts:3 **1 · Standards**: a long name."] },
   ]);
-  assert.deepEqual(world.gh.replies(8), ["I've finished answering you."], "no fallback for the review");
+  assert.deepEqual(world.gh.replies(8), ["Fixed 1."], "no fallback for the review");
   assert.match(
     world.gh.subject(8).reviews[0]?.body ?? "",
     /<!-- asf-reply \S+ \S+ answers-no-input task=review -->$/,
@@ -1584,11 +1785,16 @@ test("triage on a PR hands the open input to a comment response, which still see
   const { end } = await triage.all();
   const log = `${world.dir}/prompts.txt`;
   await world
-    .job({ number: 8, task: "comment-response", interruptible: true, claude: { promptLog: log } })
+    .job({
+      number: 8,
+      task: "comment-response",
+      interruptible: true,
+      claude: { promptLog: log, reply: "It says what it holds." },
+    })
     .all();
 
   assert.equal(end.code, 0, end.output);
-  assert.deepEqual(world.gh.replies(8), ["I'll answer the open comments.", "I've finished answering you."]);
+  assert.deepEqual(world.gh.replies(8), ["I'll answer the open comments.", "It says what it holds."]);
   assert.deepEqual(routed(), ["comment-response try 1"]);
   assert.deepEqual(world.gh.subject(8).labels, ["agent"]);
   assert.equal(lastChanges(log), `- new comment: ${question.url}\n`);
@@ -1615,7 +1821,7 @@ test("triage runs its own prompt on a PR: a comment response through input-pendi
 
 test("an interruptible run that hands nothing off leaves pending input where it is", async () => {
   world.gh.addSubject(7, "ticket");
-  const job = world.job({ number: 7, task: "plan", interruptible: true });
+  const job = world.job({ number: 7, task: "plan", interruptible: true, claude: { reply: "Planned." } });
 
   await job.begin();
   world.gh.subject(7).labels.push("agent:input-pending");
@@ -1629,7 +1835,7 @@ test("an interruptible run that hands nothing off leaves pending input where it 
 test("two runs that end at once send pending input on once", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const implement = world.job({ number: 7 });
-  const smoke = world.job({ number: 7, task: "smoke" });
+  const smoke = world.job({ number: 7, task: "smoke", claude: { reply: "I finished the smoke test." } });
 
   await implement.begin();
   await smoke.begin();

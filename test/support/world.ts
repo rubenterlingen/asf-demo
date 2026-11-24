@@ -100,6 +100,7 @@ export class World {
   readonly dir = mkdtempSync(join(tmpdir(), "asf-test-"));
   readonly origin = join(this.dir, "git", `${REPO}.git`);
   private runs = 0;
+  private commits = 0;
 
   static async create(): Promise<World> {
     const world = new World();
@@ -128,6 +129,16 @@ export class World {
     git(clone, "add", ".");
     git(clone, "commit", "-qm", `Start ${name}`);
     git(clone, "push", "-q", "origin", name);
+  }
+
+  /** Commits `files`, by their path in the repo, on origin's default branch. */
+  commitToMain(files: Record<string, string>): void {
+    const clone = join(this.dir, `main-${String(++this.commits)}`);
+    git(this.dir, "clone", "-q", this.origin, clone);
+    for (const [path, content] of Object.entries(files)) writeFileSync(join(clone, path), content);
+    git(clone, "add", ".");
+    git(clone, "commit", "-qm", "Add files");
+    git(clone, "push", "-q", "origin", "main");
   }
 
   /** The files on a branch of origin, or undefined when the branch doesn't exist. */

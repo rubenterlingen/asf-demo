@@ -1,9 +1,9 @@
 // The retro on a closed PR: what it looks back on, whose words it sees, and what went wrong, which
 // the router checks before it starts one. lib/retro-inputs.ts collects the inputs for its agent.
 import { issueRef, type GitHub } from "./github.ts";
-import { NEEDS_HUMAN, RETRO } from "./labels.ts";
+import { NEEDS_HUMAN, RETRO, THROWAWAY } from "./labels.ts";
 import { readTag, type Tag } from "./reply.ts";
-import { subjectName, type SubjectRef } from "./subject.ts";
+import { describeSubject, subjectName, type SubjectRef } from "./subject.ts";
 import { ticketsOfPr, type Trackers } from "./trackers.ts";
 
 /**
@@ -241,6 +241,18 @@ export function retroSignals(sources: SiftedSources): string[] {
   return signals.filter(([fired]) => fired).map(([, name]) => name);
 }
 
-/** The retro's gate: what went wrong on the closed PR. A PR without a signal costs no agent run. */
-export const retroGate = async (gh: GitHub, trackers: Trackers, subject: SubjectRef): Promise<string[]> =>
-  retroSignals(await readRetro(gh, trackers, subject));
+/** What an after-close task's gate found: what went wrong on the PR, or why it gets no run at all. */
+export type Gate = { signals: string[] } | { ignored: string };
+
+/**
+ * The retro's gate: what went wrong on the closed PR. A PR without a signal costs no agent run, and
+ * neither does a throwaway one, or one that closes a throwaway ticket, whatever went wrong.
+ */
+export async function retroGate(gh: GitHub, trackers: Trackers, subject: SubjectRef): Promise<Gate> {
+  const sources = await readRetro(gh, trackers, subject);
+  const where = describeSubject(subject);
+  if (sources.labels.includes(THROWAWAY)) return { ignored: `${where} is a throwaway.` };
+  const ticket = sources.tickets.find((t) => t.labels.includes(THROWAWAY));
+  if (ticket) return { ignored: `${subjectName(ticket.key)}, which ${where} closes, is a throwaway.` };
+  return { signals: retroSignals(sources) };
+}

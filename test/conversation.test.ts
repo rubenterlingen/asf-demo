@@ -190,7 +190,10 @@ test("a failing run tries again quietly, then says it couldn't finish after 3 tr
 
   await talk.label("ruben", "agent:implement");
   await talk.comment("ruben", "Please start with the header.");
-  await talk.settle({ implement: [fails, fails, fails] });
+  await talk.settle({
+    implement: [fails, fails, fails],
+    "comment-response": [{ reply: "I'll start with the header next time." }],
+  });
 
   matchSnapshot("retries", talk.timeline);
 });

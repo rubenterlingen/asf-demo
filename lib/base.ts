@@ -49,6 +49,7 @@ import {
   handsOff,
   isTask,
   labelsUnlessOf,
+  mustReply,
   prOf,
   repliesFirst,
   showsConversation,
@@ -256,19 +257,23 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   if (!state) return errors;
   // The agent's outbox first, whatever the run's result, as though the agent had posted it as it
   // worked: its reply stands, also when the run failed after. Then the push, and the PR, so the
-  // reply that names the PR is the run's own. Work that doesn't arrive fails the run.
-  const posted = await attempt(
-    async () =>
-      postOutbox(await readOutbox(options.workspace.checkout), {
-        trackers,
-        gh,
-        subject: run.subject,
-        factory: options.factory,
-        repliesFirst: repliesFirst(run.task),
-        labelsUnless: labelsUnlessOf(run.task),
-      }),
-    undefined,
-  );
+  // reply that names the PR is the run's own. Work that doesn't arrive fails the run, as does a
+  // run that signalled completion without the reply its task must write: none of its outbox is
+  // posted, and it tries again, so the cleanup's "I've finished …" never hides it.
+  const posted = await attempt(async () => {
+    const outbox = await readOutbox(options.workspace.checkout);
+    if (result === "success" && mustReply(run.task) && outbox.replies.length === 0) {
+      throw new Error(`${run.task} wrote no reply in .asf/replies, which its prompt asks for.`);
+    }
+    return postOutbox(outbox, {
+      trackers,
+      gh,
+      subject: run.subject,
+      factory: options.factory,
+      repliesFirst: repliesFirst(run.task),
+      labelsUnless: labelsUnlessOf(run.task),
+    });
+  }, undefined);
   if (!posted && result === "success") result = "failed";
   if (result === "success") {
     const delivered = await attempt(async () => {
