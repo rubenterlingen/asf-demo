@@ -80,3 +80,5 @@ What's in flight or waiting, as of 2026-11-23 10:00 UTC. History up to today: [o
 - asf-demo last 24 h: all completed runs green (POR-3 triage, comment-response, plan; smoke #44; canary; CI). No failed or cancelled runs.
 - Waiting on Ruben: portfolio PR #97 and portfolio #87 (needs-human), both unchanged since 2026-11-20/22.
 - #79 step 9 done (69e783d smoke + outbox/GH_TOKEN gone, b7cc136 retry carries earlier writes, 0661bfc glossary/ADRs, 72c8d7e branch-review fixes); pushed, 336 tests. Follow-ups to file: retry journal seeding from an older chain, gh logging wrapper still on PATH, native parent links for file_ticket, Q129. PR waits on the live test (Q125).
+- Ruben: yes to Q123–Q129; "test on main" (no Vercel ASF_REF change): open the #79 PR, merge on green CI, dispatch the Live test on main. Q129 done (2ee9fe7, pushed): retro reads none of asf-demo's tickets.
+- Follow-ups grilled, answers pending: Q130 remove gh-log wrapper; Q131 journal artifact keyed by the chain's starting input; Q132 GitHub native sub-issue for file_ticket parent; Q133 Jira subtask via fields.parent.key (subtaskType config); Q134 all in the #79 PR before merge.
