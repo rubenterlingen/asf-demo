@@ -319,18 +319,25 @@ const TOOLS: Record<ToolName, Tool> = {
 
   set_labels: {
     description:
-      "Adds and removes labels on the run's ticket or PR. Never a task label (`agent` and `agent:…`): hand_off starts tasks.",
+      "Adds and removes labels on the run's ticket or PR. Never a task label (`agent` and `agent:…`), but for taking this run's own off, as plan does once it wrote the plan: hand_off starts tasks.",
     params: {
       add: { type: "strings", description: "Labels to add." },
       remove: { type: "strings", description: "Labels to remove, before the adds." },
     },
     write: true,
-    run: async (args, { trackers, subject }) => {
+    run: async (args, { scope, trackers, subject }) => {
       const add = (args.add as string[] | undefined) ?? [];
       const remove = (args.remove as string[] | undefined) ?? [];
-      const task = [...add, ...remove].filter(isTaskLabel);
-      if (task.length)
-        refuse(`set_labels never changes a task label: ${task.join(", ")}. hand_off starts a task.`);
+      // The run's own label may come off: its task is done. Input waiting for a comment response
+      // isn't the run's to drop.
+      const own = labelOf(scope.task);
+      const ownOff = (label: string) => label === own && own !== INPUT_PENDING;
+      const task = [...add.filter(isTaskLabel), ...remove.filter((l) => isTaskLabel(l) && !ownOff(l))];
+      if (task.length) {
+        refuse(
+          `set_labels never changes a task label but its own: ${task.join(", ")}. hand_off starts a task.`,
+        );
+      }
       const tracker = trackers.of(subject);
       for (const label of remove) await tracker.removeLabel(subject, label);
       for (const label of add) await tracker.addLabel(subject, label);

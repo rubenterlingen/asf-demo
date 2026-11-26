@@ -1079,7 +1079,7 @@ test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptib
   assert.match(run.output, /never emitted the completion signal \(3 iterations\)/);
   const prompt = readFileSync(log, "utf8");
   assert.match(prompt, /^You're grilling ticket #7 in rubenterlingen\/portfolio in its comments/);
-  assert.match(prompt, /Then add the `planned` label with `set_labels`\./);
+  assert.match(prompt, /Then swap the labels with `set_labels`: remove `agent:plan`, add `planned`\./);
   assert.match(
     prompt,
     /`hand_off` with task `implement`, and as `approval` the `url` of the go's entry/,

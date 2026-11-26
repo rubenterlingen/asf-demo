@@ -23,7 +23,7 @@ Each fact about the repo that a reply states rests on files you opened in this r
 5. When the frontier is empty, write the plan:
    - First file each follow-up with `file_ticket`: work the plan leaves out of scope that someone will want later, with this ticket as `parent` when it is part of this ticket's work. A follow-up an earlier run filed, as the plan's out of scope names it, stays as it is. A filed ticket waits for a person: the factory never starts it.
    - Then write the plan with `write_plan`: the goal, the acceptance criteria, what's out of scope, naming each follow-up you filed, and a diagram as a fenced `mermaid` block that shows the change. It becomes the ticket's `## Plan` section, and the rest of the body stays as it is.
-   - Then add the `planned` label with `set_labels`.
+   - Then swap the labels with `set_labels`: remove `agent:plan`, add `planned`.
 6. Decide which of three the latest human input in the list is. Judge what it means, in any wording or language.
    - A go: it approves the plan and asks you to build it. "Go.", "Looks good, build it.", "Ship it once that's in." and "Vas-y." are examples.
    - Unsure: you can't tell whether it's a go.

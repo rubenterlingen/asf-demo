@@ -57,7 +57,7 @@ test("an answer that says go: plan writes the plan and hands the ticket to imple
         tools: {
           calls: [
             { name: "write_plan", args: { plan: "Goal: a blue page." } },
-            { name: "set_labels", args: { add: ["planned"], remove: [] } },
+            { name: "set_labels", args: { add: ["planned"], remove: ["agent:plan"] } },
             {
               name: "reply",
               args: { text: "I wrote the plan in the ticket body, and I'm starting the implementation." },

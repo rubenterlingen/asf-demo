@@ -289,7 +289,7 @@ test("the go on Jira: plan hands off with agent:implement, and the service accou
   const job = await begin("plan", KEY, {
     tools: {
       calls: [
-        { name: "set_labels", args: { add: ["planned"], remove: [] } },
+        { name: "set_labels", args: { add: ["planned"], remove: ["agent:plan"] } },
         {
           name: "reply",
           args: { text: "I wrote the plan in the ticket body, and I'm starting the implementation." },

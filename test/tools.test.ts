@@ -99,7 +99,7 @@ test("triage's reply hands the input on to a comment response, then it starts th
   const review = await tools.call("hand_off", { task: "review" });
   const labels = await tools.call("set_labels", { add: ["bug"], remove: [] });
 
-  assert.match(task.text, /never changes a task label: agent:review/);
+  assert.match(task.text, /never changes a task label but its own: agent:review/);
   assert.equal(replied.isError, false, replied.text);
   assert.match(again.text, /already made this exact reply/);
   assert.match(elsewhere.text, /triage hands off only to plan, implement, review, comment-response/);
@@ -283,4 +283,18 @@ test("triage starts no task when one started on the ticket meanwhile", async () 
 
   assert.match(handed.text, /agent:plan is on: its task started meanwhile, and goes on/);
   assert.deepEqual(world.gh.subject(7).labels, ["agent:plan"]);
+});
+
+test("set_labels takes the run's own task label off, and no other task label, on or off", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent:plan", "agent:review");
+  tools = await Tools.start(world, { task: "plan", key: "7" });
+
+  const other = await tools.call("set_labels", { add: [], remove: ["agent:review"] });
+  const adds = await tools.call("set_labels", { add: ["agent:plan"], remove: [] });
+  const swapped = await tools.call("set_labels", { add: ["planned"], remove: ["agent:plan"] });
+
+  assert.match(other.text, /never changes a task label but its own: agent:review/);
+  assert.match(adds.text, /never changes a task label but its own: agent:plan/);
+  assert.equal(swapped.isError, false, swapped.text);
+  assert.deepEqual(world.gh.subject(7).labels, ["agent:review", "planned"]);
 });
