@@ -14,6 +14,6 @@ A target repo's tickets may live in GitHub Issues or in Jira (#87), so the facto
 - The task's tool list in `lib/tasks.ts` is its permission: what isn't there, the server neither offers nor does.
 - A retry's Begin carries its earlier tries' journal of writes on, so the tools refuse an exact repeat, and its prompt says what was done.
 - On GitHub a PR's comments and labels are its issue's, so a reply on a PR goes through the GitHub Issues tracker too, and one in a review thread through the git host.
-- A retro's server alone gets a token for asf-demo, which only files issues there; Begin puts the open retro tickets of both trackers in the retro's inputs.
+- A retro's server alone gets a token for asf-demo, which only files issues there; a target run reads none of asf-demo's tickets, so Begin puts only the target's open retro tickets in the retro's inputs, and another agent or a person prunes the factory's.
 - Triage's hand-off starts nothing when a task label went on meanwhile (`labelsUnless` in `lib/tasks.ts`). Every ticket read in `lib` goes through the interface; a retro reads more of a ticket than `read` returns, through `readHistory`.
 - A ticket's key is an opaque string, as Jira's `PAY-123`; in GitHub Issues it is the issue's number. The whole factory knows a subject by its key, which also says which ticket tracker holds it (`lib/trackers.ts`).

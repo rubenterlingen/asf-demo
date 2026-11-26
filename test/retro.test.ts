@@ -564,7 +564,7 @@ test("a retro's run collects the PR, the tickets it closes and their runs' logs 
   assert.equal(world.filesOn("agent/7")?.includes("AGENTS.md"), false);
 });
 
-test("a retro's agent gets no token for asf-demo: its begin reads asf-demo's open retro tickets into its inputs", async () => {
+test("a retro never reads asf-demo's tickets: its inputs list the target's open retro tickets and retro PRs alone", async () => {
   humanPr().labels.push("agent:retro");
   world.gh.addSubject(30, "ticket").labels.push("retro");
   world.gh.addSubject(31, "ticket").labels.push("agent");
@@ -577,17 +577,13 @@ test("a retro's agent gets no token for asf-demo: its begin reads asf-demo's ope
 
   await job.all();
 
-  assert.doesNotMatch(job.exported, /ASF_TICKETS_TOKEN/);
   assert.ok(
-    [...world.gh.tokenPermissions.values()].some((p) => JSON.stringify(p) === '{"issues":"read"}'),
-    "begin read asf-demo's tickets with a token that only reads them",
+    ![...world.gh.tokenPermissions.values()].some((p) => JSON.stringify(p) === '{"issues":"read"}'),
+    "no token reads asf-demo's tickets",
   );
   const work = readFileSync(join(job.runner, "temp", "inputs", "open-retro-work.md"), "utf8");
   assert.match(work, /<retro_ticket tracker="target" key="30" /);
-  assert.match(
-    work,
-    /<retro_ticket tracker="factory" key="57" [^>]*>\n<title>Sharpen the retro prompt<\/title>/,
-  );
+  assert.doesNotMatch(work, /tracker="factory"|Sharpen the retro prompt/, "asf-demo's tickets stay unread");
   assert.match(
     work,
     /<retro_pr number="40" head_ref="agent\/retro-9" [^>]*>\n<body>\nRetro of #9\.\nCloses #30\n<\/body>/,
@@ -703,8 +699,8 @@ test("retro runs its own prompt on the closed PR, under a working comment, and i
   assert.match(prompt, /`on` set to its `key`/);
   assert.match(
     prompt,
-    /a factory proposal that one already makes is dropped/,
-    "the retro adds to no factory ticket",
+    /a factory proposal may repeat one: that's fine, as another agent or a person combines and prunes the factory's tickets/,
+    "the retro reads no factory ticket",
   );
   assert.match(prompt, /a `Closes <reference>` line for each ticket/);
   assert.match(prompt, /"Nothing to improve from this PR\."/);

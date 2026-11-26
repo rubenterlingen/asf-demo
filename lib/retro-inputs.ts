@@ -22,7 +22,6 @@ import { describeSubject, subjectName, type SubjectRef } from "./subject.ts";
 import type { OpenTicket } from "./tracker.ts";
 import type { Trackers } from "./trackers.ts";
 import type { Pull } from "./github.ts";
-import type { TrackerOf } from "./tracker.ts";
 import { RETRO_TICKET } from "./labels.ts";
 import { element, escapeText, inline, type Attrs } from "./xml.ts";
 
@@ -140,7 +139,7 @@ function renderTicket(ticket: SiftedTicket): string {
   )}\n`;
 }
 
-/** The open retro tickets, of the target's tracker and the factory's, and the open retro PRs. */
+/** The open retro tickets of the target's default tracker, and the open retro PRs. */
 function renderOpenWork(tickets: { tracker: string; ticket: OpenTicket }[], pulls: Pull[]): string {
   const entries = [
     ...tickets.map(({ tracker, ticket }) =>
@@ -177,21 +176,13 @@ export async function gatherInputs(
   asf: Asf,
   subject: SubjectRef,
   dir: string,
-  factory: () => Promise<TrackerOf>,
 ): Promise<void> {
   const sources = await readRetro(gh, trackers, subject);
   await mkdir(join(dir, "logs"), { recursive: true });
-  const own = await factory();
-  const openTickets = [
-    ...(await trackers.default(subject.repo).openTickets(subject.repo, RETRO_TICKET)).map((ticket) => ({
-      tracker: "target",
-      ticket,
-    })),
-    ...(await own.tracker.openTickets(own.repo, RETRO_TICKET)).map((ticket) => ({
-      tracker: "factory",
-      ticket,
-    })),
-  ];
+  // A target run never reads ASF's own tickets: it only files them, and a person prunes them.
+  const openTickets = (await trackers.default(subject.repo).openTickets(subject.repo, RETRO_TICKET)).map(
+    (ticket) => ({ tracker: "target", ticket }),
+  );
   const openPulls = (await gh.openPulls(subject.repo)).filter((pull) =>
     pull.headRef.startsWith(RETRO_BRANCH),
   );
@@ -224,7 +215,7 @@ export async function gatherInputs(
     "",
     "- `pr.md`: the PR's body, comments, reviews and review threads.",
     "- `ci.md`: the CI results of each of its commits.",
-    `- \`open-retro-work.md\`: the open retro tickets, in this repo's ticket tracker (\`tracker="target"\`) and in ${asf.repo}'s (\`tracker="factory"\`), and this repo's open retro PRs.`,
+    "- `open-retro-work.md`: the open retro tickets in this repo's ticket tracker (`tracker=\"target\"`), and this repo's open retro PRs.",
     ...(tickets.length ? tickets : ["- It closes no ticket."]),
     ...(sifted
       ? [
@@ -245,8 +236,8 @@ export async function gatherInputs(
 }
 
 /** The retro's preparation: the inputs, which hold the open retro work of both ticket trackers. */
-export const prepareRetro: Preparation = async ({ gh, trackers, asf, subject, dir, factory }) => {
-  await gatherInputs(gh, trackers, asf, subject, dir, factory);
+export const prepareRetro: Preparation = async ({ gh, trackers, asf, subject, dir }) => {
+  await gatherInputs(gh, trackers, asf, subject, dir);
   return {
     promptArgs: {
       INPUTS: dir,

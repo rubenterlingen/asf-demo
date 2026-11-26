@@ -54,9 +54,9 @@ link to the PR). Implement's `open_pr` takes its code review's result (`mustRevi
 log. Why:
 [`docs/adr/0001-the-agent-gets-a-narrow-token.md`](docs/adr/0001-the-agent-gets-a-narrow-token.md).
 
-In asf-demo, Issues: write also files the retro tickets: a retro's begin reads the open ones with
-a token that only reads them, and its tool server files them with one for that alone, which no
-other task's server gets; the server reads nothing of asf-demo with it. Actions: write, on asf-demo only, lets the webhook receiver start the task runs with
+In asf-demo, Issues: write also files the retro tickets: a retro's tool server files them with a
+token for that alone, which no other task's server gets. A target run reads none of asf-demo's
+tickets; another agent or a person combines and prunes them. Actions: write, on asf-demo only, lets the webhook receiver start the task runs with
 `workflow_dispatch`, cancel a comment response a work task replaces, and read which runs are at
 work.
 

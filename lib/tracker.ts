@@ -52,9 +52,6 @@ export type TicketHistory = {
   labelHistoryCut: boolean;
 };
 
-/** A ticket tracker, and the repo whose tickets it holds. */
-export type TrackerOf = { tracker: TicketTracker; repo: TargetRepo };
-
 /** An open ticket, as a list of them shows it. */
 export type OpenTicket = { ticket: TicketRef; title: string; body: string; url: string };
 

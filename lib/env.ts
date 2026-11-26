@@ -1,8 +1,7 @@
 // Reads the job's environment, as the composite action sets it. Only the entry points use this.
 import { join, resolve } from "node:path";
 import type { AgentName, Effort } from "./agent.ts";
-import { connect, connectAsApp, githubIssues, type Asf, type Permissions } from "./github.ts";
-import type { TrackerOf } from "./tracker.ts";
+import { connect, connectAsApp, type Asf, type Permissions } from "./github.ts";
 import type { Run } from "./base.ts";
 import { parseRef } from "./reply.ts";
 import { parseKey, parseRepo } from "./subject.ts";
@@ -122,15 +121,6 @@ export async function mintToken(repo: string, permissions: Permissions): Promise
     permissions,
   });
   return token;
-}
-
-/**
- * The factory's own ticket tracker, the GitHub Issues of asf-demo (`repo`, owner/name), with a
- * fresh token with only `permissions`: a retro's factory tickets go there.
- */
-export async function connectFactoryTracker(repo: string, permissions: Permissions): Promise<TrackerOf> {
-  const gh = connect({ apiUrl: apiUrl(), token: await mintToken(repo, permissions) });
-  return { tracker: githubIssues(gh), repo: parseRepo(repo) };
 }
 
 /** Masks a secret in the job's logs. */

@@ -3,9 +3,7 @@
 // run's state on to the prompt. The agent gets no secret from it. Apart from lib/tasks.ts, as the
 // router and the webhook receiver have no use for it.
 import { readState, writeState, type Run } from "./base.ts";
-import { connectFactoryTracker } from "./env.ts";
 import { issueRef, type Asf, type GitHub } from "./github.ts";
-import type { TrackerOf } from "./tracker.ts";
 import { prepareRetro } from "./retro-inputs.ts";
 import type { SubjectRef } from "./subject.ts";
 import type { SubjectView } from "./tracker.ts";
@@ -24,8 +22,6 @@ export type PrepareContext = {
   view: SubjectView;
   /** A folder of the run's own, for what the agent reads. */
   dir: string;
-  /** The factory's own ticket tracker, to read: a retro's factory tickets are there. */
-  factory: () => Promise<TrackerOf>;
 };
 
 export type Preparation = (context: PrepareContext) => Promise<{ promptArgs: Record<string, string> }>;
@@ -62,13 +58,12 @@ const PREPARATIONS: Partial<Record<TaskName, Preparation>> = {
 /** Runs the task's preparation, if it has one, once begin() has written the run's state. */
 export async function prepareRun(
   run: Run,
-  context: Omit<PrepareContext, "factory" | "subject">,
+  context: Omit<PrepareContext, "subject">,
   stateFile: string,
 ): Promise<void> {
   const preparation = isTask(run.task) ? PREPARATIONS[run.task] : undefined;
   const state = await readState(stateFile);
   if (!preparation || !state) return;
-  const factory = () => connectFactoryTracker(context.asf.repo, { issues: "read" });
-  const { promptArgs } = await preparation({ ...context, subject: run.subject, factory });
+  const { promptArgs } = await preparation({ ...context, subject: run.subject });
   await writeState(stateFile, { ...state, promptArgs });
 }

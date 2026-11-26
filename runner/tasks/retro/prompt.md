@@ -12,12 +12,11 @@ This run talks to the ticket trackers and the PR through the `asf` tools alone. 
 
    This step is done when every proposal has its severity, its reason, its home, and for this repo whether you can make it.
 
-2. Read the proposals already made, in `{{INPUTS}}/open-retro-work.md`, and drop each of yours they make:
-   - A `<retro_ticket>` with `tracker="target"` is an open retro ticket in this repo's ticket tracker; a proposal for this repo that one already makes keeps its `key`, for step 3.
-   - A `<retro_ticket>` with `tracker="factory"` is one in {{ASF_REPO}}'s; a factory proposal that one already makes is dropped, as a person combines the factory's tickets.
+2. Read the proposals already made for this repo, in `{{INPUTS}}/open-retro-work.md`:
+   - A `<retro_ticket>` is an open retro ticket in this repo's ticket tracker; a proposal for this repo that one already makes keeps its `key`, for step 3.
    - A `<retro_pr>` is an open retro PR: a ticket it closes is taken.
 
-   This step is done when every proposal left is new, or names the open retro ticket of this repo that makes it.
+   This step is done when every proposal for this repo is new, or names the open retro ticket that makes it.
 
 3. File each proposal for this repo as a retro ticket with `file_retro_ticket`, `where` set to `target`, so a person can take it on: a comment on it, or a task label, starts the factory there. The tool adds `agent` and `retro`, and answers with the ticket's reference, which every later step names it by.
    - A proposal with an open retro ticket from step 2: `on` set to its `key`, and as `body` one line naming PR #{{NUMBER}}. The tool adds it to that ticket as a comment: the links show how often it comes up.
@@ -32,9 +31,9 @@ This run talks to the ticket trackers and the PR through the `asf` tools alone. 
 
    This step is done when every ticket you could make is committed, and the staged PR closes each one, or there is none to make.
 
-5. File each factory proposal left after step 2 as a retro ticket in {{ASF_REPO}}'s ticket tracker, with `file_retro_ticket`, `where` set to `factory`, a `title` and a `body`. Write the closed PR's URL inside backticks, as `` `<the PR's URL>` ``, so the git host links nothing back to the PR. The body holds the proposal, its reason in the factory's own words from its `GLOSSARY.md`, and the URL. Tell what happened in your own words, as {{ASF_REPO}}'s readers may not see this repo: the code and the logs stay here.
+5. File each factory proposal as a retro ticket in {{ASF_REPO}}'s ticket tracker, with `file_retro_ticket`, `where` set to `factory`, a `title` and a `body`. Write the closed PR's URL inside backticks, as `` `<the PR's URL>` ``, so the git host links nothing back to the PR. The body holds the proposal, its reason in the factory's own words from its `GLOSSARY.md`, and the URL. Tell what happened in your own words, as {{ASF_REPO}}'s readers may not see this repo: the code and the logs stay here.
 
-   This step is done when every factory proposal is filed. A retro files at most 10 retro tickets in all.
+   This run doesn't see {{ASF_REPO}}'s open tickets, so a factory proposal may repeat one: that's fine, as another agent or a person combines and prunes the factory's tickets. This step is done when every factory proposal is filed. A retro files at most 10 retro tickets in all.
 
 6. Reply on PR #{{NUMBER}} with `reply`, one line, about this repo only. Name the retro tickets of step 3 by their references, and the retro PR of step 4, as "I filed #31, #32 and #33, and I'm opening a retro PR for #31 and #32.", "I filed #31." without a PR, or "I added this to #30." for a ticket that was open already; with no proposal for this repo, "Nothing to improve from this PR." This step is done when the reply is posted.
 7. After your last write, print only <promise>COMPLETE</promise> and stop.
