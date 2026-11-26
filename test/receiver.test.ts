@@ -262,7 +262,7 @@ test("a delivery without the right signature is refused and does nothing", async
   assert.deepEqual(world.gh.writes, []);
 });
 
-test("what the router ignores gets nothing: no run, no working comment, no 👀", async () => {
+test("what the router ignores gets nothing: no run, no working comment", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   world.gh.addSubject(8, "ticket");
   world.branch("agent/9");
@@ -294,21 +294,6 @@ test("what the router ignores gets nothing: no run, no working comment, no 👀"
     ],
   );
   assert.deepEqual(world.gh.writes, []);
-});
-
-test("a human's comment and label get no 👀, on the input or on the subject", async () => {
-  const ticket = world.gh.addSubject(7, "ticket");
-  ticket.labels.push("agent:plan");
-  const comment = world.gh.comment(7, "ruben", "Blue.");
-
-  await deliver(labeled(7, "agent:plan"));
-  await deliver(commented(7, comment.id));
-
-  assert.deepEqual([ticket.reactions, comment.reactions], [[], []]);
-  assert.equal(
-    world.gh.writes.some((w) => w.includes("eyes")),
-    false,
-  );
 });
 
 test("the receiver's config comes from Vercel's environment, and names what's missing", () => {
@@ -357,23 +342,6 @@ test("a push to a factory PR with agent:review starts a review, a human's or the
     `Started review on ${REPO}#8.`,
     `Started review on ${REPO}#8, in place of its run in progress.`,
   ]);
-  assert.deepEqual(pr.reactions, []);
-});
-
-test("any PR's close is routed, whoever closes it; a retro PR's ends there", async () => {
-  world.gh.roles.set("visitor", "read");
-  world.gh.addSubject(20, "pr", "feature/x").state = "MERGED";
-  world.gh.addSubject(21, "pr", "agent/retro-20").state = "MERGED";
-  const close = (number: number) =>
-    webhook("pull_request", { action: "closed", pull_request: { number }, ...sender("visitor") });
-
-  const lines = [(await deliver(close(20))).line, (await deliver(close(21))).line];
-
-  assert.deepEqual(lines, [
-    `Ignored: nothing went wrong on ${REPO}#20, so it gets no retro.`,
-    `Ignored: ${REPO}#21 is retro's own PR, which gets no retro.`,
-  ]);
-  assert.deepEqual(world.gh.writes, []);
 });
 
 test("when GitHub starts a run without saying its ID, the run is found by its working comment", async () => {

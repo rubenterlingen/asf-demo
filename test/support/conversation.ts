@@ -73,11 +73,11 @@ export class Conversation {
     this.frame(`${login} pushes`);
   }
 
-  /** `login` merges the PR, or closes it without merging, and GitHub sends the webhook. */
-  async close(login: string, { merge = true } = {}): Promise<void> {
-    this.world.gh.subject(this.number).state = merge ? "MERGED" : "CLOSED";
+  /** `login` merges the PR, and GitHub sends the webhook. */
+  async close(login: string): Promise<void> {
+    this.world.gh.subject(this.number).state = "MERGED";
     await this.deliver("pull_request", login, { action: "closed", ...this.ref });
-    this.frame(`${login} ${merge ? "merges" : "closes"} the PR`);
+    this.frame(`${login} merges the PR`);
   }
 
   /**
@@ -136,7 +136,7 @@ export class Conversation {
   }
 
   /**
-   * The subject as its GitHub page shows it: labels, 👀, then each comment and review in order,
+   * The subject as its GitHub page shows it: labels, then each comment and review in order,
    * with the replies in each review thread under its first comment.
    */
   private render(): string {
@@ -146,8 +146,6 @@ export class Conversation {
       reviewComments
         .filter((c) => c.replyTo === to.id)
         .map((c) => `    ↳ ${c.author}: ${readTag(c.body).text.trim()}`);
-    const eyes = (reactions: Comment["reactions"]) =>
-      reactions.some((r) => r.content === "EYES") ? ["  👀"] : [];
     const text = (body: string) =>
       readTag(body)
         .text.trim()
@@ -156,7 +154,7 @@ export class Conversation {
     const items = [
       ...subject.comments.map((c) => ({
         at: c.createdAt,
-        lines: [`${c.author}:`, ...text(c.body), ...eyes(c.reactions)],
+        lines: [`${c.author}:`, ...text(c.body)],
       })),
       // A review that is only replies shows in its threads.
       ...subject.reviews
@@ -172,7 +170,6 @@ export class Conversation {
                 `  > ${c.path ?? ""}:${String(c.line ?? "")}: ${readTag(c.body).text.trim()}`,
                 ...replies(c),
               ]),
-            ...eyes(r.reactions),
           ],
         })),
     ].sort((a, b) => a.at.localeCompare(b.at));
@@ -181,7 +178,7 @@ export class Conversation {
       ? `PR #${String(this.number)} from ${subject.headRef ?? ""}${state}`
       : `Ticket #${String(this.number)}`;
     return [
-      `${title}${eyes(subject.reactions).length ? " 👀" : ""}`,
+      title,
       `Labels: ${subject.labels.length ? subject.labels.join(", ") : "none"}`,
       "",
       ...items.flatMap((item) => [...item.lines, ""]),

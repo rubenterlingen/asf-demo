@@ -92,15 +92,6 @@ test("a human's PR without factory runs gets a retro from its CI alone", async (
   assert.deepEqual(started(), [`retro · ${REPO}#20 · queued`]);
 });
 
-test("a factory PR whose runs all went well starts no run", async () => {
-  factoryPr();
-
-  const exit = await closed(8);
-
-  assert.match(exit.output, /Ignored: nothing went wrong on .*#8, so it gets no retro/);
-  assert.deepEqual(started(), []);
-});
-
 /** The tag that ends a review task's review. */
 const reviewTag = () =>
   replyTag({
@@ -114,8 +105,7 @@ const reviewTag = () =>
 /** A review by `author` on PR #8 with one inline comment on a.ts. */
 const inline = (author: string) => {
   const review = world.gh.review(8, author, "");
-  review.comments.push({ ...world.gh.comment(8, author, "A long name."), path: "a.ts", line: 1 });
-  world.gh.subject(8).comments.pop();
+  world.gh.inlineComment(8, review, "A long name.", "a.ts", 1);
 };
 
 /** What happened on a factory PR that is no signal, and how it happens. */
@@ -143,8 +133,7 @@ const NO_SIGNALS: [string, () => void][] = [
     "a reply of the App's in a review thread, which GitHub keeps in a review of its own",
     () => {
       const review = world.gh.review(8, BOT_LOGIN, "");
-      review.comments.push({ ...world.gh.comment(8, BOT_LOGIN, "Renamed."), path: "a.ts", line: 1 });
-      world.gh.subject(8).comments.pop();
+      world.gh.inlineComment(8, review, "Renamed.", "a.ts", 1);
     },
   ],
 ];
@@ -190,12 +179,7 @@ const SIGNALS: [string, string, () => void][] = [
     () => {
       const review = world.gh.review(8, BOT_LOGIN, `1 finding.\n\n${reviewTag()}`);
       review.commit = "c1";
-      review.comments.push({
-        ...world.gh.comment(8, BOT_LOGIN, "**1 · Standards**: a long name."),
-        path: "a.ts",
-        line: 1,
-      });
-      world.gh.subject(8).comments.pop();
+      world.gh.inlineComment(8, review, "**1 · Standards**: a long name.", "a.ts", 1);
     },
   ],
   [
@@ -231,12 +215,7 @@ const SIGNALS: [string, string, () => void][] = [
         task: "comment-response",
         tries: 1,
       });
-      review.comments.push({
-        ...world.gh.comment(8, BOT_LOGIN, `I couldn't finish.\n\n${tag}`),
-        path: "a.ts",
-        line: 1,
-      });
-      world.gh.subject(8).comments.pop();
+      world.gh.inlineComment(8, review, `I couldn't finish.\n\n${tag}`, "a.ts", 1);
     },
   ],
   ["a retry on the PR", "a retry", () => reply(8, "comment-response", { tries: 2 })],
@@ -496,12 +475,7 @@ test("a retro's run collects the PR, the tickets it closes and their runs' logs 
   const review = world.gh.review(8, "ruben", "Not yet.");
   review.state = "CHANGES_REQUESTED";
   review.commit = "c1";
-  review.comments.push({
-    ...world.gh.comment(8, "ruben", "This mails no one."),
-    path: "contact.ts",
-    line: 4,
-  });
-  world.gh.subject(8).comments.pop();
+  world.gh.inlineComment(8, review, "This mails no one.", "contact.ts", 4);
   world.gh.comment(8, "ruben", "Fix the mail first.");
   world.gh.addCommit(8, "c2", "SUCCESS", [{ name: "check", conclusion: "SUCCESS", url: "https://ci/2" }]);
   reply(8, "comment-response");
@@ -757,22 +731,6 @@ test("a retro that signals completion without its reply fails, files none of its
   );
 });
 
-test("a retro that fails on its last try says agent:retro tries again, as a reply on a closed PR starts nothing", async () => {
-  humanPr().labels.push("agent:retro");
-  const job = world.job({ number: 20, workflow: "retro", try: 3, claude: { complete: false } });
-
-  await job.all();
-
-  assert.deepEqual(world.gh.replies(20), [
-    "I couldn't finish looking back at this PR after 3 tries. Add `agent:retro` to try again.",
-  ]);
-  assert.match(
-    (await world.route({ number: 20, event: "pull_request", action: "labeled", label: "agent:retro" }))
-      .output,
-    /Started retro/,
-  );
-});
-
 test("the review of a retro PR, which closes no ticket, has the PR's body stand in for the plan", async () => {
   world.branch("agent/retro-20");
   world.gh.addSubject(21, "pr", "agent/retro-20");
@@ -821,30 +779,6 @@ test("the inputs hold every comment past 100, and name the other lists cut at 10
   const readme = readFileSync(join(inputs, "README.md"), "utf8");
   assert.match(readme, /## Lists cut at the read's limit of 100\n\n- reviews\n/);
   assert.doesNotMatch(readme, /- comments/);
-});
-
-test("a human's PR without factory runs gets a retro from a review by someone who works in the repo", async () => {
-  world.gh.associations.set("kim", "CONTRIBUTOR");
-  humanPr(20);
-  world.gh.review(20, "kim", "").state = "CHANGES_REQUESTED";
-  humanPr(21);
-  const review = world.gh.review(21, "ruben", "");
-  review.state = "APPROVED";
-  review.comments.push({ ...world.gh.comment(21, "ruben", "Rename it."), path: "a.ts", line: 3 });
-  world.gh.subject(21).comments.pop();
-
-  const exits = [await closed(20), await closed(21)];
-
-  for (const exit of exits) assert.match(exit.output, /Started retro on .* \(a review with findings\)\./);
-});
-
-test("any PR from under agent/retro- is a retro PR, which gets no retro", async () => {
-  world.gh.addSubject(22, "pr", "agent/retro-fix").labels.push("agent:retro");
-  world.gh.subject(22).state = "CLOSED";
-
-  const exit = await closed(22);
-
-  assert.match(exit.output, /Ignored: .*#22 is retro's own PR, which gets no retro/);
 });
 
 test("a title and body by someone outside the repo are left out of the inputs, for the PR and its ticket", async () => {

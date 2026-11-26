@@ -19,7 +19,6 @@ export type JiraUser = {
   accountId: string;
   displayName: string;
   accountType: "atlassian" | "app" | "customer";
-  groups: string[];
 };
 
 export type JiraComment = {
@@ -45,7 +44,6 @@ export type JiraIssue = {
   summary: string;
   description: AdfNode | null;
   labels: string[];
-  done: boolean;
   reporter: string;
   creator: string;
   created: string;
@@ -59,8 +57,6 @@ export class FakeJira {
   readonly users = new Map<string, JiraUser>();
   /** The writes made, in order, as `<what> <key>`. */
   readonly writes: string[] = [];
-  /** Every call, as `<method> <path>`. */
-  readonly calls: string[] = [];
   url = "";
 
   private nextId = 10_000;
@@ -93,7 +89,7 @@ export class FakeJira {
   }
 
   addUser(user: Partial<JiraUser> & { accountId: string; displayName: string }): JiraUser {
-    const full: JiraUser = { accountType: "atlassian", groups: [], ...user };
+    const full: JiraUser = { accountType: "atlassian", ...user };
     this.users.set(user.accountId, full);
     return full;
   }
@@ -108,7 +104,6 @@ export class FakeJira {
       summary,
       description: description ? markdownToAdf(description) : null,
       labels: [...labels],
-      done: false,
       reporter: "ruben-id",
       creator: "ruben-id",
       created: this.now(),
@@ -235,7 +230,6 @@ export class FakeJira {
     for await (const chunk of req) chunks.push(chunk as Buffer);
     const text = Buffer.concat(chunks).toString("utf8");
     const body = (text ? JSON.parse(text) : {}) as Record<string, unknown>;
-    this.calls.push(`${method} ${url.pathname}`);
     const caller = this.callerOf(req);
     if (!caller) {
       this.send(res, 401, { errorMessages: ["Unauthorized"] });
@@ -262,21 +256,6 @@ export class FakeJira {
     const notFound = { status: 404, body: { errorMessages: ["Issue does not exist"] } };
     if (method === "GET" && path === "/myself") return { status: 200, body: this.userOf(caller) };
 
-    // As for a service account that is only a project Member: the factory never needs these.
-    if (method === "GET" && (path === "/user/permission/search" || path.includes("/role")))
-      return { status: 403, body: { errorMessages: [], errors: {} } };
-    if (method === "GET" && path === "/user") {
-      const id = query.get("accountId") ?? "";
-      const user = this.users.get(id);
-      if (!user) return { status: 404 };
-      return {
-        status: 200,
-        body: {
-          ...this.userOf(id),
-          groups: { items: user.groups.map((name) => ({ name, groupId: `g-${name}` })) },
-        },
-      };
-    }
     if (method === "POST" && path === "/comment/list") {
       const ids = new Set((body.ids as number[]).map(String));
       const values = [...this.issues.values()]
@@ -292,7 +271,7 @@ export class FakeJira {
       const jql = String(body.jql);
       const label = /labels = "([^"]+)"/.exec(jql)?.[1];
       const issues = [...this.issues.values()]
-        .filter((i) => !i.done && (label === undefined || i.labels.includes(label)))
+        .filter((i) => label === undefined || i.labels.includes(label))
         .map((i) => ({ id: i.id, key: i.key, fields: { summary: i.summary, description: i.description } }));
       return { status: 200, body: { issues, isLast: true } };
     }
@@ -417,7 +396,7 @@ export class FakeJira {
         summary: issue.summary,
         description: issue.description,
         labels: issue.labels,
-        status: { statusCategory: { key: issue.done ? "done" : "indeterminate" } },
+        status: { statusCategory: { key: "indeterminate" } },
         reporter: this.userOf(issue.reporter),
         creator: this.userOf(issue.creator),
         created: issue.created,

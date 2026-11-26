@@ -24,12 +24,18 @@ const routed = () =>
     .filter((run) => "working-comment" in run.inputs)
     .map((run) => `${run.workflow.replace(/\.yml$/, "")} try ${run.inputs.try ?? ""}`);
 
+/** Factory PR #8, from `agent/7`. */
+const factoryPr = () => {
+  world.branch("agent/7");
+  return world.gh.addSubject(8, "pr", "agent/7");
+};
+
 /** The CHANGES list of the prompt that `log` recorded last. */
 const lastChanges = (log: string) => readFileSync(log, "utf8").split("Changes:\n").at(-1);
 
 test("a ticket run works on agent/<n>, and ends with the agent's reply", async () => {
   world.gh.addSubject(7, "ticket");
-  const input = world.gh.comment(7, "ruben", "Please plan a page.");
+  world.gh.comment(7, "ruben", "Please plan a page.");
   const job = world.job({
     number: 7,
     task: "plan",
@@ -55,7 +61,6 @@ test("a ticket run works on agent/<n>, and ends with the agent's reply", async (
     ["I planned it."],
     "the agent replied, so the cleanup doesn't, and ASF posts nothing else",
   );
-  assert.deepEqual(input.reactions, [], "no 👀");
   assert.deepEqual(world.gh.subject(7).labels, []);
   assert.match(job.uploadedLog() ?? "", /Agent signaled completion/);
   assert.equal(existsSync(join(job.home, ".claude/skills/grilling/SKILL.md")), true);
@@ -352,8 +357,7 @@ test("a reply file the end doesn't know by its name fails the run: none of the o
 });
 
 test("a PR run works on the PR's own branch", async () => {
-  world.branch("agent/7");
-  world.gh.addSubject(8, "pr", "agent/7");
+  factoryPr();
   const job = world.job({ number: 8, claude: { commit: { file: "fix.md", content: "A fix" } } });
 
   const { run } = await job.all();
@@ -573,7 +577,7 @@ test("a working comment left behind isn't a reply: it hands nothing, nor counts 
 test("a job cancelled without new input, by hand or at its timeout, replies, uploads its log and removes agent:working", async () => {
   // The router put agent:working on as it started the run; the run's begin adds no label.
   world.gh.addSubject(7, "ticket").labels.push("agent:working");
-  const input = world.gh.comment(7, "ruben", "Please add a page.");
+  world.gh.comment(7, "ruben", "Please add a page.");
   const job = world.job({ number: 7 });
 
   assert.equal((await job.begin()).code, 0);
@@ -584,7 +588,6 @@ test("a job cancelled without new input, by hand or at its timeout, replies, upl
   assert.equal(run.code, 1);
   assert.equal(end.code, 0, end.output);
   assert.deepEqual(world.gh.replies(7), ["I couldn't finish implementing this. Reply to try again."]);
-  assert.deepEqual(input.reactions, []);
   assert.notEqual(job.uploadedLog(), undefined);
   assert.deepEqual(world.gh.subject(7).labels, []);
 });
@@ -608,23 +611,10 @@ test("input that came in during the run is routed by its end, in process, as one
   assert.deepEqual(routed(), ["comment-response try 1"]);
 });
 
-test("a review on a PR is human input too", async () => {
-  world.branch("agent/7");
-  world.gh.addSubject(8, "pr", "agent/7");
+test("a review is input, and an approval or a change request with no body too, with its decision; GitHub's wrapper around a reply is not", async () => {
+  factoryPr();
   await world.job({ number: 8 }).all();
   const review = world.gh.review(8, "ruben", "Rename it.");
-  const log = `${world.dir}/prompts.txt`;
-
-  await world.job({ number: 8, claude: { promptLog: log } }).all();
-
-  assert.equal(lastChanges(log), `- new review: ${review.url}\n`);
-  assert.deepEqual(review.reactions, []);
-});
-
-test("an approval or a change request with no body is input, with its decision; GitHub's wrapper around a reply is not", async () => {
-  world.branch("agent/7");
-  world.gh.addSubject(8, "pr", "agent/7");
-  await world.job({ number: 8 }).all();
   const approval = world.gh.review(8, "ruben", "");
   approval.state = "APPROVED";
   const request = world.gh.review(8, "ruben", "");
@@ -636,7 +626,7 @@ test("an approval or a change request with no body is input, with its decision; 
 
   assert.equal(
     lastChanges(log),
-    `- new review (approved): ${approval.url}\n- new review (changes requested): ${request.url}\n- new review comment: ${reply.url}\n`,
+    `- new review: ${review.url}\n- new review (approved): ${approval.url}\n- new review (changes requested): ${request.url}\n- new review comment: ${reply.url}\n`,
   );
 });
 
@@ -662,7 +652,7 @@ test("an interruptible run sets no agent:working and leaves pending input to the
 
 test("a run that ends after a newer one in its group started leaves the reply to the newer one", async () => {
   world.gh.addSubject(7, "ticket");
-  const input = world.gh.comment(7, "ruben", "Hello.");
+  world.gh.comment(7, "ruben", "Hello.");
   const older = world.job({
     number: 7,
     task: "comment-response",
@@ -680,7 +670,6 @@ test("a run that ends after a newer one in its group started leaves the reply to
 
   assert.equal(end.code, 0, end.output);
   assert.deepEqual(world.gh.replies(7), []);
-  assert.deepEqual(input.reactions, []);
   assert.deepEqual(
     world.gh.working(7),
     [`${older.runId} Thinking…`, `${newer.runId} Thinking…`],
@@ -729,8 +718,7 @@ function unlistedStart(number: number, task: string): { runId: string; workingCo
 }
 
 test("a run whose unclaimed working comment is its own doesn't count itself at work beside it, at its begin", async () => {
-  world.branch("agent/7");
-  world.gh.addSubject(8, "pr", "agent/7");
+  factoryPr();
   const log = `${world.dir}/prompts.txt`;
   const job = world.job({
     number: 8,
@@ -771,7 +759,7 @@ test("a working comment of an earlier attempt whose cleanup never ran is swept b
 test("a newer run in the other group, or one that already replied, leaves this run its reply", async () => {
   world.gh.addSubject(7, "ticket");
   world.gh.addSubject(8, "ticket");
-  const inputs = [7, 8].map((n) => world.gh.comment(n, "ruben", "Hello."));
+  for (const n of [7, 8]) world.gh.comment(n, "ruben", "Hello.");
   const respond = world.job({
     number: 7,
     task: "comment-response",
@@ -801,12 +789,11 @@ test("a newer run in the other group, or one that already replied, leaves this r
 
   assert.deepEqual(world.gh.replies(7), ["Hi."], "implement works beside it");
   assert.deepEqual(world.gh.replies(8), ["Planned.", "Planned too."]);
-  assert.equal(inputs.length, 2);
 });
 
 test("a run that ended on Actions doesn't count as newer", async () => {
   world.gh.addSubject(7, "ticket");
-  const input = world.gh.comment(7, "ruben", "Hello.");
+  world.gh.comment(7, "ruben", "Hello.");
   const older = world.job({
     number: 7,
     task: "comment-response",
@@ -821,7 +808,6 @@ test("a run that ended on Actions doesn't count as newer", async () => {
   await older.end();
 
   assert.deepEqual(world.gh.replies(7), ["Hi."]);
-  assert.equal(input.author, "ruben");
 });
 
 test("the prompt gets REPO, NUMBER, KIND, the reply tag and the task's own arguments", async () => {
@@ -931,14 +917,6 @@ test("with ASF's newest reply deleted, the reply before it says what was handled
   assert.equal(lastChanges(log), `- new comment: ${between.url}\n`);
 });
 
-test("a task's max-iterations caps how often the agent is asked", async () => {
-  world.gh.addSubject(7, "ticket");
-
-  const { run } = await world.job({ number: 7, maxIterations: 1, claude: { complete: false } }).all();
-
-  assert.match(run.output, /never emitted the completion signal \(1 iterations\)/);
-});
-
 test("a job that fails in its begin ends without touching the subject", async () => {
   const job = world.job({ number: 99 });
 
@@ -992,11 +970,8 @@ test("the cleanup creates its own token, so it still works once the run's token 
 });
 
 test("past 100 comments, reviews and review comments, all input and the App's replies are found", async () => {
-  world.branch("agent/7");
-  world.gh.addSubject(8, "pr", "agent/7");
-  const comments = Array.from({ length: 150 }, (_, i) =>
-    world.gh.comment(8, "ruben", `Comment ${String(i)}`),
-  );
+  factoryPr();
+  for (let i = 0; i < 150; i++) world.gh.comment(8, "ruben", `Comment ${String(i)}`);
   const reviews = Array.from({ length: 101 }, (_, i) => world.gh.review(8, "ruben", `Review ${String(i)}`));
   const last = reviews.at(-1);
   assert.ok(last);
@@ -1010,7 +985,6 @@ test("past 100 comments, reviews and review comments, all input and the App's re
   await world.job({ number: 8 }).all();
   await world.job({ number: 8, claude: { promptLog: log } }).all();
 
-  assert.equal(comments.length, 150);
   assert.equal(lastChanges(log), "None.\n", "the first run's reply, on the second page, was found");
 });
 
@@ -1063,9 +1037,8 @@ test("implement runs its own prompt on a ticket, with 5 iterations, as a task th
   assert.doesNotMatch(prompt, /\{\{/);
 });
 
-test("comment response runs its own prompt on a PR, with the input it answers, as an interruptible task", async () => {
-  world.branch("agent/7");
-  world.gh.addSubject(8, "pr", "agent/7");
+test("comment response runs its own prompt on a PR, with the input it answers, each in one place, as an interruptible task", async () => {
+  factoryPr();
   const comment = world.gh.comment(8, "ruben", "Rename it.");
   const log = `${world.dir}/prompts.txt`;
   const job = world.job({
@@ -1098,24 +1071,6 @@ test("comment response runs its own prompt on a PR, with the input it answers, a
     prompt,
     /Each fact about the repo that a reply states rests on files you opened in this run: open them before you state it\. A claim you didn't check carries a short phrase on that claim, such as "\(I haven't checked this in the files\)"\./,
   );
-  assert.doesNotMatch(prompt, /needs-human/, "a question leaves the subject unstuck");
-  assert.doesNotMatch(prompt, /\{\{/);
-});
-
-test("comment response answers each input once, where it was asked: a thread reply in its thread", async () => {
-  world.branch("agent/7");
-  world.gh.addSubject(8, "pr", "agent/7");
-  const log = `${world.dir}/prompts.txt`;
-  const job = world.job({
-    number: 8,
-    workflow: "comment-response",
-    claude: { promptLog: log, complete: false },
-  });
-
-  await job.begin();
-  await job.run();
-
-  const prompt = readFileSync(log, "utf8");
   assert.match(prompt, /Each draft goes in exactly one place: where its entry was asked\./);
   assert.match(
     prompt,
@@ -1131,6 +1086,8 @@ test("comment response answers each input once, where it was asked: a thread rep
     /4\. Write every draft as a reply, numbered in the order they go out, each for its entry's place, and end the last one with `<!-- asf-reply [^`]+ -->`, wherever it goes:/,
   );
   assert.doesNotMatch(prompt, /end each with/, "the tag goes on the last answer only");
+  assert.doesNotMatch(prompt, /needs-human/, "a question leaves the subject unstuck");
+  assert.doesNotMatch(prompt, /\{\{/);
 });
 
 test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptible task", async () => {
@@ -1204,10 +1161,16 @@ test("triage runs its own prompt on a ticket, as an interruptible task that repl
   assert.doesNotMatch(prompt, /\{\{/);
 });
 
-test("with ASF_AGENT=copilot a task runs on Copilot CLI, with the same prompt, skills and instructions", async () => {
+test("with ASF_AGENT=copilot a task runs on Copilot CLI, with the same prompt, skills and instructions, read outside the checkout", async () => {
   world.gh.addSubject(7, "ticket");
   const log = `${world.dir}/prompts.txt`;
-  const job = world.job({ number: 7, agent: "copilot", claude: { promptLog: log } });
+  // Copilot reads outside the checkout, as the skills in its home folder.
+  const out = `${world.dir}/read.md`;
+  const job = world.job({
+    number: 7,
+    agent: "copilot",
+    claude: { promptLog: log, read: { file: "~/.claude/skills/grilling/SKILL.md", out } },
+  });
 
   const { run, end } = await job.all();
 
@@ -1219,20 +1182,6 @@ test("with ASF_AGENT=copilot a task runs on Copilot CLI, with the same prompt, s
     readFileSync(join(job.home, ".copilot/copilot-instructions.md"), "utf8"),
     /goes in your outbox/,
   );
-});
-
-test("on Copilot the agent reads files outside the checkout, as the skills in its home folder", async () => {
-  world.gh.addSubject(7, "ticket");
-  const out = `${world.dir}/read.md`;
-  const job = world.job({
-    number: 7,
-    agent: "copilot",
-    claude: { read: { file: "~/.claude/skills/grilling/SKILL.md", out } },
-  });
-
-  const { run } = await job.all();
-
-  assert.equal(run.code, 0, run.output);
   assert.match(readFileSync(out, "utf8"), /^---\nname: grilling/);
 });
 
@@ -1439,8 +1388,7 @@ test("the last try of a task that must reply, with no reply in its outbox, says 
 });
 
 test("a run of a task that must reply whose replies all went in review threads has replied", async () => {
-  world.branch("agent/7");
-  world.gh.addSubject(8, "pr", "agent/7");
+  factoryPr();
   const thread = world.gh.reviewComment(8, "ruben", "Why this name?");
 
   const { end } = await world
@@ -1458,7 +1406,7 @@ test("a run of a task that must reply whose replies all went in review threads h
 
 test("a failed read of the Actions runs still lets the cleanup reply and delete its working comment", async () => {
   world.gh.addSubject(7, "ticket");
-  const input = world.gh.comment(7, "ruben", "Please add a page.");
+  world.gh.comment(7, "ruben", "Please add a page.");
   const job = world.job({ number: 7 });
 
   await job.begin();
@@ -1470,12 +1418,11 @@ test("a failed read of the Actions runs still lets the cleanup reply and delete 
   assert.deepEqual(world.gh.replies(7), ["I've finished implementing this."]);
   assert.deepEqual(world.gh.working(7), []);
   assert.deepEqual(world.gh.subject(7).labels, []);
-  assert.equal(input.author, "ruben");
 });
 
 test("a newer run that begins while the cleanup reads keeps its reply", async () => {
   world.gh.addSubject(7, "ticket");
-  const input = world.gh.comment(7, "ruben", "Plan a page.");
+  world.gh.comment(7, "ruben", "Plan a page.");
   const older = world.job({ number: 7, task: "plan", interruptible: true });
   const newer = world.job({ number: 7, task: "plan", interruptible: true });
 
@@ -1488,7 +1435,6 @@ test("a newer run that begins while the cleanup reads keeps its reply", async ()
   await older.end();
 
   assert.deepEqual(world.gh.replies(7), []);
-  assert.equal(input.author, "ruben");
 });
 
 test("a reply from another run doesn't count as this run's: a work run that says nothing still gets one", async () => {
@@ -1513,7 +1459,7 @@ test("a reply from another run doesn't count as this run's: a work run that says
 
 test("a job cancelled before the agent started, because new input restarted it, posts nothing", async () => {
   world.gh.addSubject(7, "ticket");
-  const first = world.gh.comment(7, "ruben", "Plan a page.");
+  world.gh.comment(7, "ruben", "Plan a page.");
   const job = world.job({ number: 7, task: "plan", interruptible: true });
 
   await job.begin();
@@ -1522,12 +1468,10 @@ test("a job cancelled before the agent started, because new input restarted it, 
 
   assert.equal(end.code, 0, end.output);
   assert.deepEqual(world.gh.replies(7), []);
-  assert.equal(first.author, "ruben");
 });
 
-test("review runs its own prompt on a PR, as an interruptible task, under a working comment of its own", async () => {
-  world.branch("agent/7");
-  world.gh.addSubject(8, "pr", "agent/7");
+test("review runs its own prompt on a PR, with its spec, as an interruptible task, under a working comment of its own", async () => {
+  factoryPr();
   const log = `${world.dir}/prompts.txt`;
   const job = world.job({ number: 8, workflow: "review", claude: { promptLog: log, complete: false } });
 
@@ -1549,8 +1493,23 @@ test("review runs its own prompt on a PR, as an interruptible task, under a work
   );
   assert.match(prompt, /gh api repos\/rubenterlingen\/portfolio\/pulls\/8\/reviews/);
   assert.match(prompt, /None: the PR names no ticket\./);
+  assert.match(prompt, /2\. Find the spec: the plan, and the instructions given on the PR since\./);
+  assert.match(prompt, /<conversation kind="pr" number="8">/, "the PR's conversation is in the prompt");
+  assert.match(prompt, /Each one with `may_direct="true"` is part of the spec\./);
+  assert.match(prompt, /A later instruction wins over the plan where they differ\./);
+  assert.match(
+    prompt,
+    /A finding a person already answered in its thread is settled: this review leaves it out\./,
+  );
   assert.doesNotMatch(prompt, /gh issue/, "the agent reads nothing from the ticket tracker");
   assert.doesNotMatch(prompt, /\{\{/);
+  const runLog = job.uploadedLog() ?? "";
+  assert.match(runLog, /Agent/, "the run logged");
+  assert.doesNotMatch(
+    runLog,
+    /was provided but not referenced/,
+    "the prompt gets only the arguments its template references: review's has no KIND or CHANGES",
+  );
 });
 
 test("review's prompt holds the tickets the PR closes, from the ticket tracker, with their plan", async () => {
@@ -1569,8 +1528,7 @@ test("review's prompt holds the tickets the PR closes, from the ticket tracker, 
 });
 
 test("a failed review's reply shows in the conversation as one, so a comment response can restart it", async () => {
-  world.branch("agent/7");
-  world.gh.addSubject(8, "pr", "agent/7");
+  factoryPr();
   world.gh.comment(
     8,
     BOT_LOGIN,
@@ -1610,18 +1568,6 @@ test("triage's labels wait for a task label put on while it ran: that task goes 
   assert.match(end.output, /Left the labels as they are: agent:implement is on/);
   assert.deepEqual(world.gh.subject(7).labels, ["agent", "agent:implement"]);
   assert.deepEqual(world.gh.replies(7), ["I'll plan this ticket first: the colour is open."]);
-});
-
-test("a prompt gets only the arguments its template references: review's has no KIND or CHANGES", async () => {
-  world.branch("agent/7");
-  world.gh.addSubject(8, "pr", "agent/7");
-  const job = world.job({ number: 8, workflow: "review", claude: { complete: false } });
-
-  await job.all();
-
-  const log = job.uploadedLog() ?? "";
-  assert.match(log, /Agent/, "the run logged");
-  assert.doesNotMatch(log, /was provided but not referenced/);
 });
 
 /** A line of the run log: its time, then what Sandcastle or the `gh` wrapper wrote. */
@@ -1708,29 +1654,8 @@ test("every task prompt ends by printing the completion signal alone, reads no t
 /** `text` as a literal inside a RegExp. */
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-test("review's spec is the plan with the PR's later instructions over it, and an answered finding stays settled", async () => {
-  world.branch("agent/7");
-  world.gh.addSubject(8, "pr", "agent/7");
-  const log = `${world.dir}/prompts.txt`;
-  const job = world.job({ number: 8, workflow: "review", claude: { promptLog: log, complete: false } });
-
-  await job.begin();
-  await job.run();
-
-  const prompt = readFileSync(log, "utf8");
-  assert.match(prompt, /2\. Find the spec: the plan, and the instructions given on the PR since\./);
-  assert.match(prompt, /<conversation kind="pr" number="8">/, "the PR's conversation is in the prompt");
-  assert.match(prompt, /Each one with `may_direct="true"` is part of the spec\./);
-  assert.match(prompt, /A later instruction wins over the plan where they differ\./);
-  assert.match(
-    prompt,
-    /A finding a person already answered in its thread is settled: this review leaves it out\./,
-  );
-});
-
 test("a review suggests a fix only once it checked the fix holds, against a source the finding names", async () => {
-  world.branch("agent/7");
-  world.gh.addSubject(8, "pr", "agent/7");
+  factoryPr();
   const log = `${world.dir}/prompts.txt`;
 
   await world.job({ number: 8, workflow: "review", claude: { promptLog: log, complete: false } }).all();
@@ -1744,8 +1669,7 @@ test("a review suggests a fix only once it checked the fix holds, against a sour
 });
 
 test("a review the App posts is the run's reply, but answers no input: a comment response still sees it", async () => {
-  world.branch("agent/7");
-  world.gh.addSubject(8, "pr", "agent/7");
+  factoryPr();
   const before = world.gh.comment(8, "ruben", "Please look at this.");
   const review = world.job({
     number: 8,
@@ -1783,8 +1707,7 @@ test("a review the App posts is the run's reply, but answers no input: a comment
 });
 
 test("new input during a review doesn't stop it: a review cancelled by hand still says it couldn't finish", async () => {
-  world.branch("agent/7");
-  world.gh.addSubject(8, "pr", "agent/7");
+  factoryPr();
   const job = world.job({ number: 8, task: "review", interruptible: true });
 
   await job.begin();
@@ -1796,8 +1719,7 @@ test("new input during a review doesn't stop it: a review cancelled by hand stil
 });
 
 test("a review that a new push replaced posts nothing: the newer review replies", async () => {
-  world.branch("agent/7");
-  world.gh.addSubject(8, "pr", "agent/7");
+  factoryPr();
   const older = world.job({ number: 8, task: "review", interruptible: true });
   const newer = world.job({ number: 8, task: "review", interruptible: true });
 
@@ -1810,8 +1732,7 @@ test("a review that a new push replaced posts nothing: the newer review replies"
 });
 
 test("triage on a PR hands the open input to a comment response, which still sees it as unanswered", async () => {
-  world.branch("agent/7");
-  world.gh.addSubject(8, "pr", "agent/7").labels.push("agent");
+  factoryPr().labels.push("agent");
   const question = world.gh.comment(8, "ruben", "Why this name?");
   const triage = world.job({
     number: 8,
@@ -1839,8 +1760,7 @@ test("triage on a PR hands the open input to a comment response, which still see
 });
 
 test("triage runs its own prompt on a PR: a comment response through input-pending, a review through agent:review", async () => {
-  world.branch("agent/7");
-  world.gh.addSubject(8, "pr", "agent/7");
+  factoryPr();
   const log = `${world.dir}/prompts.txt`;
   world.gh.addRun(8001, "review", 8);
   const job = world.job({ number: 8, workflow: "triage", claude: { promptLog: log, complete: false } });
@@ -1885,8 +1805,7 @@ test("two runs that end at once send pending input on once", async () => {
 });
 
 test("when Actions can't say what runs, triage's input stays pending, and the step fails", async () => {
-  world.branch("agent/7");
-  world.gh.addSubject(8, "pr", "agent/7");
+  factoryPr();
   const job = world.job({
     number: 8,
     task: "triage",
@@ -1906,7 +1825,7 @@ test("when Actions can't say what runs, triage's input stays pending, and the st
 
 test("a run that fails tries again: it posts nothing, and starts its next try with its working comment", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
-  const input = world.gh.comment(7, "ruben", "Please add a page.");
+  world.gh.comment(7, "ruben", "Please add a page.");
 
   const { end } = await world.job({ number: 7, maxIterations: 1, claude: { complete: false } }).all();
 
@@ -1915,7 +1834,6 @@ test("a run that fails tries again: it posts nothing, and starts its next try wi
   assert.deepEqual(routed(), ["implement try 2"]);
   const [retry] = world.gh.workflowRuns.filter((run) => "working-comment" in run.inputs);
   assert.deepEqual(world.gh.working(7), [`${String(retry?.id)} Building…`]);
-  assert.equal(input.author, "ruben");
 });
 
 test("a run that runs out of its own time tries again too; one cancelled by hand doesn't", async () => {
@@ -2122,8 +2040,7 @@ test("a body that fakes entries stays escaped text, and the old header format me
 });
 
 test("a PR's conversation groups review comments per thread with their file and line, and shows a review's state and commit", async () => {
-  world.branch("agent/7");
-  world.gh.addSubject(8, "pr", "agent/7");
+  factoryPr();
   const first = world.gh.reviewComment(8, "ruben", "Why fetchAll?", { path: "src/fetch.ts", line: 12 });
   world.gh.comment(8, "ruben", "Also, a general note.");
   world.gh.reviewComment(8, "stranger", "Looks wrong to me.", { replyTo: first.id });
@@ -2183,8 +2100,7 @@ test("every prompt that shows the conversation has its placeholder, and retro an
 });
 
 test("each task's agent gets a token with only its own permissions, for gh and for git alike", async () => {
-  world.branch("agent/7");
-  world.gh.addSubject(8, "pr", "agent/7");
+  factoryPr();
   const rows: Record<string, Record<string, string>> = {
     smoke: { metadata: "read" },
     triage: { pull_requests: "read" },

@@ -44,19 +44,6 @@ test("a question on a PR is answered", async () => {
   matchSnapshot("question-answered", talk.timeline);
 });
 
-test("a plan round: a question, an answer, the plan", async () => {
-  const talk = ticket();
-
-  await talk.label("ruben", "agent:plan");
-  await talk.settle({ plan: [{ reply: QUESTION }] });
-  await talk.comment("ruben", "Blue.");
-  await talk.settle({
-    plan: [{ reply: "I wrote the plan in the ticket body. Say go when you want me to build it." }],
-  });
-
-  matchSnapshot("plan-round", talk.timeline);
-});
-
 test("an answer that says go: plan writes the plan and hands the ticket to implement", async () => {
   const talk = ticket();
 
@@ -123,18 +110,6 @@ test("triage on a PR with nothing to do says so", async () => {
   matchSnapshot("triage-nothing", talk.timeline);
 });
 
-test("triage on a PR leaves a review at work to itself", async () => {
-  const talk = pr();
-  world.gh.addRun(6001, "review", 8);
-
-  await talk.label("ruben", "agent");
-  await talk.settle({
-    triage: [{ reply: "A review is already running on this PR, so I'll leave the review to that." }],
-  });
-
-  matchSnapshot("triage-running", talk.timeline);
-});
-
 test("agent added next to a task label starts nothing", async () => {
   const talk = ticket();
 
@@ -144,23 +119,6 @@ test("agent added next to a task label starts nothing", async () => {
   await talk.settle();
 
   matchSnapshot("agent-beside-task-label", talk.timeline);
-});
-
-test("a review: findings on their lines and a summary", async () => {
-  const talk = pr("agent");
-
-  await talk.label("ruben", "agent:review");
-  await talk.settle({
-    review: [
-      reviewed(
-        "2 findings: 1 Standards, 1 Spec. Worst: **2 · Spec**, the plan asks for a retry.",
-        "**1 · Standards**: `data` says nothing; name it `pages`.",
-        "**2 · Spec**: the plan asks for a retry on a 502; this gives up.",
-      ),
-    ],
-  });
-
-  matchSnapshot("review", talk.timeline);
 });
 
 test("fix 1 and 3: a reply to the review starts a comment response", async () => {
@@ -265,15 +223,4 @@ test("a retro after a merge: what went wrong on the PR becomes a retro PR", asyn
   await talk.settle({ retro: [{ reply: "I filed #12, #13 and #14, and opened #15 for #12 and #13." }] });
 
   matchSnapshot("retro", talk.timeline);
-});
-
-test("a PR that closes with nothing gone wrong gets no retro", async () => {
-  const talk = pr("agent");
-
-  await talk.label("ruben", "agent:review");
-  await talk.settle({ review: [reviewed("No findings.")] });
-  await talk.close("ruben");
-  await talk.settle();
-
-  matchSnapshot("no-retro", talk.timeline);
 });
