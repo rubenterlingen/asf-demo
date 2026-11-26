@@ -298,3 +298,19 @@ test("set_labels takes the run's own task label off, and no other task label, on
   assert.equal(swapped.isError, false, swapped.text);
   assert.deepEqual(world.gh.subject(7).labels, ["agent:review", "planned"]);
 });
+
+test("only the run's last reply carries its tag: one with more to follow goes without it", async () => {
+  world.gh.addSubject(8, "pr", "agent/7");
+  const finding = world.gh.reviewComment(8, "ruben", "Rename this.");
+  tools = await Tools.start(world, { task: "comment-response", key: "8" });
+
+  await tools.call("reply", { text: "Renamed it.", thread: finding.id, more: true });
+  await tools.call("reply", { text: "That's all." });
+
+  const answer = world.gh
+    .subject(8)
+    .reviews.flatMap((r) => r.comments)
+    .find((c) => c.replyTo === finding.id);
+  assert.equal(answer?.body, "Renamed it.");
+  assert.equal(world.gh.subject(8).comments.at(-1)?.body, `That's all.\n\n${REPLY_TAG}`);
+});

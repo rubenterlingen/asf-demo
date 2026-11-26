@@ -203,7 +203,14 @@ test("after a failed review, try again restarts it", async () => {
   await talk.comment("ruben", "Try again.");
   await talk.settle({
     "comment-response": [
-      { reply: "Starting the review again.", unlabels: ["agent:review"], labels: ["agent:review"] },
+      {
+        tools: {
+          calls: [
+            { name: "hand_off", args: { task: "review" } },
+            { name: "reply", args: { text: "Starting the review again." } },
+          ],
+        },
+      },
     ],
     review: [reviewed("No findings.")],
   });

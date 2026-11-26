@@ -287,7 +287,7 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
     if (refused) throw new Error("A write held a secret: none of the outbox is posted.");
     const outbox = postsOutbox(run.task)
       ? await readOutbox(options.workspace.checkout)
-      : { tickets: [], replies: [], labels: [] };
+      : { tickets: [], replies: [] };
     const replied =
       outbox.replies.length > 0 || readJournal(options.tools.journal).some((done) => done.tool === "reply");
     if (result === "success" && mustReply(run.task) && !replied) {
@@ -300,7 +300,6 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
     if (outbox.review) console.log(`The code review before the PR:\n${outbox.review}`);
     return postOutbox(outbox, {
       trackers,
-      gh,
       subject: run.subject,
       factory: options.factory,
     });

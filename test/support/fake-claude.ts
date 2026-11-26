@@ -30,18 +30,12 @@ export type Scenario = {
    * asf tools, else in the outbox, with the reply tag its prompt gives.
    */
   reply?: string;
-  /** Write a reply to the outbox for the review thread that starts with review comment `to`, after `reply`, with the prompt's reply tag. */
+  /** Reply with the `reply` tool in the review thread that starts with review comment `to`, after `reply`. */
   threadReply?: { to: number; body: string };
   /** End the reply with the prompt's hand-off tag instead of its reply tag. */
   handoff?: boolean;
   /** Post one review with event COMMENT on the run's PR: this body, with the reply tag, and these inline findings. */
   review?: { body: string; comments: { path: string; line: number; body: string }[] };
-  /** Write to the outbox that these labels come off the run's ticket or PR. */
-  unlabels?: string[];
-  /** Write to the outbox that these labels go on the run's ticket or PR, after `unlabels`. */
-  labels?: string[];
-  /** Write this to the outbox as the ticket's new body. */
-  body?: string;
   /** Write these files in the outbox, by their path in `.asf/`, after everything else; `{{REPLY_TAG}}` becomes the prompt's reply tag. */
   outbox?: Record<string, string>;
   /**
@@ -208,8 +202,8 @@ if (scenario.reply && !postsOutbox(process.env.ASF_TASK ?? "")) {
 
 if (scenario.threadReply) {
   const { to, body } = scenario.threadReply;
-  toOutbox(`replies/2-thread-${String(to)}.md`, [body, tag()].filter(Boolean).join("\n\n"));
-  say("Wrote the reply in the thread.");
+  await callTools([{ name: "reply", args: { text: body, thread: to } }]);
+  say("Replied in the thread.");
 }
 
 if (scenario.review) {
@@ -220,17 +214,6 @@ if (scenario.review) {
   });
   say("Reviewed.");
 }
-
-const labelLines = [
-  ...(scenario.unlabels ?? []).map((label) => `remove ${label}`),
-  ...(scenario.labels ?? []).map((label) => `add ${label}`),
-];
-if (labelLines.length) {
-  toOutbox("labels", `${labelLines.join("\n")}\n`);
-  say("Wrote the labels.");
-}
-
-if (scenario.body !== undefined) toOutbox("body.md", scenario.body);
 
 for (const [path, content] of Object.entries(scenario.outbox ?? {})) {
   toOutbox(path, content.replaceAll("{{REPLY_TAG}}", tag() ?? ""));

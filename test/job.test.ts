@@ -206,73 +206,23 @@ test("implement without new commits pushes nothing and opens no PR: the agent's 
   assert.deepEqual(world.gh.replies(7), ["It's there already."]);
 });
 
-/** When each label change and each of the App's comments on subject `number` happened, oldest first. */
-const changes = (number: number) =>
-  [
-    ...world.gh
-      .subject(number)
-      .labelHistory.map((c) => ({ at: c.createdAt, what: `${c.action} ${c.label}` })),
-    ...(world.gh.subject(number).lastEditedAt === null
-      ? []
-      : [{ at: world.gh.subject(number).lastEditedAt ?? "", what: "edit body" }]),
-    ...world.gh
-      .subject(number)
-      .comments.filter((c) => c.author === BOT_LOGIN)
-      .map((c) => ({ at: c.createdAt, what: `comment ${readTag(c.body).text.trim()}` })),
-  ]
-    .sort((a, b) => a.at.localeCompare(b.at))
-    .map((c) => c.what);
-
-test("the end posts the agent's outbox: the ticket's body, then its label changes in order, then its reply", async () => {
-  world.gh.addSubject(7, "ticket").labels.push("agent:plan");
-  world.gh.comment(7, "ruben", "Blue. Go.");
-  const job = world.job({
-    number: 7,
-    task: "comment-response",
-    interruptible: true,
-    claude: {
-      reply: "I wrote the plan in the ticket body, and I'm starting the implementation.",
-      body: "A page.\n\n## Plan\n\nA blue page.\n",
-      unlabels: ["agent:plan", "agent:implement"],
-      labels: ["planned", "agent:implement"],
-    },
-  });
-
-  const { run, end } = await job.all();
-
-  assert.equal(run.code, 0, run.output);
-  assert.equal(end.code, 0, end.output);
-  assert.equal(world.gh.subject(7).body, "A page.\n\n## Plan\n\nA blue page.");
-  assert.deepEqual(world.gh.subject(7).labels, ["planned", "agent:implement"]);
-  assert.deepEqual(changes(7), [
-    "edit body",
-    "unlabeled agent:plan",
-    "labeled planned",
-    "labeled agent:implement",
-    "comment I wrote the plan in the ticket body, and I'm starting the implementation.",
-  ]);
-  assert.deepEqual(
-    world.gh.tags(7).map((tag) => [tag.task, tag.mark]),
-    [["comment-response", null]],
-    "the reply ends with the tag the agent gave it, and handles the input",
-  );
-});
-
-test("the end posts a PR's replies in the agent's order, one in its review thread, and labels another ticket", async () => {
+test("comment response replies in its order, one in its review thread, and hands off to implement on the PR's ticket", async () => {
   world.branch("agent/7");
   world.gh.addSubject(7, "ticket");
-  world.gh.addSubject(8, "pr", "agent/7");
+  world.gh.addSubject(8, "pr", "agent/7").closes.push(7);
   const finding = world.gh.reviewComment(8, "ruben", "Rename this.");
   const job = world.job({
     number: 8,
     task: "comment-response",
     interruptible: true,
     claude: {
-      outbox: {
-        "replies/1.md": "Handing this to implement on #7.",
-        [`replies/2-thread-${String(finding.id)}.md`]: "Renamed it.",
-        "replies/10.md": "That's all.\n\n{{REPLY_TAG}}",
-        labels: "remove agent:implement on 7\nadd agent:implement on 7\n",
+      tools: {
+        calls: [
+          { name: "hand_off", args: { task: "implement", on: "7" } },
+          { name: "reply", args: { text: "Handing this to implement on #7.", more: true } },
+          { name: "reply", args: { text: "Renamed it.", thread: finding.id, more: true } },
+          { name: "reply", args: { text: "That's all." } },
+        ],
       },
     },
   });
@@ -288,12 +238,12 @@ test("the end posts a PR's replies in the agent's order, one in its review threa
   assert.deepEqual(
     thread.map((c) => c.body),
     ["Renamed it."],
+    "only the last reply carries the run's tag",
   );
   const posted = world.gh.writes.filter((w) => /^(comment|reply) /.test(w)).slice(-3);
   assert.deepEqual(
     posted.map((w) => w.split(" ")[0]),
     ["comment", "reply", "comment"],
-    "1, 2, then 10: by number, not by name",
   );
   assert.deepEqual(world.gh.subject(7).labels, ["agent:implement"]);
   assert.deepEqual(world.gh.subject(8).labels, []);
@@ -304,19 +254,22 @@ test("an outbox the end can't read posts nothing of it, and fails the run, which
   world.gh.comment(7, "ruben", "Please plan a page.");
   const job = world.job({
     number: 7,
-    task: "comment-response",
-    interruptible: true,
-    claude: { reply: "Planned.", outbox: { labels: "add agent:plan please\n" } },
+    task: "implement",
+    claude: { reply: "Planned.", outbox: { "tickets/target/one.md": "Add a check\n\nIt catches this." } },
   });
 
   const { run, end } = await job.all();
 
   assert.equal(run.code, 0, run.output);
   assert.equal(end.code, 1);
-  assert.match(end.output, /\.asf\/labels has 'add agent:plan please'/);
+  assert.match(end.output, /\.asf\/tickets\/target\/one\.md isn't a ticket/);
   assert.deepEqual(world.gh.replies(7), []);
-  assert.deepEqual(world.gh.subject(7).labels, ["agent"]);
-  assert.deepEqual(routed(), ["comment-response try 2"]);
+  assert.deepEqual(
+    world.gh.subject(7).labels,
+    ["agent", "agent:working"],
+    "its retry takes agent:working over",
+  );
+  assert.deepEqual(routed(), ["implement try 2"]);
 });
 
 test("a reply file the end doesn't know by its name fails the run: none of the outbox is posted", async () => {
@@ -1033,17 +986,24 @@ test("comment response runs its own prompt on a PR, with the input it answers, e
   assert.match(prompt, /^You're answering human input on pr #8 in rubenterlingen\/portfolio/);
   assert.match(
     prompt,
-    /a failed review's: its entry in the `<conversation>` has `task="review"` and `mark="failed"`.*note `agent:review` for this PR/,
+    /a failed review's: its entry in the `<conversation>` has `task="review"` and `mark="failed"`\. Restart the review: hand off to review/,
   );
   assert.match(prompt, new RegExp(`- new comment: ${comment.url}\n`));
+  assert.match(prompt, /on a PR, for implement or plan, `on` with its ticket's key, `<n>`\./);
   assert.match(
     prompt,
-    /in `\.asf\/labels`: remove that label, then add it, as two lines, because adding is what starts the task\. For example, for ticket 7 from a PR: `remove agent:implement on 7`, then `add agent:implement on 7`\./,
+    /then run the repo's own checks, as `~\/\.claude\/skills\/implement\/SKILL\.md` runs them\. When they pass, commit it .*When a check fails, commit nothing: draft a reply that says which check failed/,
+    "a change commits only on green, and a red check is in the reply",
   );
+  assert.match(
+    prompt,
+    /An answer or request that changes what the ticket asks: update the ticket's plan with `write_plan`/,
+  );
+  assert.match(prompt, /file it as a follow-up with `file_ticket`, which waits for a person/);
   assert.doesNotMatch(
     prompt,
-    /gh issue (comment|edit)|gh api \S+ -f/,
-    "the agent writes nothing on GitHub itself",
+    /\bgh |\.asf\/|asf-reply/,
+    "comment response talks through the asf tools alone",
   );
   assert.match(
     prompt,
@@ -1052,18 +1012,18 @@ test("comment response runs its own prompt on a PR, with the input it answers, e
   assert.match(prompt, /Each draft goes in exactly one place: where its entry was asked\./);
   assert.match(
     prompt,
-    /- An entry that is a review comment: in its thread, `\.asf\/replies\/<n>-thread-<id>\.md`, where `<id>` is the `id` of the entry's `<review_thread>`\./,
+    /- An entry that is a review comment: in its thread, with `thread` set to the `id` of the entry's `<review_thread>`\./,
   );
-  assert.match(prompt, /- Every other entry: a comment on the pr, `\.asf\/replies\/<n>\.md`\./);
+  assert.match(prompt, /- Every other entry: a comment on the pr, without `thread`\./);
   assert.match(
     prompt,
     /When every entry got its answer in its thread, those answers are the run's replies, and the pr gets none\./,
   );
   assert.match(
     prompt,
-    /4\. Write every draft as a reply, numbered in the order they go out, each for its entry's place, and end the last one with `<!-- asf-reply [^`]+ -->`, wherever it goes:/,
+    /4\. Post every draft with `reply`, in the order they go out, each in its entry's place, and each but the last with `more: true`, so only the last carries the run's tag:/,
+    "the tag goes on the last answer only",
   );
-  assert.doesNotMatch(prompt, /end each with/, "the tag goes on the last answer only");
   assert.doesNotMatch(prompt, /needs-human/, "a question leaves the subject unstuck");
   assert.doesNotMatch(prompt, /\{\{/);
 });
@@ -1360,7 +1320,7 @@ test("a run that succeeds without a reply gets a short one from the cleanup, in 
   ]);
 });
 
-test("a run of a task that must reply, which signals completion with no reply in its outbox, fails and tries again", async () => {
+test("a run of a task that must reply, which signals completion with no reply, fails and tries again", async () => {
   for (const [number, task] of [
     [7, "plan"],
     [8, "triage"],
@@ -1369,14 +1329,22 @@ test("a run of a task that must reply, which signals completion with no reply in
   ] as const) {
     world.gh.addSubject(number, "ticket").labels.push("agent");
     const { run, end } = await world
-      .job({ number, task, interruptible: task !== "smoke", claude: { labels: ["planned"] } })
+      .job({
+        number,
+        task,
+        interruptible: task !== "smoke",
+        claude: { outbox: { "tickets/target/1.md": "Add a check\n\nIt catches this." } },
+      })
       .all();
 
     assert.equal(run.code, 0, run.output);
     assert.equal(end.code, 1, `${task}: the step fails`);
     assert.match(end.output, new RegExp(`${task} wrote no reply, which its prompt asks for`));
     assert.deepEqual(world.gh.replies(number), [], `${task}: a try that will be retried says nothing`);
-    assert.ok(!world.gh.subject(number).labels.includes("planned"), `${task}: none of the outbox is posted`);
+    assert.ok(
+      ![...world.gh.subjects.values()].some((s) => s.title === "Add a check"),
+      `${task}: nothing is filed`,
+    );
   }
   assert.deepEqual(routed(), ["plan try 2", "triage try 2", "comment-response try 2", "smoke try 2"]);
 });
@@ -2110,7 +2078,7 @@ test("each task's agent reads the repo with git, and gets a gh token only while 
     review: { pull_requests: "write", contents: "read" },
     plan: undefined,
     implement: { contents: "read", pull_requests: "read" },
-    "comment-response": { contents: "read", pull_requests: "read" },
+    "comment-response": undefined,
     retro: undefined,
   };
 

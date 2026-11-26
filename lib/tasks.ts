@@ -122,7 +122,6 @@ export const TASKS = {
     tools: [...READ_TOOLS, "open_pr", "reply", "update_working_comment"],
   },
   "comment-response": {
-    outbox: true,
     setup: true,
     interruptible: true,
     conversation: true,
@@ -130,7 +129,6 @@ export const TASKS = {
     mustReply: true,
     work: "answering you",
     working: "Thinking…",
-    gh: READS,
     label: INPUT_PENDING,
     tools: [...READ_TOOLS, "reply", "write_plan", "hand_off", "file_ticket"],
     handsOffTo: ["plan", "implement", "review"],

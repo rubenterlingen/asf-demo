@@ -24,8 +24,8 @@ a `GH_TOKEN` with only its task's permissions (`lib/tasks.ts`, `gh`):
 |---|---|
 | smoke | Metadata: read |
 | review | Pull requests: write, Contents: read |
-| implement, comment response | Contents, Pull requests: read |
-| triage, plan, retro | none |
+| implement | Contents, Pull requests: read |
+| triage, plan, comment response, retro | none |
 
 Beside it, Begin starts the run's ASF tool set, `asf` (`lib/tools/`): an MCP server over stdio
 that Claude Code gets with `--mcp-config` and Copilot CLI with `--additional-mcp-config`, with
@@ -35,7 +35,7 @@ Pull requests write and the CI results read, never Contents write. Each task's t
 `lib/tasks.ts` (`tools`); every call goes in the run log, and a write that holds one of the run's
 secrets or a token's shape is refused and fails the run: the end then posts none of the run's
 outbox. The end also scans the commits it would push the same way, and a hit refuses the push and
-fails the run. Triage and plan talk to the ticket or PR through these tools alone; the other tasks still
+fails the run. Triage, plan and comment response talk to the ticket or PR through these tools alone; the other tasks still
 write to their outbox (`outbox` in `lib/tasks.ts`).
 
 For a target repo with a Jira ticket tracker, the server also holds Jira's token, until the
@@ -45,7 +45,7 @@ write through the tools is scanned for secrets.
 
 Beside the tools, the agent reads nothing from the ticket tracker: Begin puts what it needs of it in
 the prompt (the conversation, the tickets a reviewed PR closes) or in the retro's inputs. An outbox
-task's agent writes its replies, label changes and a ticket's new body to its outbox, `.asf/` in the
+task's agent writes its replies to its outbox, `.asf/` in the
 checkout, and the run's end posts them through the ticket tracker (`lib/outbox.ts`,
 `lib/tracker.ts`), whatever the run's result, before anything else. A retro's tickets go there
 too, and the end files them first. A run of a task whose prompt asks for a reply (triage, plan,

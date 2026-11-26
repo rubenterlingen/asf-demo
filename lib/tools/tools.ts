@@ -207,12 +207,18 @@ const TOOLS: Record<ToolName, Tool> = {
 
   reply: {
     description:
-      "Posts a reply on the run's ticket or PR, or with `thread` in that review thread, by the thread's id. The run's hidden tag is added for you. Replies are append-only.",
+      "Posts a reply on the run's ticket or PR, or with `thread` in that review thread, by the thread's id. The run's hidden tag is added to its last reply for you. Replies are append-only.",
     params: {
       text: { type: "string", description: "The reply, in Markdown." },
       thread: {
         type: "number",
         description: "A review thread's id, from read_conversation.",
+        optional: true,
+      },
+      more: {
+        type: "boolean",
+        description:
+          "true when another reply of this run follows: only the run's last reply carries its tag.",
         optional: true,
       },
       leaves_input: {
@@ -234,7 +240,8 @@ const TOOLS: Record<ToolName, Tool> = {
       if (args.leaves_input === true) {
         tag = scope.handoffTag ?? refuse(`${scope.task} hands no input on: its replies answer it.`);
       }
-      const id = await commentsOn(trackers.of(subject), gh, subject).create(`${body}\n\n${tag}`, thread);
+      const text = args.more === true ? body : `${body}\n\n${tag}`;
+      const id = await commentsOn(trackers.of(subject), gh, subject).create(text, thread);
       return { posted: id };
     },
   },
