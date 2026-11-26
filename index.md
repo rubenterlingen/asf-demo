@@ -18,6 +18,7 @@ Memory of the chief-of-staff session for ASF (`rubenterlingen/asf-demo`). Every 
 - [subsystem-receiver](subsystem-receiver.md): the webhook receiver on Vercel.
 
 ## Measurements
+- [decision-warm-session](decision-warm-session.md): a warm session per subject, all on Vercel (#80, 2026-11-26).
 - [timings](timings.md): where the time goes from a comment to the working comment and the reply.
 
 ## Specs
