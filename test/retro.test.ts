@@ -564,7 +564,7 @@ test("a retro's run collects the PR, the tickets it closes and their runs' logs 
   assert.equal(world.filesOn("agent/7")?.includes("AGENTS.md"), false);
 });
 
-test("a retro's agent gets no token for asf-demo: its begin reads asf-demo's open retro tickets into its inputs", async () => {
+test("a retro never reads asf-demo's tickets: its inputs list the target's open retro tickets and retro PRs alone", async () => {
   humanPr().labels.push("agent:retro");
   world.gh.addSubject(30, "ticket").labels.push("retro");
   world.gh.addSubject(31, "ticket").labels.push("agent");
@@ -577,17 +577,13 @@ test("a retro's agent gets no token for asf-demo: its begin reads asf-demo's ope
 
   await job.all();
 
-  assert.doesNotMatch(job.exported, /ASF_TICKETS_TOKEN/);
   assert.ok(
-    [...world.gh.tokenPermissions.values()].some((p) => JSON.stringify(p) === '{"issues":"read"}'),
-    "begin read asf-demo's tickets with a token that only reads them",
+    ![...world.gh.tokenPermissions.values()].some((p) => JSON.stringify(p) === '{"issues":"read"}'),
+    "no token reads asf-demo's tickets",
   );
   const work = readFileSync(join(job.runner, "temp", "inputs", "open-retro-work.md"), "utf8");
   assert.match(work, /<retro_ticket tracker="target" key="30" /);
-  assert.match(
-    work,
-    /<retro_ticket tracker="factory" key="57" [^>]*>\n<title>Sharpen the retro prompt<\/title>/,
-  );
+  assert.doesNotMatch(work, /tracker="factory"|Sharpen the retro prompt/, "asf-demo's tickets stay unread");
   assert.match(
     work,
     /<retro_pr number="40" head_ref="agent\/retro-9" [^>]*>\n<body>\nRetro of #9\.\nCloses #30\n<\/body>/,
@@ -595,24 +591,39 @@ test("a retro's agent gets no token for asf-demo: its begin reads asf-demo's ope
   assert.doesNotMatch(work, /key="31"/, "only retro tickets");
 });
 
-test("a retro's end files its tickets: the target's and the factory's, with agent and retro, on: as a comment, and their references in the PR and the reply", async () => {
+test("a retro files its tickets through its tools: the target's and the factory's, with agent and retro, `on` as a comment, and their references in the PR and the reply", async () => {
   humanPr().labels.push("agent:retro");
   world.gh.addSubject(30, "ticket").labels.push("agent", "retro");
-  world.gh.factory.addSubject(57, "ticket").labels.push("agent", "retro");
+  const url = "`https://github.com/rubenterlingen/portfolio/pull/20`";
+  const n = String(world.gh.nextNumber());
   const job = world.job({
     number: 20,
     workflow: "retro",
     claude: {
       commit: { file: "AGENTS.md", content: "Lint first." },
-      pr: "Retro of #20: lint first\n\nRetro of #20.\nCloses {{ticket:target/1}}\n\n1. Lint first.",
-      outbox: {
-        "tickets/target/1.md": "Lint before pushing\n\nThe CI failed on lint.",
-        "tickets/target/2.md": "on: 30\n\nAgain on #20.",
-        "tickets/factory/1.md":
-          "Tell the agent to lint\n\n`https://github.com/rubenterlingen/portfolio/pull/20`",
-        "tickets/factory/2.md": "on: 57\n\n`https://github.com/rubenterlingen/portfolio/pull/20`",
-        "replies/1.md":
-          "I filed {{ticket:target/1}} and added this to {{ticket:target/2}}, and I'm opening a retro PR for {{ticket:target/1}}.\n\n{{REPLY_TAG}}",
+      tools: {
+        calls: [
+          {
+            name: "file_retro_ticket",
+            args: { where: "target", title: "Lint before pushing", body: "The CI failed on lint." },
+          },
+          { name: "file_retro_ticket", args: { where: "target", on: "30", body: "Again on #20." } },
+          {
+            name: "file_retro_ticket",
+            args: { where: "factory", title: "Tell the agent to lint", body: url },
+          },
+          {
+            name: "open_pr",
+            args: {
+              title: "Retro of #20: lint first",
+              body: `Retro of #20.\nCloses #${n}\n\n1. Lint first.`,
+            },
+          },
+          {
+            name: "reply",
+            args: { text: `I filed #${n} and added this to #30, and I'm opening a retro PR for #${n}.` },
+          },
+        ],
       },
     },
   });
@@ -620,42 +631,25 @@ test("a retro's end files its tickets: the target's and the factory's, with agen
   const { end } = await job.all();
 
   assert.equal(end.code, 0, end.output);
-  const filed = [...world.gh.subjects.values()].find((s) => s.title === "Lint before pushing");
-  assert.ok(filed, "the target's ticket");
-  assert.deepEqual([filed.body, filed.labels], ["The CI failed on lint.", ["agent", "retro"]]);
+  const filed = world.gh.subjects.get(Number(n));
+  assert.deepEqual(
+    [filed?.title, filed?.body, filed?.labels],
+    ["Lint before pushing", "The CI failed on lint.", ["agent", "retro"]],
+  );
   assert.ok(world.gh.repoLabels.has("retro"), "the label made where it was missing");
   assert.deepEqual(world.gh.replies(30), ["Again on #20."]);
   const own = [...world.gh.factory.subjects.values()].find((s) => s.title === "Tell the agent to lint");
   assert.ok(own, "the factory's ticket, in asf-demo");
   assert.deepEqual(own.labels, ["agent", "retro"]);
-  assert.deepEqual(world.gh.factory.replies(57), ["`https://github.com/rubenterlingen/portfolio/pull/20`"]);
-  const n = String(filed.number);
+  const factoryTokens = [...world.gh.tokenPermissions.values()].filter(
+    (p) => JSON.stringify(p) === '{"issues":"write"}',
+  );
+  assert.equal(factoryTokens.length, 1, "the retro's server gets a token that writes asf-demo's issues");
   assert.deepEqual(world.gh.replies(20), [
     `I filed #${n} and added this to #30, and I'm opening a retro PR for #${n}.`,
   ]);
   const retroPr = [...world.gh.subjects.values()].find((s) => s.headRef === "agent/retro-20");
   assert.equal(retroPr?.body, `Retro of #20.\nCloses #${n}\n\n1. Lint first.`);
-});
-
-test("a placeholder that names no ticket of the outbox fails the retro, and files nothing", async () => {
-  humanPr().labels.push("agent:retro");
-  const before = world.gh.subjects.size;
-  const job = world.job({
-    number: 20,
-    workflow: "retro",
-    claude: {
-      commit: { file: "AGENTS.md", content: "Lint first." },
-      pr: "Retro of #20: lint\n\nCloses {{ticket:target/2}}",
-      outbox: { "tickets/target/1.md": "Lint before pushing\n\nIt failed." },
-    },
-  });
-
-  const { end } = await job.all();
-
-  assert.equal(end.code, 1);
-  assert.match(end.output, /\{\{ticket:target\/2\}\} names no ticket in \.asf\/tickets/);
-  assert.equal(world.gh.subjects.size, before, "no ticket, no PR");
-  assert.equal(world.gh.factory.subjects.size, 0);
 });
 
 test("retro runs its own prompt on the closed PR, under a working comment, and its reply marks the PR's retro done", async () => {
@@ -684,25 +678,34 @@ test("retro runs its own prompt on the closed PR, under a working comment, and i
     prompt,
     /commit it to this branch, `agent\/retro-20`: files outside `\.github\/workflows\/` only/,
   );
-  assert.match(prompt, /Write the PR to `\.asf\/pr\.md`: its first line is the title, `Retro of #20: /);
-  assert.doesNotMatch(prompt, /gh pr create|git push/);
+  assert.match(prompt, /Stage the PR with `open_pr`: its title is `Retro of #20: /);
+  assert.doesNotMatch(
+    prompt,
+    /\bgh |\.asf\/|asf-reply|git push/,
+    "the retro talks through the asf tools alone",
+  );
   assert.match(prompt, /open-retro-work\.md/);
   assert.match(prompt, /the closed PR's URL inside backticks/);
   assert.match(prompt, /one line, about this repo only/);
   assert.match(
     prompt,
-    /Write each to `\.asf\/tickets\/target\/<n>\.md`, numbered from 1; the run files it after you, with `agent` and `retro`\./,
+    /with `file_retro_ticket`, `where` set to `target`.* The tool adds `agent` and `retro`/,
   );
   assert.match(
     prompt,
-    /write it to `\.asf\/tickets\/factory\/<n>\.md`/,
+    /with `file_retro_ticket`, `where` set to `factory`/,
     "a factory retro ticket waits for a person in asf-demo too",
   );
-  assert.match(prompt, /the file's first line is `on: <key>`/);
-  assert.match(prompt, /a `Closes \{\{ticket:target\/<n>\}\}` line for each ticket/);
+  assert.match(prompt, /`on` set to its `key`/);
+  assert.match(
+    prompt,
+    /a factory proposal may repeat one: that's fine, as another agent or a person combines and prunes the factory's tickets/,
+    "the retro reads no factory ticket",
+  );
+  assert.match(prompt, /a `Closes <reference>` line for each ticket/);
   assert.match(prompt, /"Nothing to improve from this PR\."/);
   assert.doesNotMatch(prompt, /gh issue|gh label|ASF_TICKETS_TOKEN/, "the agent writes no ticket itself");
-  assert.doesNotMatch(prompt, /\{\{(?!ticket:)/);
+  assert.doesNotMatch(prompt, /\{\{/);
   assert.doesNotMatch(prompt, /\bASF\b/, "the agent never names itself");
   assert.match(
     (await world.route({ number: 20, event: "pull_request", action: "labeled", label: "agent:retro" }))
@@ -711,20 +714,32 @@ test("retro runs its own prompt on the closed PR, under a working comment, and i
   );
 });
 
-test("a retro that signals completion without its reply fails, files none of its tickets, and tries again", async () => {
+test("a retro that signals completion without its reply fails and tries again; the tickets it filed stay, for its retry to find", async () => {
   humanPr().labels.push("agent:retro");
   const job = world.job({
     number: 20,
     workflow: "retro",
-    claude: { outbox: { "tickets/target/1.md": "Add a check\n\nIt catches this." } },
+    claude: {
+      tools: {
+        calls: [
+          {
+            name: "file_retro_ticket",
+            args: { where: "target", title: "Add a check", body: "It catches this." },
+          },
+        ],
+      },
+    },
   });
 
   const { end } = await job.all();
 
   assert.equal(end.code, 1);
-  assert.match(end.output, /retro wrote no reply in \.asf\/replies, which its prompt asks for/);
+  assert.match(end.output, /retro wrote no reply, which its prompt asks for/);
   assert.deepEqual(world.gh.replies(20), []);
-  assert.equal(world.gh.subjects.size, 1, "no retro ticket filed");
+  assert.ok(
+    [...world.gh.subjects.values()].some((s) => s.title === "Add a check" && s.labels.includes("retro")),
+    "a tool's write is made when it is called",
+  );
   assert.deepEqual(
     world.gh.workflowRuns.filter((run) => "working-comment" in run.inputs).map((run) => run.inputs.try),
     ["2"],

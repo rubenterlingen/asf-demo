@@ -1,9 +1,7 @@
 // Reads the job's environment, as the composite action sets it. Only the entry points use this.
-import { appendFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { AgentName, Effort } from "./agent.ts";
-import { connect, connectAsApp, githubIssues, type Asf, type Permissions } from "./github.ts";
-import type { TrackerOf } from "./outbox.ts";
+import { connect, connectAsApp, type Asf, type Permissions } from "./github.ts";
 import type { Run } from "./base.ts";
 import { parseRef } from "./reply.ts";
 import { parseKey, parseRepo } from "./subject.ts";
@@ -92,6 +90,12 @@ export function stepFiles() {
     /** What a task's preparation collects for its agent (lib/prepare.ts). */
     inputs: join(temp, "inputs"),
     logFile: join(required("GITHUB_WORKSPACE"), ".sandcastle/logs/run.log"),
+    /** The agent's MCP config, with the run's ASF tool server (lib/tools/config.ts). */
+    mcpConfig: join(temp, "asf-mcp.json"),
+    /** What the tool server knows of the run, its journal of writes, and the mark of a failed write. */
+    toolsScope: join(temp, "asf-tools.json"),
+    toolsJournal: join(temp, "asf-tools-journal.jsonl"),
+    toolsFailed: join(temp, "asf-tools-failed"),
   };
 }
 
@@ -119,19 +123,7 @@ export async function mintToken(repo: string, permissions: Permissions): Promise
   return token;
 }
 
-/**
- * The factory's own ticket tracker, the GitHub Issues of asf-demo (`repo`, owner/name), with a
- * fresh token with only `permissions`: a retro's factory tickets go there.
- */
-export async function connectFactoryTracker(repo: string, permissions: Permissions): Promise<TrackerOf> {
-  const gh = connect({ apiUrl: apiUrl(), token: await mintToken(repo, permissions) });
-  return { tracker: githubIssues(gh), repo: parseRepo(repo) };
-}
-
-/** Makes a value available to the job's later steps as an environment variable, masked in logs. */
-export async function exportSecret(name: string, value: string): Promise<void> {
-  const file = process.env.GITHUB_ENV;
-  if (!file) return;
+/** Masks a secret in the job's logs. */
+export const mask = (value: string): void => {
   console.log(`::add-mask::${value}`);
-  await appendFile(file, `${name}=${value}\n`);
-}
+};

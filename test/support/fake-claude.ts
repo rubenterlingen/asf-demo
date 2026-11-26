@@ -1,19 +1,20 @@
 // Stands in for the `claude` or `copilot` CLI that Sandcastle starts (FAKE_AGENT says which). It
 // prints that CLI's JSON lines and acts out the scenario in FAKE_CLAUDE (JSON, see Scenario), in
 // the directory it runs in.
-import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, relative, resolve } from "node:path";
+import { relative, resolve } from "node:path";
+import { createInterface } from "node:readline";
 
 export type Scenario = {
   /** Commit this file on the current branch, as the agent does: the run's end pushes it. */
   commit?: { file: string; content: string };
   /** Commit this file on another branch, from the current one, then go back to it. */
   strayCommit?: { branch: string; file: string };
-  /** Write this as `.asf/pr.md`, the PR's title and body. */
+  /** The PR's title and body, as its first line and the rest, staged with `open_pr`. */
   pr?: string;
-  /** Write this as `.asf/review.md`, the code review's result; with a PR, "No findings." unless null. */
+  /** The code review's result, which open_pr takes; with a PR, "No findings." unless null. */
   codeReview?: string | null;
   /** Emit the completion signal (default true). */
   complete?: boolean;
@@ -23,27 +24,25 @@ export type Scenario = {
   promptLog?: string;
   /** Append the arguments the CLI was started with to this file, as one line. */
   argsLog?: string;
-  /** Write this reply to the outbox, for the run's ticket or PR, with the reply tag its prompt gives. */
+  /** Reply this on the run's ticket or PR, with the `reply` tool. */
   reply?: string;
-  /** Write a reply to the outbox for the review thread that starts with review comment `to`, after `reply`, with the prompt's reply tag. */
+  /** Reply with the `reply` tool in the review thread that starts with review comment `to`, after `reply`. */
   threadReply?: { to: number; body: string };
-  /** End the reply with the prompt's hand-off tag instead of its reply tag. */
+  /** Triage's: the reply leaves the input for a comment response (`leaves_input`). */
   handoff?: boolean;
-  /** Post one review with event COMMENT on the run's PR: this body, with the reply tag, and these inline findings. */
+  /** Post one review of the run's PR with `submit_review`: this summary, and these inline findings. */
   review?: { body: string; comments: { path: string; line: number; body: string }[] };
-  /** Write to the outbox that these labels come off the run's ticket or PR. */
-  unlabels?: string[];
-  /** Write to the outbox that these labels go on the run's ticket or PR, after `unlabels`. */
-  labels?: string[];
-  /** Write this to the outbox as the ticket's new body. */
-  body?: string;
-  /** Write these files in the outbox, by their path in `.asf/`, after everything else; `{{REPLY_TAG}}` becomes the prompt's reply tag. */
-  outbox?: Record<string, string>;
   /**
    * Read `file` (`~/` for the home folder), and write what it holds to `out`. Copilot without
    * --allow-all-paths is denied a file outside the directory it runs in, as non-interactive Copilot is.
    */
   read?: { file: string; out: string };
+  /**
+   * Call these ASF tools, in order, through the `asf` server the CLI's MCP config names, and write
+   * their answers to `out`, as JSON: the server starts as the CLI starts it, with the config's own
+   * environment alone.
+   */
+  tools?: { calls: { name: string; args?: Record<string, unknown> }[]; out?: string };
   /** Run `gh` from PATH with these arguments and stdin, and write its stdout, stderr and status to `out`, as JSON. */
   gh?: { args: string[]; stdin: string; out: string };
 };
@@ -88,6 +87,50 @@ if (scenario.gh) {
   say("Ran gh.");
 }
 
+/** The MCP config the CLI was started with: Claude Code's `--mcp-config`, Copilot's `--additional-mcp-config @`. */
+function mcpConfig(): string {
+  const argv = process.argv;
+  const at = argv.indexOf(copilot ? "--additional-mcp-config" : "--mcp-config");
+  const file = at === -1 ? undefined : argv[at + 1]?.replace(/^@/, "");
+  if (!file) throw new Error("No MCP config.");
+  return file;
+}
+
+/** Starts the config's `asf` server and calls each tool, as the CLI does over stdio. */
+async function callTools(calls: { name: string; args?: Record<string, unknown> }[]): Promise<unknown[]> {
+  type Server = { command: string; args: string[]; env: Record<string, string> };
+  const config = JSON.parse(readFileSync(mcpConfig(), "utf8")) as { mcpServers: Record<string, Server> };
+  const server = config.mcpServers.asf;
+  if (!server) throw new Error("No asf server in the MCP config.");
+  const child = spawn(server.command, server.args, {
+    env: { ...server.env, NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  const answers = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  let id = 0;
+  const request = async (method: string, params: unknown) => {
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params })}\n`);
+    const line = (await answers.next()).value as string;
+    return (JSON.parse(line) as { result: unknown }).result;
+  };
+  await request("initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "fake" },
+  });
+  const results = [];
+  for (const { name, args = {} } of calls)
+    results.push(await request("tools/call", { name, arguments: args }));
+  child.stdin.end();
+  return results;
+}
+
+if (scenario.tools) {
+  const answers = await callTools(scenario.tools.calls);
+  if (scenario.tools.out) writeFileSync(scenario.tools.out, JSON.stringify(answers));
+  say("Called the tools.");
+}
+
 if (scenario.commit) {
   writeFileSync(scenario.commit.file, scenario.commit.content);
   execFileSync("git", ["add", scenario.commit.file]);
@@ -105,75 +148,31 @@ if (scenario.strayCommit) {
   say(`Committed ${file} on ${branch}.`);
 }
 
-if (scenario.pr !== undefined) {
-  mkdirSync(".asf", { recursive: true });
-  writeFileSync(".asf/pr.md", scenario.pr);
-  say("Wrote the PR.");
-}
 const codeReview =
   scenario.codeReview === undefined && scenario.pr !== undefined ? "No findings." : scenario.codeReview;
-if (typeof codeReview === "string") {
-  mkdirSync(".asf", { recursive: true });
-  writeFileSync(".asf/review.md", codeReview);
+if (scenario.pr !== undefined) {
+  const [title = "", ...rest] = scenario.pr.split("\n");
+  const review = typeof codeReview === "string" ? { review: codeReview } : {};
+  await callTools([{ name: "open_pr", args: { title, body: rest.join("\n").trim(), ...review } }]);
+  say("Staged the PR.");
 }
-
-/** Writes `content` to `path` in the outbox, `.asf/`. */
-function toOutbox(path: string, content: string): void {
-  mkdirSync(dirname(`.asf/${path}`), { recursive: true });
-  writeFileSync(`.asf/${path}`, content);
-}
-
-/** Posts to the run's PR, with the run's GH_TOKEN: a review is the agent's own write. */
-async function post(path: string, body: unknown): Promise<void> {
-  const { GITHUB_API_URL, GH_TOKEN, ASF_REPO, ASF_NUMBER } = process.env;
-  const url = `${GITHUB_API_URL ?? ""}/repos/${ASF_REPO ?? ""}/pulls/${ASF_NUMBER ?? ""}/${path}`;
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { authorization: `Bearer ${GH_TOKEN ?? ""}` },
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) throw new Error(`POST ${path} failed: ${String(response.status)}`);
-}
-
-/** The prompt's first reply tag; with `handoff`, marked as triage's HANDOFF_TAG marks it. */
-const tag = (handoff = false) => {
-  const reply = /<!-- asf-reply [^>]+ -->/.exec(prompt)?.[0];
-  return handoff ? reply?.replace(/^(<!-- asf-reply \S+ \S+)(?: [a-z-]+(?= |$))?/, "$1 handoff") : reply;
-};
 
 if (scenario.reply) {
-  toOutbox("replies/1.md", [scenario.reply, tag(scenario.handoff)].filter(Boolean).join("\n\n"));
-  say("Wrote the reply.");
+  const args = { text: scenario.reply, ...(scenario.handoff ? { leaves_input: true } : {}) };
+  await callTools([{ name: "reply", args }]);
+  say("Replied.");
 }
 
 if (scenario.threadReply) {
   const { to, body } = scenario.threadReply;
-  toOutbox(`replies/2-thread-${String(to)}.md`, [body, tag()].filter(Boolean).join("\n\n"));
-  say("Wrote the reply in the thread.");
+  await callTools([{ name: "reply", args: { text: body, thread: to } }]);
+  say("Replied in the thread.");
 }
 
 if (scenario.review) {
-  await post("reviews", {
-    event: "COMMENT",
-    body: [scenario.review.body, tag()].filter(Boolean).join("\n\n"),
-    comments: scenario.review.comments.map((comment) => ({ ...comment, side: "RIGHT" })),
-  });
+  const { body, comments } = scenario.review;
+  await callTools([{ name: "submit_review", args: { summary: body, findings: comments } }]);
   say("Reviewed.");
-}
-
-const labelLines = [
-  ...(scenario.unlabels ?? []).map((label) => `remove ${label}`),
-  ...(scenario.labels ?? []).map((label) => `add ${label}`),
-];
-if (labelLines.length) {
-  toOutbox("labels", `${labelLines.join("\n")}\n`);
-  say("Wrote the labels.");
-}
-
-if (scenario.body !== undefined) toOutbox("body.md", scenario.body);
-
-for (const [path, content] of Object.entries(scenario.outbox ?? {})) {
-  toOutbox(path, content.replaceAll("{{REPLY_TAG}}", tag() ?? ""));
 }
 
 if (scenario.hangAfter) {

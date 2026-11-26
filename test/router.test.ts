@@ -1169,8 +1169,17 @@ test("the chain guard stops a loop of the App's pushes and reviews, until a huma
 test("triage on a PR starts a comment response and a review side by side", async () => {
   const subject = pr("agent");
   await world.route({ number: 8, event: "pull_request", action: "labeled", label: "agent" });
-  const triage = await begin("triage", 8, { reply: "I'll answer the open comments and review this PR." });
-  // The agent replies, then adds both labels; the cleanup sends input-pending on.
+  const triage = await begin("triage", 8, {
+    tools: {
+      calls: [
+        {
+          name: "reply",
+          args: { text: "I'll answer the open comments and review this PR.", leaves_input: true },
+        },
+      ],
+    },
+  });
+  // The agent replies, then hands off to both; the cleanup sends input-pending on.
   subject.labels.push("agent:input-pending", "agent:review");
   const review = await world.route({
     number: 8,

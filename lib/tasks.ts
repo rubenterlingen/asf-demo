@@ -1,10 +1,12 @@
 // The tasks the router can start. Each runs as .github/workflows/<name>.yml, whose concurrency
 // group and cancel-in-progress repeat what this table says. What a task collects for its agent
 // before the agent starts is in lib/prepare.ts.
-import type { GitHub, Permissions } from "./github.ts";
+import type { GitHub } from "./github.ts";
+import { INPUT_PENDING, RETRO } from "./labels.ts";
 import type { Mark } from "./reply.ts";
 import { RETRO_BRANCH, retroGate, type Gate } from "./retro.ts";
 import type { SubjectRef } from "./subject.ts";
+import type { ToolName } from "./tools/scope.ts";
 import type { Trackers } from "./trackers.ts";
 
 export type Group = "work" | "respond" | "review" | "retro";
@@ -23,22 +25,18 @@ export type TaskInfo = {
   /** Triage: its reply can hand the input on to a comment response, which its end then starts. */
   handsOff?: true;
   /**
-   * The prompt asks the agent for a reply in its outbox: a run that signals completion without
-   * one hasn't done its work, and fails, so the cleanup's "I've finished …" never hides it.
-   * Implement's reply is optional, as End posts its PR line, and review posts its own review.
+   * The prompt asks the agent for a reply, through the ASF tools' `reply`: a run that
+   * signals completion without one hasn't done its work, and fails, so the cleanup's "I've
+   * finished …" never hides it. Implement's reply is optional, as End posts its PR line, and
+   * review's reply is its review, through `submit_review`.
    */
   mustReply?: true;
-  /** A PR it writes needs the code review's result in `.asf/review.md`; without it the run fails. */
+  /** Its open_pr needs the code review's result: a PR without it is refused, and the run fails. */
   mustReview?: true;
   /** Begin runs the target's `asf:setup` (lib/setup.ts) first, as the task may change code and run the repo's checks. */
   setup?: true;
   /**
-   * Triage: End posts its reply before its labels, as a label starts the next task. Every other
-   * task's reply ends its run, after its other changes.
-   */
-  repliesFirst?: true;
-  /**
-   * Triage: End makes its label changes only while none of these is on the subject, as one put on
+   * Triage: its `hand_off` starts no task while one of these is on the subject, as one put on
    * since the run began is a task that started meanwhile, and goes on.
    */
   labelsUnless?: readonly string[];
@@ -74,20 +72,23 @@ export type TaskInfo = {
    */
   chainGuard?: false;
   /**
-   * The agent's token, for its `gh` calls and its git credential: only these permissions on the
-   * target repo. Begin and End keep the App's full token: End pushes the run's branch, and posts
-   * the agent's outbox (lib/outbox.ts), so the agent's writes to the ticket or PR need none.
-   */
-  agentToken: Permissions;
-  /**
-   * End opens the run's PR from the agent's `.asf/pr.md`, or edits the open one's body, once it
+   * End opens the PR the run staged with `open_pr`, or edits the open one's body, once it
    * has pushed new commits; with `reply`, it then posts the run's reply naming the PR.
    */
   pr?: { reply: boolean };
+  /**
+   * The ASF tools its agent may call (lib/tools/): the server offers no other, and refuses any
+   * other by name. What isn't here, the task can't do.
+   */
+  tools: readonly ToolName[];
+  /** The label that starts the task: `hand_off` puts it on, and takes the run's own off. */
+  label?: string;
+  /** The tasks its `hand_off` may start. */
+  handsOffTo?: readonly string[];
 };
 
-/** The agent's token for a task that reads the repo's files and PRs: End posts and pushes for it, and the prompt holds what it needs of the ticket tracker. */
-const READS: Permissions = { contents: "read", pull_requests: "read" };
+/** The reads every task's agent gets, beside its writes. */
+const READ_TOOLS = ["read_conversation", "find_tickets", "read_checks"] as const;
 
 export const TASKS = {
   implement: {
@@ -97,9 +98,10 @@ export const TASKS = {
     group: "work",
     work: "implementing this",
     working: "Building…",
-    agentToken: READS,
     pr: { reply: true },
     mustReview: true,
+    label: "agent:implement",
+    tools: [...READ_TOOLS, "open_pr", "reply", "update_working_comment"],
   },
   "comment-response": {
     setup: true,
@@ -109,19 +111,21 @@ export const TASKS = {
     mustReply: true,
     work: "answering you",
     working: "Thinking…",
-    agentToken: READS,
+    label: INPUT_PENDING,
+    tools: [...READ_TOOLS, "reply", "write_plan", "hand_off", "file_ticket"],
+    handsOffTo: ["plan", "implement", "review"],
   },
   triage: {
     interruptible: true,
     conversation: true,
     handsOff: true,
-    repliesFirst: true,
     labelsUnless: ["agent:plan", "agent:implement"],
     group: "respond",
     mustReply: true,
     work: "triaging this",
     working: "Thinking…",
-    agentToken: { pull_requests: "read" },
+    tools: [...READ_TOOLS, "reply", "hand_off", "set_labels", "update_working_comment"],
+    handsOffTo: ["plan", "implement", "review", "comment-response"],
   },
   plan: {
     interruptible: true,
@@ -130,7 +134,9 @@ export const TASKS = {
     mustReply: true,
     work: "planning this",
     working: "Thinking…",
-    agentToken: { contents: "read" },
+    label: "agent:plan",
+    tools: [...READ_TOOLS, "reply", "write_plan", "hand_off", "set_labels", "file_ticket", "link_ticket"],
+    handsOffTo: ["implement"],
   },
   review: {
     interruptible: true,
@@ -139,7 +145,8 @@ export const TASKS = {
     group: "review",
     work: "reviewing this",
     working: "Reviewing…",
-    agentToken: { pull_requests: "write", contents: "read" },
+    label: "agent:review",
+    tools: [...READ_TOOLS, "submit_review"],
   },
   smoke: {
     interruptible: false,
@@ -148,7 +155,8 @@ export const TASKS = {
     work: "the smoke test",
     working: "Thinking…",
     chainGuard: false,
-    agentToken: { metadata: "read" },
+    label: "agent:smoke",
+    tools: ["find_tickets", "reply"],
   },
   // On a closed PR, where a reply starts nothing: agent:retro tries again.
   retro: {
@@ -161,8 +169,9 @@ export const TASKS = {
     working: "Thinking…",
     tryAgain: "Add `agent:retro` to try again.",
     afterClose: { branchPrefix: RETRO_BRANCH, gate: retroGate },
-    agentToken: READS,
     pr: { reply: false },
+    label: RETRO,
+    tools: [...READ_TOOLS, "file_retro_ticket", "open_pr", "reply", "read_run_log"],
   },
 } as const satisfies Record<string, TaskInfo>;
 
@@ -185,20 +194,17 @@ export const showsConversation = (task: string): boolean => info(task).conversat
 /** Whether a task's reply can hand its input on to a comment response. */
 export const handsOff = (task: string): boolean => info(task).handsOff ?? false;
 
-/** The labels whose presence makes End skip a task's label changes; none for most tasks. */
+/** The labels whose presence makes a task's `hand_off` start nothing; none for most tasks. */
 export const labelsUnlessOf = (task: string): readonly string[] => info(task).labelsUnless ?? [];
 
-/** Whether a task's prompt asks for a reply in the outbox, without which its run fails. */
+/** Whether a task's prompt asks for a reply, without which its run fails. */
 export const mustReply = (task: string): boolean => info(task).mustReply ?? false;
 
-/** Whether a PR the task writes needs the code review's result in the outbox. */
+/** Whether the task's open_pr needs the code review's result. */
 export const mustReview = (task: string): boolean => info(task).mustReview ?? false;
 
 /** Whether Begin runs the target's `asf:setup` for a task; a task the table doesn't know, it doesn't. */
 export const runsSetup = (task: string): boolean => info(task).setup ?? false;
-
-/** Whether End posts a task's replies before its other changes. */
-export const repliesFirst = (task: string): boolean => info(task).repliesFirst ?? false;
 
 /** The mark a successful run's replies carry: a task that takes no input answers none. */
 export const replyMark = (task: string): Mark | null => (takesInput(task) ? null : "answers-no-input");
@@ -220,11 +226,17 @@ export const ownerOfBranch = (branch: string | undefined): TaskName | undefined 
     return prefix !== undefined && branch?.startsWith(prefix) === true;
   });
 
-/** The agent's token's permissions; a task the table doesn't know gets only to read the repo's metadata. */
-export const agentTokenOf = (task: string): Permissions => info(task).agentToken ?? { metadata: "read" };
-
 /** How End delivers a task's PR, for a task whose commits go in one. */
 export const prOf = (task: string): TaskInfo["pr"] => info(task).pr;
 
 /** The working comment's text; a task without its own says it's thinking. */
 export const workingText = (task: string): string => info(task).working ?? "Thinking…";
+
+/** The ASF tools a task's agent may call; a task the table doesn't know gets none. */
+export const toolsOf = (task: string): readonly ToolName[] => info(task).tools ?? [];
+
+/** The label that starts a task, which a hand-off to it puts on; none for triage, which `agent` starts. */
+export const labelOf = (task: string): string | undefined => info(task).label;
+
+/** The tasks a task's `hand_off` may start; none for most. */
+export const handsOffToOf = (task: string): readonly string[] => info(task).handsOffTo ?? [];

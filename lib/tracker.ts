@@ -1,6 +1,6 @@
-// The ticket tracker, as the runner talks to it: Begin reads the run's ticket, End posts its
-// working comment's end, its replies, labels and the ticket's body. The agent never talks to it
-// (docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md). Its implementations are GitHub
+// The ticket tracker, as the runner talks to it: Begin reads the run's ticket, the run's ASF tool
+// server (lib/tools/) writes the agent's replies, labels and plan, and End its working comment's
+// end. The agent never talks to it itself (docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md). Its implementations are GitHub
 // Issues (lib/github.ts, githubIssues) and Jira (lib/jira.ts); lib/trackers.ts picks a subject's.
 import type { ConversationEntry } from "./conversation.ts";
 import type { Snapshot } from "./input.ts";
@@ -55,6 +55,12 @@ export type TicketHistory = {
 /** An open ticket, as a list of them shows it. */
 export type OpenTicket = { ticket: TicketRef; title: string; body: string; url: string };
 
+/** A ticket a search found: open or closed, with its labels. */
+export type FoundTicket = OpenTicket & { open: boolean; labels: string[] };
+
+/** What a search for tickets asks: each part it names narrows it. */
+export type TicketQuery = { label?: string; text?: string; open?: boolean };
+
 /**
  * What the runner does on a ticket. A comment's body ends with its hidden tag (lib/reply.ts), as
  * a reply's and a working comment's do; comment IDs are the tracker's own.
@@ -83,10 +89,18 @@ export type TicketTracker = {
   editBody(ticket: TicketRef, body: string): Promise<void>;
   /** The ticket as a retro looks back on it: more than `read` returns, and only for the retro. */
   readHistory(ticket: TicketRef): Promise<TicketHistory>;
-  /** Files a new ticket in `repo`'s tracker with `labels`, which it makes where they must exist first. */
-  create(repo: TargetRepo, ticket: { title: string; body: string; labels: string[] }): Promise<TicketRef>;
+  /**
+   * Files a new ticket in `repo`'s tracker with `labels`, which it makes where they must exist
+   * first; with `parent`, as its tracker's own child of that ticket: a sub-issue, a subtask.
+   */
+  create(
+    repo: TargetRepo,
+    ticket: { title: string; body: string; labels: string[]; parent?: TicketRef },
+  ): Promise<TicketRef>;
   /** The open tickets in `repo`'s tracker that have `label`: up to 100. */
   openTickets(repo: TargetRepo, label: string): Promise<OpenTicket[]>;
+  /** The tickets in `repo`'s tracker that match `query`, newest first: up to 100. */
+  find(repo: TargetRepo, query: TicketQuery): Promise<FoundTicket[]>;
   /** How a PR or comment in `from` names the ticket. */
   reference(ticket: TicketRef, from: TargetRepo): string;
 };

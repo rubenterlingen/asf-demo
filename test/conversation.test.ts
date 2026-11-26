@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { BOT_LOGIN } from "./support/fake-github.ts";
 import { Conversation, matchSnapshot } from "./support/conversation.ts";
+import { triaged } from "./support/tools.ts";
 import { World } from "./support/world.ts";
 
 let world: World;
@@ -53,9 +54,23 @@ test("an answer that says go: plan writes the plan and hands the ticket to imple
   await talk.settle({
     plan: [
       {
-        reply: "I wrote the plan in the ticket body, and I'm starting the implementation.",
-        unlabels: ["agent:plan"],
-        labels: ["planned", "agent:implement"],
+        tools: {
+          calls: [
+            { name: "write_plan", args: { plan: "Goal: a blue page." } },
+            { name: "set_labels", args: { add: ["planned"], remove: ["agent:plan"] } },
+            {
+              name: "reply",
+              args: { text: "I wrote the plan in the ticket body, and I'm starting the implementation." },
+            },
+            {
+              name: "hand_off",
+              args: {
+                task: "implement",
+                approval: world.gh.subject(7).comments.findLast((c) => c.author === "ruben")?.url,
+              },
+            },
+          ],
+        },
       },
     ],
     implement: [{ reply: "I opened #9." }],
@@ -69,9 +84,7 @@ test("triage on a ticket hands it to plan", async () => {
 
   await talk.label("ruben", "agent");
   await talk.settle({
-    triage: [
-      { reply: "I'll plan this ticket first: the page's colour is still open.", labels: ["agent:plan"] },
-    ],
+    triage: [triaged("I'll plan this ticket first: the page's colour is still open.", "plan")],
     plan: [{ reply: QUESTION }],
   });
 
@@ -85,12 +98,11 @@ test("triage on a PR hands a question to comment response and starts a review be
   await talk.label("ruben", "agent");
   await talk.settle({
     triage: [
-      {
-        reply:
-          "I'll answer the open comments: one asks why. I'll review this PR: no review covers its commits.",
-        handoff: true,
-        labels: ["agent:input-pending", "agent:review"],
-      },
+      triaged(
+        "I'll answer the open comments: one asks why. I'll review this PR: no review covers its commits.",
+        "comment-response",
+        "review",
+      ),
     ],
     review: [reviewed("1 Standards finding.", "**1 · Standards**: `data` says nothing; name it `pages`.")],
     "comment-response": [{ reply: "It keeps the parser apart from the client." }],
@@ -104,7 +116,7 @@ test("triage on a PR with nothing to do says so", async () => {
 
   await talk.label("ruben", "agent");
   await talk.settle({
-    triage: [{ reply: "There's nothing for me to do here: my last review covers the newest commit." }],
+    triage: [triaged("There's nothing for me to do here: my last review covers the newest commit.")],
   });
 
   matchSnapshot("triage-nothing", talk.timeline);
@@ -191,7 +203,14 @@ test("after a failed review, try again restarts it", async () => {
   await talk.comment("ruben", "Try again.");
   await talk.settle({
     "comment-response": [
-      { reply: "Starting the review again.", unlabels: ["agent:review"], labels: ["agent:review"] },
+      {
+        tools: {
+          calls: [
+            { name: "hand_off", args: { task: "review" } },
+            { name: "reply", args: { text: "Starting the review again." } },
+          ],
+        },
+      },
     ],
     review: [reviewed("No findings.")],
   });

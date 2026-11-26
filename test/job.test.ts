@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { readTag } from "../lib/reply.ts";
+import { readTag, workingBody } from "../lib/reply.ts";
 import { BOT_ID, BOT_LOGIN } from "./support/fake-github.ts";
+import { triaged } from "./support/tools.ts";
 import { World } from "./support/world.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -64,25 +65,20 @@ test("a ticket run works on agent/<n>, and ends with the agent's reply", async (
   assert.deepEqual(world.gh.subject(7).labels, []);
   assert.match(job.uploadedLog() ?? "", /Agent signaled completion/);
   assert.equal(existsSync(join(job.home, ".claude/skills/grilling/SKILL.md")), true);
-  assert.match(job.exported, /^GH_TOKEN=ghs_2$/m, "the agent gets a token of its own");
-  assert.match(begin.output, /::add-mask::ghs_2/);
+  assert.doesNotMatch(job.exported, /GH_TOKEN/, "the agent gets no gh token");
   assert.match(
     readFileSync(join(job.home, ".claude/CLAUDE.md"), "utf8"),
-    /What you need of them is in your prompt; what you write on them goes in your outbox\./,
+    /What you need of them is in your prompt or the `asf` tools' reads; what you write on them goes through the `asf` tools\./,
     "the agent reads no ticket tracker",
   );
   assert.doesNotMatch(
     readFileSync(join(job.home, ".claude/CLAUDE.md"), "utf8"),
     /issue-tracker\.md|GitHub Issues/,
   );
-  assert.match(
-    readFileSync(join(job.home, ".claude/CLAUDE.md"), "utf8"),
-    new RegExp(`go in your outbox, \`${join(job.checkout, ".asf").replaceAll("/", "\\/")}\``),
-    "the agent knows where its replies and labels go: the target's checkout, not ASF's",
-  );
+  assert.doesNotMatch(readFileSync(join(job.home, ".claude/CLAUDE.md"), "utf8"), /outbox|\.asf\//);
 });
 
-test("implement that opens a PR without its code review's result in .asf/review.md fails, and opens nothing", async () => {
+test("implement's open_pr without its code review's result is refused: the run fails, and opens nothing", async () => {
   world.gh.addSubject(7, "ticket");
   world.gh.comment(7, "ruben", "Please add a page.");
   const job = world.job({
@@ -97,7 +93,7 @@ test("implement that opens a PR without its code review's result in .asf/review.
   const { end } = await job.all();
 
   assert.notEqual(end.code, 0);
-  assert.match(end.output, /implement wrote no code review in \.asf\/review\.md/);
+  assert.match(end.output, /implement pushed agent\/7, but left no PR for it/);
   assert.equal(
     [...world.gh.subjects.values()].some((s) => s.kind === "pr"),
     false,
@@ -135,7 +131,7 @@ test("the end pushes the run's own branch only, and only the new commits of a ru
   assert.deepEqual(world.filesOn("main"), ["README.md"], "another branch's commit stays on the runner");
 });
 
-test("implement's end opens the PR from the agent's .asf/pr.md, and replies with it", async () => {
+test("implement's end opens the PR the agent staged with open_pr, and replies with it", async () => {
   world.gh.addSubject(7, "ticket");
   world.gh.comment(7, "ruben", "Please add a page.");
   const job = world.job({
@@ -162,7 +158,6 @@ test("implement's end opens the PR from the agent's .asf/pr.md, and replies with
     [["implement", null, `${job.runId}-1`]],
     "the run's reply",
   );
-  assert.equal(existsSync(join(job.checkout, ".asf/pr.md")), true);
   assert.equal(world.filesOn("agent/7")?.includes(".asf"), false, "the PR file is no commit's");
 });
 
@@ -206,95 +201,23 @@ test("implement without new commits pushes nothing and opens no PR: the agent's 
   assert.deepEqual(world.gh.replies(7), ["It's there already."]);
 });
 
-/** When each label change and each of the App's comments on subject `number` happened, oldest first. */
-const changes = (number: number) =>
-  [
-    ...world.gh
-      .subject(number)
-      .labelHistory.map((c) => ({ at: c.createdAt, what: `${c.action} ${c.label}` })),
-    ...(world.gh.subject(number).lastEditedAt === null
-      ? []
-      : [{ at: world.gh.subject(number).lastEditedAt ?? "", what: "edit body" }]),
-    ...world.gh
-      .subject(number)
-      .comments.filter((c) => c.author === BOT_LOGIN)
-      .map((c) => ({ at: c.createdAt, what: `comment ${readTag(c.body).text.trim()}` })),
-  ]
-    .sort((a, b) => a.at.localeCompare(b.at))
-    .map((c) => c.what);
-
-test("the end posts the agent's outbox: the ticket's body, then its label changes in order, then its reply", async () => {
-  world.gh.addSubject(7, "ticket").labels.push("agent:plan");
-  world.gh.comment(7, "ruben", "Blue. Go.");
-  const job = world.job({
-    number: 7,
-    task: "plan",
-    interruptible: true,
-    claude: {
-      reply: "I wrote the plan in the ticket body, and I'm starting the implementation.",
-      body: "A page.\n\n## Plan\n\nA blue page.\n",
-      unlabels: ["agent:plan", "agent:implement"],
-      labels: ["planned", "agent:implement"],
-    },
-  });
-
-  const { run, end } = await job.all();
-
-  assert.equal(run.code, 0, run.output);
-  assert.equal(end.code, 0, end.output);
-  assert.equal(world.gh.subject(7).body, "A page.\n\n## Plan\n\nA blue page.");
-  assert.deepEqual(world.gh.subject(7).labels, ["planned", "agent:implement"]);
-  assert.deepEqual(changes(7), [
-    "edit body",
-    "unlabeled agent:plan",
-    "labeled planned",
-    "labeled agent:implement",
-    "comment I wrote the plan in the ticket body, and I'm starting the implementation.",
-  ]);
-  assert.deepEqual(
-    world.gh.tags(7).map((tag) => [tag.task, tag.mark]),
-    [["plan", null]],
-    "the reply ends with the tag the agent gave it, and handles the input",
-  );
-});
-
-test("triage's end posts its reply before its labels, as a label starts the next task", async () => {
-  world.gh.addSubject(7, "ticket").labels.push("agent");
-  const job = world.job({
-    number: 7,
-    task: "triage",
-    interruptible: true,
-    claude: {
-      reply: "I'll plan this ticket first: the colour is open.",
-      unlabels: ["agent:plan", "agent:implement"],
-      labels: ["agent:plan"],
-    },
-  });
-
-  const { end } = await job.all();
-
-  assert.equal(end.code, 0, end.output);
-  assert.deepEqual(changes(7), [
-    "comment I'll plan this ticket first: the colour is open.",
-    "labeled agent:plan",
-  ]);
-});
-
-test("the end posts a PR's replies in the agent's order, one in its review thread, and labels another ticket", async () => {
+test("comment response replies in its order, one in its review thread, and hands off to implement on the PR's ticket", async () => {
   world.branch("agent/7");
   world.gh.addSubject(7, "ticket");
-  world.gh.addSubject(8, "pr", "agent/7");
+  world.gh.addSubject(8, "pr", "agent/7").closes.push(7);
   const finding = world.gh.reviewComment(8, "ruben", "Rename this.");
   const job = world.job({
     number: 8,
     task: "comment-response",
     interruptible: true,
     claude: {
-      outbox: {
-        "replies/1.md": "Handing this to implement on #7.",
-        [`replies/2-thread-${String(finding.id)}.md`]: "Renamed it.",
-        "replies/10.md": "That's all.\n\n{{REPLY_TAG}}",
-        labels: "remove agent:implement on 7\nadd agent:implement on 7\n",
+      tools: {
+        calls: [
+          { name: "hand_off", args: { task: "implement", on: "7" } },
+          { name: "reply", args: { text: "Handing this to implement on #7.", more: true } },
+          { name: "reply", args: { text: "Renamed it.", thread: finding.id, more: true } },
+          { name: "reply", args: { text: "That's all." } },
+        ],
       },
     },
   });
@@ -310,50 +233,15 @@ test("the end posts a PR's replies in the agent's order, one in its review threa
   assert.deepEqual(
     thread.map((c) => c.body),
     ["Renamed it."],
+    "only the last reply carries the run's tag",
   );
   const posted = world.gh.writes.filter((w) => /^(comment|reply) /.test(w)).slice(-3);
   assert.deepEqual(
     posted.map((w) => w.split(" ")[0]),
     ["comment", "reply", "comment"],
-    "1, 2, then 10: by number, not by name",
   );
   assert.deepEqual(world.gh.subject(7).labels, ["agent:implement"]);
   assert.deepEqual(world.gh.subject(8).labels, []);
-});
-
-test("an outbox the end can't read posts nothing of it, and fails the run, which tries again", async () => {
-  world.gh.addSubject(7, "ticket").labels.push("agent");
-  world.gh.comment(7, "ruben", "Please plan a page.");
-  const job = world.job({
-    number: 7,
-    task: "plan",
-    interruptible: true,
-    claude: { reply: "Planned.", outbox: { labels: "add agent:plan please\n" } },
-  });
-
-  const { run, end } = await job.all();
-
-  assert.equal(run.code, 0, run.output);
-  assert.equal(end.code, 1);
-  assert.match(end.output, /\.asf\/labels has 'add agent:plan please'/);
-  assert.deepEqual(world.gh.replies(7), []);
-  assert.deepEqual(world.gh.subject(7).labels, ["agent"]);
-  assert.deepEqual(routed(), ["plan try 2"]);
-});
-
-test("a reply file the end doesn't know by its name fails the run: none of the outbox is posted", async () => {
-  world.gh.addSubject(7, "ticket").labels.push("agent");
-  const job = world.job({
-    number: 7,
-    maxIterations: 1,
-    claude: { complete: false, outbox: { "replies/1.md": "Done.", "replies/reply.md": "Done." } },
-  });
-
-  const { end } = await job.all();
-
-  assert.match(end.output, /\.asf\/replies\/reply\.md isn't a reply/);
-  assert.deepEqual(routed(), ["implement try 2"]);
-  assert.deepEqual(world.gh.replies(7), []);
 });
 
 test("a PR run works on the PR's own branch", async () => {
@@ -406,16 +294,19 @@ test("a re-run is a run of its own: attempt 1's reply isn't its reply", async ()
   world.gh.addSubject(7, "ticket");
   const first = world.job({ number: 7, claude: { reply: "I opened #9." } });
   await first.all();
-  const log = `${world.dir}/prompts.txt`;
-
-  await world.job({ number: 7, runId: first.runId, attempt: 2, claude: { promptLog: log } }).all();
+  const rerun = world.job({ number: 7, runId: first.runId, attempt: 2 });
+  await rerun.all();
 
   assert.deepEqual(world.gh.replies(7), ["I opened #9.", "I've finished implementing this."]);
   assert.deepEqual(
     world.gh.tags(7).map((tag) => tag.run),
     [`${first.runId}-1`, `${first.runId}-2`],
   );
-  assert.match(readFileSync(log, "utf8"), new RegExp(`<!-- asf-reply ${first.runId}-2 `));
+  assert.match(
+    readFileSync(join(rerun.runner, "temp/asf-tools.json"), "utf8"),
+    new RegExp(`<!-- asf-reply ${first.runId}-2 `),
+    "its tools tag its replies as its own",
+  );
 });
 
 test("input from just before a run's read, which the read may not have returned, stays unhandled", async () => {
@@ -782,7 +673,7 @@ test("a newer run in the other group, or one that already replied, leaves this r
   await older.begin();
   await replied.begin();
   await replied.run();
-  // Its end posts its reply from the outbox; its run is still at work on Actions.
+  // Its reply went out through its tools; its run is still at work on Actions.
   await replied.end();
   await older.run();
   await older.end();
@@ -810,16 +701,14 @@ test("a run that ended on Actions doesn't count as newer", async () => {
   assert.deepEqual(world.gh.replies(7), ["Hi."]);
 });
 
-test("the prompt gets REPO, NUMBER, KIND, the reply tag and the task's own arguments", async () => {
+test("the prompt gets REPO, NUMBER, KIND and the task's own arguments", async () => {
   world.gh.addSubject(7, "ticket");
   const log = `${world.dir}/prompts.txt`;
   await world.job({ number: 7, claude: { promptLog: log }, promptArgs: { EXTRA: "x" } }).all();
 
-  const [tag] = world.gh.tags(7);
-  assert.ok(tag);
   assert.equal(
     readFileSync(log, "utf8"),
-    `Work on ticket 7 in rubenterlingen/portfolio. Extra: x.\nReply tag: <!-- asf-reply 9001-1 ${tag.startedAt} task=implement -->\nChanges:\nNone.\n`,
+    "Work on ticket 7 in rubenterlingen/portfolio. Extra: x.\nChanges:\nNone.\n",
   );
 });
 
@@ -1003,11 +892,7 @@ test("implement runs its own prompt on a ticket, with 5 iterations, as a task th
     /^You're implementing ticket #7 in rubenterlingen\/portfolio, on this run's branch, `agent\/7`/,
   );
   assert.match(prompt, /Human input no run has handled yet:\n\nNone\.\n/);
-  assert.match(
-    prompt,
-    /gh api repos\/rubenterlingen\/portfolio\/pulls\/<number>\/comments/,
-    "implement reads its PR",
-  );
+  assert.match(prompt, /`read_conversation` returns it as `pr`/, "implement reads its PR through the tools");
   assert.match(
     prompt,
     /\n5\. Commit to this branch: the run pushes it after you\. The App can't push files under `\.github\/workflows\/`/,
@@ -1015,17 +900,21 @@ test("implement runs its own prompt on a ticket, with 5 iterations, as a task th
   );
   assert.match(
     prompt,
-    /\n6\. Write the PR to `\.asf\/pr\.md`: its first line is the ticket's title, .*The body's first line is `Closes #7`.* replies with the PR line\./,
+    /\n6\. Stage the PR with `open_pr`: its title is the ticket's title, .*its `review` the code review's result from step 4, which `open_pr` requires\. The body's first line is `Closes #7`.* replies with the PR line\./,
     "the run's end opens the PR and replies",
   );
-  assert.doesNotMatch(prompt, /gh pr create|gh pr edit|git push/);
+  assert.doesNotMatch(
+    prompt,
+    /\bgh |\.asf\/|asf-reply|git push/,
+    "implement talks through the asf tools alone",
+  );
   assert.match(
     prompt,
     /\n3\. Check the repo against the ask: .* The ask already holds only when the repo already does everything the ticket and step 2 ask, exactly as asked: then go to step 7, with no commit and no PR\. When part of it is missing, build that part/,
   );
   assert.match(
     prompt,
-    /\n7\. When the ask already holds, reply on the ticket with a short, gentle note, .*names where it holds as `file:line` and asks what they'd like changed\..* The ticket stays open with its labels as they are/,
+    /\n7\. When the ask already holds, reply on the ticket with `reply`: a short, gentle note, .*names where it holds as `file:line` and asks what they'd like changed\..* The ticket stays open with its labels as they are/,
     "the third reply: no PR, and no correction of someone who may not have known",
   );
   assert.match(
@@ -1055,17 +944,24 @@ test("comment response runs its own prompt on a PR, with the input it answers, e
   assert.match(prompt, /^You're answering human input on pr #8 in rubenterlingen\/portfolio/);
   assert.match(
     prompt,
-    /a failed review's: its entry in the `<conversation>` has `task="review"` and `mark="failed"`.*note `agent:review` for this PR/,
+    /a failed review's: its entry in the `<conversation>` has `task="review"` and `mark="failed"`\. Restart the review: hand off to review/,
   );
   assert.match(prompt, new RegExp(`- new comment: ${comment.url}\n`));
+  assert.match(prompt, /on a PR, for implement or plan, `on` with its ticket's key, `<n>`\./);
   assert.match(
     prompt,
-    /in `\.asf\/labels`: remove that label, then add it, as two lines, because adding is what starts the task\. For example, for ticket 7 from a PR: `remove agent:implement on 7`, then `add agent:implement on 7`\./,
+    /then run the repo's own checks, as `~\/\.claude\/skills\/implement\/SKILL\.md` runs them\. When they pass, commit it .*When a check fails, commit nothing: draft a reply that says which check failed/,
+    "a change commits only on green, and a red check is in the reply",
   );
+  assert.match(
+    prompt,
+    /An answer or request that changes what the ticket asks: update the ticket's plan with `write_plan`/,
+  );
+  assert.match(prompt, /file it as a follow-up with `file_ticket`, which waits for a person/);
   assert.doesNotMatch(
     prompt,
-    /gh issue (comment|edit)|gh api \S+ -f/,
-    "the agent writes nothing on GitHub itself",
+    /\bgh |\.asf\/|asf-reply/,
+    "comment response talks through the asf tools alone",
   );
   assert.match(
     prompt,
@@ -1074,18 +970,18 @@ test("comment response runs its own prompt on a PR, with the input it answers, e
   assert.match(prompt, /Each draft goes in exactly one place: where its entry was asked\./);
   assert.match(
     prompt,
-    /- An entry that is a review comment: in its thread, `\.asf\/replies\/<n>-thread-<id>\.md`, where `<id>` is the `id` of the entry's `<review_thread>`\./,
+    /- An entry that is a review comment: in its thread, with `thread` set to the `id` of the entry's `<review_thread>`\./,
   );
-  assert.match(prompt, /- Every other entry: a comment on the pr, `\.asf\/replies\/<n>\.md`\./);
+  assert.match(prompt, /- Every other entry: a comment on the pr, without `thread`\./);
   assert.match(
     prompt,
     /When every entry got its answer in its thread, those answers are the run's replies, and the pr gets none\./,
   );
   assert.match(
     prompt,
-    /4\. Write every draft as a reply, numbered in the order they go out, each for its entry's place, and end the last one with `<!-- asf-reply [^`]+ -->`, wherever it goes:/,
+    /4\. Post every draft with `reply`, in the order they go out, each in its entry's place, and each but the last with `more: true`, so only the last carries the run's tag:/,
+    "the tag goes on the last answer only",
   );
-  assert.doesNotMatch(prompt, /end each with/, "the tag goes on the last answer only");
   assert.doesNotMatch(prompt, /needs-human/, "a question leaves the subject unstuck");
   assert.doesNotMatch(prompt, /\{\{/);
 });
@@ -1101,14 +997,16 @@ test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptib
   assert.match(run.output, /never emitted the completion signal \(3 iterations\)/);
   const prompt = readFileSync(log, "utf8");
   assert.match(prompt, /^You're grilling ticket #7 in rubenterlingen\/portfolio in its comments/);
-  assert.match(prompt, /Swap the labels in `\.asf\/labels`: `remove agent:plan`, then `add planned`\./);
+  assert.match(prompt, /Then swap the labels with `set_labels`: remove `agent:plan`, add `planned`\./);
   assert.match(
     prompt,
-    /`remove agent:implement`, then `add agent:implement`, in `\.asf\/labels` after the swap, because adding is what starts the task, even when the label was already on\./,
-    "a go hands off as comment response does: adding the label starts implement, even when it was on",
+    /`hand_off` with task `implement`, and as `approval` the `url` of the go's entry/,
+    "a go hands off with the human input that approves the plan",
   );
-  assert.doesNotMatch(prompt, /gh issue (comment|edit)/, "the agent writes nothing on the ticket itself");
-  // Step 7 replies by step 5's decision, one case each, in this order.
+  assert.match(prompt, /`link_ticket`, with one line on why it matters here/);
+  assert.match(prompt, /A filed ticket waits for a person: the factory never starts it\./);
+  assert.doesNotMatch(prompt, /\bgh |\.asf\/|asf-reply/, "plan talks through the asf tools alone");
+  // Step 7 replies by step 6's decision, one case each, in this order.
   assert.match(
     prompt,
     /\n {3}- A go: "I wrote the plan in the ticket body, and I'm starting the implementation\."\n {3}- Unsure: "I wrote the plan in the ticket body\." and one short question, as the `grilling` skill writes one, on whether to build it now\.\n {3}- Not a go: "I wrote the plan in the ticket body\. Say go when you want me to build it\."\n/,
@@ -1124,7 +1022,7 @@ test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptib
   );
   assert.match(
     prompt,
-    /2\. Check the repo against the ask first\. The ask already holds only when the repo already does everything the ticket asks, exactly as asked: step 3's round is then one short, gentle note in place of a plan/,
+    /2\. Check the repo against the ask first\. The ask already holds only when the repo already does everything the ticket asks, exactly as asked: step 4's round is then one short, gentle note in place of a plan/,
   );
   assert.match(
     prompt,
@@ -1149,14 +1047,11 @@ test("triage runs its own prompt on a ticket, as an interruptible task that repl
   assert.match(prompt, /^You're triaging ticket #7 in rubenterlingen\/portfolio/);
   assert.match(
     prompt,
-    /in `\.asf\/labels`: `remove agent:plan` and `remove agent:implement`, then `add agent:plan` for a plan/,
+    /Start the step with `hand_off`: task `plan` for a plan, `implement` for an implementation/,
   );
-  assert.match(
-    prompt,
-    /It's one comment, in `\.asf\/replies\/1\.md`, and the run posts it before your labels/,
-  );
-  assert.match(prompt, /the ticket's labels when this run began: none\./, "the labels are in the prompt");
-  assert.doesNotMatch(prompt, /gh issue/, "the agent reads nothing from the ticket tracker");
+  assert.match(prompt, /Reply first, then hand off, because a hand-off starts the next task/);
+  assert.match(prompt, /the ticket's labels from `read_conversation`/);
+  assert.doesNotMatch(prompt, /\bgh |\.asf\//, "triage talks through the asf tools alone");
   assert.doesNotMatch(prompt, /needs-human/, "a question leaves the subject unstuck");
   assert.doesNotMatch(prompt, /\{\{/);
 });
@@ -1180,7 +1075,7 @@ test("with ASF_AGENT=copilot a task runs on Copilot CLI, with the same prompt, s
   assert.equal(existsSync(join(job.home, ".agents/skills/grilling/SKILL.md")), true);
   assert.match(
     readFileSync(join(job.home, ".copilot/copilot-instructions.md"), "utf8"),
-    /goes in your outbox/,
+    /goes through the `asf` tools\./,
   );
   assert.match(readFileSync(out, "utf8"), /^---\nname: grilling/);
 });
@@ -1383,7 +1278,7 @@ test("a run that succeeds without a reply gets a short one from the cleanup, in 
   ]);
 });
 
-test("a run of a task that must reply, which signals completion with no reply in its outbox, fails and tries again", async () => {
+test("a run of a task that must reply, which signals completion with no reply, fails and tries again", async () => {
   for (const [number, task] of [
     [7, "plan"],
     [8, "triage"],
@@ -1392,22 +1287,23 @@ test("a run of a task that must reply, which signals completion with no reply in
   ] as const) {
     world.gh.addSubject(number, "ticket").labels.push("agent");
     const { run, end } = await world
-      .job({ number, task, interruptible: task !== "smoke", claude: { labels: ["planned"] } })
+      .job({
+        number,
+        task,
+        interruptible: task !== "smoke",
+        claude: {},
+      })
       .all();
 
     assert.equal(run.code, 0, run.output);
     assert.equal(end.code, 1, `${task}: the step fails`);
-    assert.match(
-      end.output,
-      new RegExp(`${task} wrote no reply in \\.asf/replies, which its prompt asks for`),
-    );
+    assert.match(end.output, new RegExp(`${task} wrote no reply, which its prompt asks for`));
     assert.deepEqual(world.gh.replies(number), [], `${task}: a try that will be retried says nothing`);
-    assert.ok(!world.gh.subject(number).labels.includes("planned"), `${task}: none of the outbox is posted`);
   }
   assert.deepEqual(routed(), ["plan try 2", "triage try 2", "comment-response try 2", "smoke try 2"]);
 });
 
-test("the last try of a task that must reply, with no reply in its outbox, says it couldn't finish", async () => {
+test("the last try of a task that must reply, with no reply, says it couldn't finish", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
 
   await world.job({ number: 7, task: "plan", interruptible: true, try: 3 }).all();
@@ -1517,12 +1413,9 @@ test("review runs its own prompt on a PR, with its spec, as an interruptible tas
   const prompt = readFileSync(log, "utf8");
   assert.match(prompt, /^You're reviewing PR #8 in rubenterlingen\/portfolio/);
   assert.match(prompt, /`code-review` skill/);
-  assert.match(prompt, /"event": "COMMENT"/);
-  assert.match(
-    prompt,
-    /When GitHub answers 422.*post once more with every inline comment moved into the summary/,
-  );
-  assert.match(prompt, /gh api repos\/rubenterlingen\/portfolio\/pulls\/8\/reviews/);
+  assert.match(prompt, /Post the review with `submit_review`, in one call/);
+  assert.match(prompt, /its base branch and head commit from `read_conversation`/);
+  assert.doesNotMatch(prompt, /\bgh |\.asf\/|asf-reply/, "review talks through the asf tools alone");
   assert.match(prompt, /None: the PR names no ticket\./);
   assert.match(prompt, /2\. Find the spec: the plan, and the instructions given on the PR since\./);
   assert.match(prompt, /<conversation kind="pr" number="8">/, "the PR's conversation is in the prompt");
@@ -1577,17 +1470,14 @@ test("a failed review's reply shows in the conversation as one, so a comment res
   );
 });
 
-test("triage's labels wait for a task label put on while it ran: that task goes on, and its reply still posts", async () => {
+test("triage's hand-off waits for no task label put on while it ran: that task goes on, and its reply still posts", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
+  const out = join(world.dir, "tools.json");
   const job = world.job({
     number: 7,
     task: "triage",
     interruptible: true,
-    claude: {
-      reply: "I'll plan this ticket first: the colour is open.",
-      unlabels: ["agent:plan", "agent:implement"],
-      labels: ["agent:plan"],
-    },
+    claude: { tools: { ...triaged("I'll plan this ticket first: the colour is open.", "plan").tools, out } },
   });
 
   await job.begin();
@@ -1596,39 +1486,15 @@ test("triage's labels wait for a task label put on while it ran: that task goes 
   const end = await job.end();
 
   assert.equal(end.code, 0, end.output);
-  assert.match(end.output, /Left the labels as they are: agent:implement is on/);
+  assert.match(readFileSync(out, "utf8"), /agent:implement is on: its task started meanwhile, and goes on/);
   assert.deepEqual(world.gh.subject(7).labels, ["agent", "agent:implement"]);
   assert.deepEqual(world.gh.replies(7), ["I'll plan this ticket first: the colour is open."]);
 });
 
-/** A line of the run log: its time, then what Sandcastle or the `gh` wrapper wrote. */
+/** A line of the run log: its time, then what Sandcastle or the tool server wrote. */
 const STAMPED = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z( |$)/;
 
-test("the run log has a timestamp on every line, and each gh call's start and end with its arguments", async () => {
-  world.gh.addSubject(7, "ticket");
-  const out = `${world.dir}/gh.json`;
-  const body = `${"a".repeat(80)}${"b".repeat(120)}`;
-  const job = world.job({
-    number: 7,
-    claude: {
-      gh: { args: ["issue", "comment", "7", "--title", "Two words", "--body", body], stdin: "", out },
-    },
-  });
-
-  await job.all();
-
-  const log = job.uploadedLog() ?? "";
-  assert.match(log, /Agent signaled completion/);
-  for (const line of log.trimEnd().split("\n")) assert.match(line, STAMPED);
-  const args = `issue comment 7 --title "Two words" --body ${"a".repeat(80)}…`;
-  const calls = log.split("\n").filter((line) => / gh (start|end) /.test(line));
-  assert.equal(calls.length, 2, log);
-  assert.equal(calls[0]?.replace(STAMPED, ""), `gh start ${args}`);
-  assert.match(calls[1]?.replace(STAMPED, "") ?? "", new RegExp(`^gh end 3 \\d+ms ${literal(args)}$`));
-  assert.doesNotMatch(log, /b{10}/, "a long argument is cut");
-});
-
-test("gh on the agent's PATH passes its stdin, stdout, stderr and exit code through unchanged", async () => {
+test("the run log has a timestamp on every line, and the agent's gh is the runner's own, unwrapped and unlogged", async () => {
   world.gh.addSubject(7, "ticket");
   const out = `${world.dir}/gh.json`;
   const job = world.job({
@@ -1638,17 +1504,18 @@ test("gh on the agent's PATH passes its stdin, stdout, stderr and exit code thro
 
   await job.all();
 
+  const log = job.uploadedLog() ?? "";
+  assert.match(log, /Agent signaled completion/);
+  for (const line of log.trimEnd().split("\n")) assert.match(line, STAMPED);
   assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), {
     stdout: "secret\nlines\n",
     stderr: "gh got: api -X POST x --input -\n",
     status: 3,
   });
-  const log = job.uploadedLog() ?? "";
-  assert.match(log, / gh end 3 \d+ms api -X POST x --input -\n/);
-  assert.doesNotMatch(log, /secret|gh got/, "never what gh read or wrote");
+  assert.doesNotMatch(log, / gh (start|end) |secret|gh got/, "no wrapper of ASF's logs gh");
 });
 
-test("every task prompt ends by printing the completion signal alone, reads no ticket tracker, and writes on the git host only a review", () => {
+test("every task prompt ends by printing the completion signal alone, reads no ticket tracker, and writes nothing on the git host itself", () => {
   const tasks = readdirSync(join(ROOT, "runner/tasks"));
   for (const task of tasks) {
     const prompt = readFileSync(join(ROOT, "runner/tasks", task, "prompt.md"), "utf8");
@@ -1658,7 +1525,7 @@ test("every task prompt ends by printing the completion signal alone, reads no t
       task,
     );
   }
-  // The rest goes in the outbox, which End posts.
+  // Writes go through the asf tools.
   const writes =
     /gh (?:issue (?:comment|edit|create|close)|label create|pr (?:comment|edit|create)|api \S+ (?:-f|-X|--input))/g;
   const found = [
@@ -1667,9 +1534,7 @@ test("every task prompt ends by printing the completion signal alone, reads no t
   ].flatMap((file) =>
     (readFileSync(join(ROOT, file), "utf8").match(writes) ?? []).map((write) => `${file}: ${write}`),
   );
-  assert.deepEqual(found, [
-    "runner/tasks/review/prompt.md: gh api repos/{{REPO}}/pulls/{{NUMBER}}/reviews --input",
-  ]);
+  assert.deepEqual(found, []);
   for (const file of [
     ...tasks.map((task) => `runner/tasks/${task}/prompt.md`),
     "runner/action/agent-skills.md",
@@ -1769,7 +1634,7 @@ test("triage on a PR hands the open input to a comment response, which still see
     number: 8,
     task: "triage",
     interruptible: true,
-    claude: { reply: "I'll answer the open comments.", handoff: true, labels: ["agent:input-pending"] },
+    claude: triaged("I'll answer the open comments.", "comment-response"),
   });
 
   const { end } = await triage.all();
@@ -1802,9 +1667,10 @@ test("triage runs its own prompt on a PR: a comment response through input-pendi
   assert.match(prompt, /at work on this PR when you started: review\. With `review` among them/);
   assert.match(prompt, /^You're triaging pr #8 in rubenterlingen\/portfolio/);
   assert.match(prompt, /Follow the steps for a pr: \*\*On a ticket\*\* or \*\*On a PR\*\*/);
-  assert.match(prompt, /- Comment response: `add agent:input-pending`\./);
-  assert.match(prompt, /- Review: `remove agent:review`, then `add agent:review`/);
-  assert.match(prompt, /end the reply with `<!-- asf-reply \S+ \S+ handoff task=triage -->`/);
+  assert.match(prompt, /- Comment response: task `comment-response`\./);
+  assert.match(prompt, /- Review: task `review`\./);
+  assert.match(prompt, /call `reply` with `leaves_input: true`/);
+  assert.doesNotMatch(prompt, /asf-reply|\bgh |\.asf\//, "the run's tags are the tools' to add");
   assert.doesNotMatch(prompt, /\{\{/);
 });
 
@@ -1841,7 +1707,7 @@ test("when Actions can't say what runs, triage's input stays pending, and the st
     number: 8,
     task: "triage",
     interruptible: true,
-    claude: { reply: "I'll answer the open comments.", handoff: true, labels: ["agent:input-pending"] },
+    claude: triaged("I'll answer the open comments.", "comment-response"),
   });
 
   await job.begin();
@@ -2130,28 +1996,173 @@ test("every prompt that shows the conversation has its placeholder, and retro an
   }
 });
 
-test("each task's agent gets a token with only its own permissions, for gh and for git alike", async () => {
+test("each task's agent reads the repo with git, and gets no gh token: its tool server holds the run's", async () => {
   factoryPr();
-  const rows: Record<string, Record<string, string>> = {
-    smoke: { metadata: "read" },
-    triage: { pull_requests: "read" },
-    review: { pull_requests: "write", contents: "read" },
-    plan: { contents: "read" },
-    implement: { contents: "read", pull_requests: "read" },
-    "comment-response": { contents: "read", pull_requests: "read" },
-    retro: { contents: "read", pull_requests: "read" },
-  };
+  const tasks = ["smoke", "triage", "review", "plan", "implement", "comment-response", "retro"];
 
-  for (const [task, permissions] of Object.entries(rows)) {
+  const factoryTokens = () =>
+    [...world.gh.tokenPermissions.values()].filter((p) => JSON.stringify(p) === '{"issues":"write"}').length;
+  for (const task of tasks) {
+    const before = factoryTokens();
     const job = world.job({ number: 8, task });
     const begin = await job.begin();
+    assert.equal(
+      factoryTokens() - before,
+      task === "retro" ? 1 : 0,
+      `${task}: only a retro files in asf-demo`,
+    );
 
     assert.equal(begin.code, 0, begin.output);
-    const token = /^GH_TOKEN=(.+)$/m.exec(job.exported)?.[1] ?? "";
-    assert.deepEqual(world.gh.tokenPermissions.get(token), permissions, task);
+    assert.doesNotMatch(job.exported, /GH_TOKEN/, task);
     const header = /extraheader = AUTHORIZATION: basic (\S+)/.exec(
       readFileSync(join(job.home, ".gitconfig"), "utf8"),
     )?.[1];
-    assert.equal(Buffer.from(header ?? "", "base64").toString(), `x-access-token:${token}`, task);
+    const git = /^x-access-token:(.+)$/.exec(Buffer.from(header ?? "", "base64").toString())?.[1] ?? "";
+    assert.deepEqual(world.gh.tokenPermissions.get(git), { contents: "read" }, task);
+    assert.match(begin.output, new RegExp(`::add-mask::${literal(git)}`), task);
   }
+});
+
+test("the agent writes through the run's asf tools, on Claude Code and on Copilot, whose server holds a token that can't push", async () => {
+  for (const [agent, number] of [
+    ["claude", 7],
+    ["copilot", 9],
+  ] as const) {
+    world.gh.addSubject(number, "ticket");
+    const out = join(world.dir, `tools-${agent}.json`);
+    const args = join(world.dir, `args-${agent}.txt`);
+    const job = world.job({
+      number,
+      agent,
+      claude: {
+        argsLog: args,
+        tools: { calls: [{ name: "reply", args: { text: "This one's already in place." } }], out },
+      },
+    });
+
+    const { begin, run, end } = await job.all();
+
+    assert.equal(begin.code, 0, begin.output);
+    assert.equal(run.code, 0, run.output);
+    assert.equal(end.code, 0, end.output);
+    assert.deepEqual(world.gh.replies(number), ["This one's already in place."], agent);
+    assert.equal(
+      readTag(world.gh.subject(number).comments.at(-1)?.body ?? "").kind,
+      "reply",
+      "with the run's tag",
+    );
+    const config = JSON.parse(readFileSync(join(job.runner, "temp/asf-mcp.json"), "utf8")) as {
+      mcpServers: { asf: { env: Record<string, string> } };
+    };
+    assert.deepEqual(
+      world.gh.tokenPermissions.get(config.mcpServers.asf.env.ASF_TOOLS_TOKEN ?? ""),
+      { issues: "write", pull_requests: "write", checks: "read", statuses: "read" },
+      "Issues and Pull requests, never Contents: write",
+    );
+    assert.match(job.uploadedLog() ?? "", /asf reply ok/, "the call is in the run log");
+    const flags = readFileSync(args, "utf8");
+    if (agent === "copilot") {
+      assert.match(
+        flags,
+        new RegExp(`--additional-mcp-config @${literal(join(job.runner, "temp/asf-mcp.json"))}`),
+      );
+      assert.match(flags, /--disable-builtin-mcps/, "Copilot's own GitHub server, with its login, stays off");
+    } else {
+      assert.match(flags, new RegExp(`--mcp-config ${literal(join(job.runner, "temp/asf-mcp.json"))}`));
+    }
+    assert.doesNotMatch(flags, /--strict-mcp-config/, "the target repo's own servers still load");
+  }
+});
+
+test("a write that holds a secret fails the run: nothing of it is posted, and the run tries again", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  world.gh.comment(7, "ruben", "Please add a page.");
+  const out = join(world.dir, "tools.json");
+  const job = world.job({
+    number: 7,
+    claude: {
+      tools: { calls: [{ name: "reply", args: { text: "Here: ghs_0123456789abcdefghij" } }], out },
+    },
+  });
+
+  const { end } = await job.all();
+
+  assert.match(readFileSync(out, "utf8"), /I refused it, and this run has failed/);
+  assert.match(end.output, /reply held a token \(ghs_…\)/);
+  assert.deepEqual(world.gh.replies(7), []);
+  assert.deepEqual(routed(), ["implement try 2"]);
+});
+
+test("a push whose commits hold a secret is refused, and fails the run, which tries again", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  world.gh.comment(7, "ruben", "Please add a page.");
+  const job = world.job({
+    number: 7,
+    claude: {
+      commit: { file: "page.md", content: "token: ghs_0123456789abcdefghij\n" },
+      pr: "Add a page\n\nCloses #7",
+    },
+  });
+
+  const { end } = await job.all();
+
+  assert.match(end.output, /refused the push of agent\/7: its commits hold a token \(ghs_…\)/);
+  assert.equal(world.filesOn("agent/7"), undefined, "nothing was pushed");
+  assert.deepEqual(world.gh.replies(7), []);
+  assert.deepEqual(routed(), ["implement try 2"]);
+});
+
+test("a retry's prompt lists what its earlier try already did, and the tools refuse it again", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  world.gh.comment(7, "ruben", "Please add a page.");
+  const stage = { name: "open_pr", args: { title: "Add a page", body: "A page.", review: "No findings." } };
+  const first = world.job({
+    number: 7,
+    maxIterations: 1,
+    claude: { complete: false, tools: { calls: [stage] } },
+  });
+  await first.all();
+  assert.deepEqual(routed(), ["implement try 2"]);
+
+  const log = join(world.dir, "prompts.txt");
+  const out = join(world.dir, "tools.json");
+  // The retry, as the router starts it: with the working comment its earlier try handed it.
+  const handed = world.gh.workflowRuns.find((run) => "working-comment" in run.inputs)?.inputs[
+    "working-comment"
+  ];
+  const retry = world.job({
+    number: 7,
+    try: 2,
+    workingComment: handed,
+    claude: { promptLog: log, tools: { calls: [stage], out } },
+  });
+  await retry.all();
+
+  const prompt = readFileSync(log, "utf8");
+  assert.match(prompt, new RegExp(`- ${first.runId}-1: open_pr \\{"title":"Add a page"`), "by its run tag");
+  assert.match(readFileSync(out, "utf8"), /already made this exact open_pr/);
+});
+
+test("a retry seeds only from its own chain's journal: an older chain's, on the same subject and task, stays out", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  world.gh.comment(7, "ruben", "Please add a page.");
+  const stage = { name: "open_pr", args: { title: "Add a page", body: "A page.", review: "No findings." } };
+  await world
+    .job({ number: 7, maxIterations: 1, claude: { complete: false, tools: { calls: [stage] } } })
+    .all();
+
+  // Another chain's retry: its working comment, from the input that started it, is its own.
+  const own = world.gh.comment(7, BOT_LOGIN, workingBody("Building…", "8001", { task: "implement" }));
+  const log = join(world.dir, "prompts.txt");
+  const out = join(world.dir, "tools.json");
+  const retry = world.job({
+    number: 7,
+    try: 2,
+    workingComment: own.id,
+    claude: { promptLog: log, tools: { calls: [stage], out } },
+  });
+  await retry.all();
+
+  assert.doesNotMatch(readFileSync(log, "utf8"), /An earlier try of this run/);
+  assert.doesNotMatch(readFileSync(out, "utf8"), /already made/);
 });

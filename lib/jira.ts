@@ -22,6 +22,8 @@ export type JiraConfig = {
   project: string;
   /** The issue type a ticket the factory files gets; `Task` by default. */
   issueType?: string;
+  /** The issue type a subtask the factory files under a ticket gets; `Subtask` by default. */
+  subtaskType?: string;
 };
 
 /**
@@ -445,10 +447,13 @@ export function connectJira(config: JiraConfig, credentials: JiraCredentials): J
     },
 
     async create(repo, ticket) {
+      // A subtask has a subtask issue type and its parent's key (REST v3, Create issue).
+      const { parent } = ticket;
       const made = await call<{ key: string }>("POST", "/issue", {
         fields: {
           project: { key: config.project },
-          issuetype: { name: config.issueType ?? "Task" },
+          issuetype: { name: parent ? (config.subtaskType ?? "Subtask") : (config.issueType ?? "Task") },
+          ...(parent ? { parent: { key: parent.key } } : {}),
           summary: ticket.title,
           description: markdownToAdf(ticket.body),
           labels: ticket.labels,
@@ -469,6 +474,30 @@ export function connectJira(config: JiraConfig, credentials: JiraCredentials): J
         title: i.fields.summary,
         body: adfToMarkdown(i.fields.description),
         url: browse(i.key),
+      }));
+    },
+
+    async find(repo, query) {
+      // A JQL string holds the label and the text in quotes: each quote and backslash escaped.
+      const quoted = (text: string) => `"${text.replace(/["\\]/g, (c) => `\\${c}`)}"`;
+      const clauses = [
+        `project = ${quoted(config.project)}`,
+        ...(query.label === undefined ? [] : [`labels = ${quoted(query.label)}`]),
+        ...(query.text === undefined ? [] : [`text ~ ${quoted(query.text)}`]),
+        ...(query.open === undefined ? [] : [`statusCategory ${query.open ? "!=" : "="} Done`]),
+      ];
+      const found = await call<{ issues: Issue[] }>("POST", "/search/jql", {
+        jql: `${clauses.join(" AND ")} ORDER BY created DESC`,
+        fields: ["summary", "description", "labels", "status"],
+        maxResults: 100,
+      });
+      return found.issues.map((i) => ({
+        ticket: { repo, key: i.key },
+        title: i.fields.summary,
+        body: adfToMarkdown(i.fields.description),
+        url: browse(i.key),
+        open: i.fields.status?.statusCategory?.key !== "done",
+        labels: i.fields.labels,
       }));
     },
 

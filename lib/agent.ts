@@ -22,8 +22,10 @@ export type Task = {
   effort: Effort;
   maxIterations: number;
   checkout: string;
-  /** The run log: Sandcastle's lines and the agent's `gh` calls, each with its time (lib/run-log.ts). */
+  /** The run log: Sandcastle's lines and the tool server's, each with its time (lib/run-log.ts). */
   logFile: string;
+  /** The MCP config that starts the run's ASF tool server (lib/tools/config.ts). */
+  mcpConfig: string;
   signal: AbortSignal;
 };
 
@@ -36,22 +38,44 @@ function referencedArgs(prompt: string, args: Record<string, string>): Record<st
   return Object.fromEntries(Object.entries(args).filter(([key]) => keys.has(key)));
 }
 
-/**
- * Copilot CLI with `--allow-all-paths`: Sandcastle passes only `--allow-all-tools`, so a
- * non-interactive Copilot is denied every file outside the checkout, as the retro's inputs and
- * the skills in its home folder. Sandcastle takes no extra arguments, so this appends the flag to
- * the command it builds. The runner is exposed until the sandbox (#74): docs/adr/0001.
- */
-function copilotAnyPath(model: string, effort: Effort): ReturnType<typeof copilot> {
-  const agent = copilot(model, { captureSessions: false, effort });
+const quote = (arg: string) => `'${arg.replaceAll("'", `'\\''`)}'`;
+
+/** An agent whose command Sandcastle builds, with `flags` after it: Sandcastle takes no extra arguments. */
+function withFlags<T extends { buildPrintCommand: (options: never) => { command: string } }>(
+  agent: T,
+  flags: string,
+): T {
   return {
     ...agent,
-    buildPrintCommand: (options) => {
+    buildPrintCommand: (options: never) => {
       const built = agent.buildPrintCommand(options);
-      return { ...built, command: `${built.command} --allow-all-paths` };
+      return { ...built, command: `${built.command} ${flags}` };
     },
   };
 }
+
+/**
+ * Copilot CLI with the run's ASF tool server, and `--allow-all-paths`: Sandcastle passes only
+ * `--allow-all-tools`, which covers MCP tools, so a non-interactive Copilot is denied every file
+ * outside the checkout, as the retro's inputs and the skills in its home folder. The runner is
+ * exposed until the sandbox (#74): docs/adr/0001. `--disable-builtin-mcps` keeps Copilot's own
+ * GitHub servers, which carry its login, off; the target repo's own servers still load, as
+ * `--strict-mcp-config` isn't passed. A server of the target's named `asf` loses to ours: Copilot
+ * takes `--additional-mcp-config` over the user's and the workspace's config.
+ */
+const copilotWithTools = (model: string, effort: Effort, mcpConfig: string) =>
+  withFlags(
+    copilot(model, { captureSessions: false, effort }),
+    `--allow-all-paths --additional-mcp-config ${quote(`@${mcpConfig}`)} --disable-builtin-mcps`,
+  );
+
+/**
+ * Claude Code with the run's ASF tool server, beside the target repo's own servers. A server of
+ * the target's named `asf` loses to ours: Claude Code takes `--mcp-config` over a project's
+ * `.mcp.json`.
+ */
+const claudeWithTools = (model: string, effort: Effort, mcpConfig: string) =>
+  withFlags(claudeCode(model, { effort }), `--mcp-config ${quote(mcpConfig)}`);
 
 /** Succeeds only when the agent emits the completion signal within `maxIterations`. */
 export async function runTask(task: Task): Promise<{ result: Result; message?: string }> {
@@ -61,9 +85,9 @@ export async function runTask(task: Task): Promise<{ result: Result; message?: s
       name: task.name,
       agent:
         task.agent === "copilot"
-          ? copilotAnyPath(task.model, task.effort)
-          : claudeCode(task.model, { effort: task.effort }),
-      sandbox: noSandbox({ env: log.env }),
+          ? copilotWithTools(task.model, task.effort, task.mcpConfig)
+          : claudeWithTools(task.model, task.effort, task.mcpConfig),
+      sandbox: noSandbox(),
       cwd: task.checkout,
       promptFile: task.promptFile,
       promptArgs: referencedArgs(await readFile(task.promptFile, "utf8"), task.promptArgs),

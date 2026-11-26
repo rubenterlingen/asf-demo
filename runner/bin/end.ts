@@ -3,25 +3,32 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { logArtifact, uploadLog } from "../../lib/artifacts.ts";
-import {
-  connectAsf,
-  connectFactoryTracker,
-  connectFromEnv,
-  readRun,
-  required,
-  routeRetryDelays,
-  stepFiles,
-} from "../../lib/env.ts";
-import { end, runName, type Result } from "../../lib/base.ts";
+import { connectAsf, connectFromEnv, readRun, required, routeRetryDelays, stepFiles } from "../../lib/env.ts";
+import { end, readState, runName, type Result } from "../../lib/base.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
 import { redisFromEnv } from "../../lib/lock.ts";
+import { toolSecrets } from "../../lib/tools/config.ts";
+import { journalArtifact } from "../../lib/tools/journal.ts";
+import { describeSubject } from "../../lib/subject.ts";
+
+/** The secrets End holds beside the App's token, which no commit it pushes may hold. */
+const endSecrets = (env: NodeJS.ProcessEnv): string[] =>
+  ["ASF_APP_PRIVATE_KEY", "ASF_ACTIONS_TOKEN", "JIRA_API_TOKEN", "KV_REST_API_TOKEN"].map(
+    (name) => env[name] ?? "",
+  );
 
 const run = readRun();
-const { checkout, stateFile, resultFile, logFile } = stepFiles();
+const { checkout, stateFile, resultFile, logFile, mcpConfig, toolsJournal, toolsFailed } = stepFiles();
 const errors: unknown[] = [];
 
 try {
   if (!(await uploadLog(logFile, logArtifact(runName(run))))) console.log("No log to upload.");
+  // Its retry, handed the run's working comment, carries the run's writes on by this artifact.
+  const state = await readState(stateFile);
+  if (state?.workingCommentId !== undefined) {
+    const comment = { id: state.workingCommentId, review: state.workingCommentThread !== undefined };
+    await uploadLog(toolsJournal, journalArtifact(describeSubject(run.subject), run.task, comment));
+  }
 } catch (error) {
   errors.push(error);
 }
@@ -35,8 +42,6 @@ try {
     ...(await end(run, {
       gh,
       trackers,
-      // Only End files in it: the retro's agent gets no token for it.
-      factory: () => connectFactoryTracker(asf.repo, { issues: "write" }),
       asf,
       router: { target: gh, trackers, asf, ref: required("GITHUB_REF"), appLogin: login },
       redis: redisFromEnv(),
@@ -44,8 +49,15 @@ try {
       appLogin: login,
       stateFile,
       result: existsSync(resultFile) ? (readFileSync(resultFile, "utf8") as Result) : undefined,
-      // The full token pushes what the agent committed.
-      workspace: { checkout, serverUrl: required("GITHUB_SERVER_URL"), token, home: homedir() },
+      // The full token pushes what the agent committed, unless the commits hold a secret.
+      workspace: {
+        checkout,
+        serverUrl: required("GITHUB_SERVER_URL"),
+        token,
+        home: homedir(),
+        secrets: [token, ...endSecrets(process.env), ...toolSecrets(mcpConfig)],
+      },
+      tools: { journal: toolsJournal, failed: toolsFailed },
     })),
   );
   await gh.revokeToken();

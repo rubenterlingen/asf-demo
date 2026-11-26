@@ -1,16 +1,17 @@
 // Step 5 of the composite action: the task's prompt, through Sandcastle, in the target checkout.
 import { writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { runTask } from "../lib/agent.ts";
 import { ASF_ROOT, readAgent, readRun, required, stepFiles } from "../lib/env.ts";
 import { renderChanges } from "../lib/input.ts";
-import { readState, runTag } from "../lib/base.ts";
+import { readState } from "../lib/base.ts";
 import { repoPath, subjectName } from "../lib/subject.ts";
 import { prNamingText } from "../lib/trackers.ts";
-import { handsOff, replyMark } from "../lib/tasks.ts";
+import { handsOff } from "../lib/tasks.ts";
 
 const run = readRun();
-const { checkout, logFile, resultFile, stateFile } = stepFiles();
+const { checkout, logFile, resultFile, stateFile, mcpConfig } = stepFiles();
 const state = await readState(stateFile);
 if (!state) throw new Error("No state from begin: run runner/bin/begin.ts first.");
 
@@ -41,11 +42,22 @@ if (minutes > 0) {
   ).unref();
 }
 
+/**
+ * The task's prompt, with what a retry's earlier tries already did before it, in a copy of its
+ * own; the prompt itself when there is nothing to add.
+ */
+async function withEarlier(promptFile: string, earlier: string | undefined): Promise<string> {
+  if (!earlier) return promptFile;
+  const file = join(dirname(stateFile), "asf-prompt.md");
+  await writeFile(file, `${earlier}\n\n${await readFile(promptFile, "utf8")}`);
+  return file;
+}
+
 const { agent, model, effort } = readAgent();
 const { result, message } = await runTask({
   agent,
   name: run.task,
-  promptFile: resolve(ASF_ROOT, required("ASF_PROMPT_FILE")),
+  promptFile: await withEarlier(resolve(ASF_ROOT, required("ASF_PROMPT_FILE")), state.earlier),
   promptArgs: {
     ...(JSON.parse(process.env.ASF_PROMPT_ARGS ?? "{}") as Record<string, string>),
     REPO: repoPath(run.subject.repo),
@@ -56,11 +68,9 @@ const { result, message } = await runTask({
     KIND: state.kind,
     CHANGES: renderChanges(state.changes),
     ...(state.conversation === undefined ? {} : { CONVERSATION: state.conversation }),
-    REPLY_TAG: runTag(run, state, replyMark(run.task)),
-    // Triage's own: the tag for a reply that hands the input on, and the tasks at work beside it.
+    // Triage's own: the tasks at work beside it.
     ...(handsOff(run.task)
       ? {
-          HANDOFF_TAG: runTag(run, state, "handoff"),
           RUNNING:
             state.running === undefined
               ? "Unknown."
@@ -77,6 +87,7 @@ const { result, message } = await runTask({
   maxIterations: Number(required("ASF_MAX_ITERATIONS")),
   checkout,
   logFile,
+  mcpConfig,
   signal: controller.signal,
 });
 

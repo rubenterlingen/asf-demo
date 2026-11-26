@@ -4,7 +4,7 @@ import type { ConversationEntry } from "./conversation.ts";
 import type { Input } from "./input.ts";
 import type { Entry, PrSources } from "./retro.ts";
 import { GITHUB_KEY, repoPath, type SubjectRef, type TargetRepo } from "./subject.ts";
-import type { SubjectView, TicketHistory, TicketTracker } from "./tracker.ts";
+import type { SubjectView, TicketHistory, TicketQuery, TicketTracker } from "./tracker.ts";
 
 export class GitHubError extends Error {
   readonly status: number;
@@ -629,10 +629,15 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     async openTicket(
       repo: TargetRepo,
       ticket: { title: string; body: string; labels: string[] },
-    ): Promise<{ number: number; url: string; createdAt: string }> {
-      type Rest = { number: number; html_url: string; created_at: string };
+    ): Promise<{ id: number; number: number; url: string; createdAt: string }> {
+      type Rest = { id: number; number: number; html_url: string; created_at: string };
       const opened = await call<Rest>("POST", `/repos/${repoPath(repo)}/issues`, ticket);
-      return { number: opened.number, url: opened.html_url, createdAt: opened.created_at };
+      return { id: opened.id, number: opened.number, url: opened.html_url, createdAt: opened.created_at };
+    },
+
+    /** Makes issue `child`, by its REST id, a sub-issue of `parent`: Issues write is enough. */
+    async addSubIssue(parent: IssueRef, child: number): Promise<void> {
+      await call("POST", `${issuePath(parent)}/sub_issues`, { sub_issue_id: child });
     },
 
     /** The open tickets in `repo` with `label`, newest first, up to 100. */
@@ -652,6 +657,45 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       return tickets
         .filter((t) => t.pull_request === undefined)
         .map((t) => ({ number: t.number, title: t.title, body: t.body ?? "", url: t.html_url }));
+    },
+
+    /**
+     * The tickets in `repo` that match `query`, newest first, up to 100: GitHub filters by label
+     * and state, and the text is matched here, in the title or body, whatever its case.
+     */
+    async findTickets(
+      repo: TargetRepo,
+      query: TicketQuery,
+    ): Promise<
+      { number: number; title: string; body: string; url: string; open: boolean; labels: string[] }[]
+    > {
+      type Rest = {
+        number: number;
+        title: string;
+        body: string | null;
+        html_url: string;
+        state: string;
+        labels: { name: string }[];
+        pull_request?: unknown;
+      };
+      const state = query.open === undefined ? "all" : query.open ? "open" : "closed";
+      const label = query.label === undefined ? "" : `&labels=${encodeURIComponent(query.label)}`;
+      const found = await call<Rest[]>(
+        "GET",
+        `/repos/${repoPath(repo)}/issues?state=${state}${label}&per_page=100`,
+      );
+      const text = query.text?.toLowerCase();
+      return found
+        .filter((t) => t.pull_request === undefined)
+        .filter((t) => text === undefined || `${t.title}\n${t.body ?? ""}`.toLowerCase().includes(text))
+        .map((t) => ({
+          number: t.number,
+          title: t.title,
+          body: t.body ?? "",
+          url: t.html_url,
+          open: t.state === "open",
+          labels: t.labels.map((l) => l.name),
+        }));
     },
 
     /** The open PRs in `repo`, up to 100. */
@@ -747,6 +791,27 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     async pull(subject: IssueRef): Promise<Pull> {
       const path = `/repos/${repoPath(subject.repo)}/pulls/${String(subject.number)}`;
       return restPull(await call<RestPull>("GET", path));
+    },
+
+    /** A PR's commits, oldest first, up to 100. */
+    async pullCommits(subject: IssueRef): Promise<{ oid: string; message: string }[]> {
+      type Rest = { sha: string; commit: { message: string } };
+      const path = `/repos/${repoPath(subject.repo)}/pulls/${String(subject.number)}/commits?per_page=100`;
+      return (await call<Rest[]>("GET", path)).map((c) => ({ oid: c.sha, message: c.commit.message }));
+    },
+
+    /**
+     * Posts a review on a PR, at `commit`, with event COMMENT: it says what it found, and never
+     * approves or blocks. Each inline comment is on a line the PR adds or changes. Returns its ID.
+     */
+    async postReview(
+      subject: IssueRef,
+      review: { commit: string; body: string; comments: { path: string; line: number; body: string }[] },
+    ): Promise<number> {
+      const path = `/repos/${repoPath(subject.repo)}/pulls/${String(subject.number)}/reviews`;
+      const comments = review.comments.map((c) => ({ ...c, side: "RIGHT" }));
+      const posted = { commit_id: review.commit, event: "COMMENT", body: review.body, comments };
+      return (await call<{ id: number }>("POST", path, posted)).id;
     },
 
     /** Closes a PR without merging it. */
@@ -935,8 +1000,8 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
 const LABEL_DESCRIPTIONS: Partial<Record<string, string>> = { retro: "A retro's proposal" };
 
 /**
- * GitHub Issues as the ticket tracker, through `gh`: a ticket's key is its issue number. A PR's
- * comments and labels are its issue's too, so End posts on a PR through this same tracker.
+ * GitHub Issues as the ticket tracker: a ticket's key is its issue number. A PR's comments and
+ * labels are its issue's too, so a reply on a PR goes through this same tracker.
  */
 export function githubIssues(gh: GitHub): TicketTracker {
   const issue = issueRef;
@@ -950,11 +1015,22 @@ export function githubIssues(gh: GitHub): TicketTracker {
     removeLabel: async (ticket, label) => gh.removeLabel(issue(ticket), label),
     editBody: async (ticket, body) => gh.editBody(issue(ticket), body),
     readHistory: async (ticket) => gh.readTicketHistory(issue(ticket)),
-    create: async (repo, ticket) => {
+    create: async (repo, { parent, ...ticket }) => {
       for (const label of ticket.labels)
         await gh.ensureLabel(repo, label, "ededed", LABEL_DESCRIPTIONS[label] ?? "");
-      return { repo, key: String((await gh.openTicket(repo, ticket)).number) };
+      const opened = await gh.openTicket(repo, ticket);
+      if (parent) await gh.addSubIssue(issue(parent), opened.id);
+      return { repo, key: String(opened.number) };
     },
+    find: async (repo, query) =>
+      (await gh.findTickets(repo, query)).map((t) => ({
+        ticket: { repo, key: String(t.number) },
+        title: t.title,
+        body: t.body,
+        url: t.url,
+        open: t.open,
+        labels: t.labels,
+      })),
     openTickets: async (repo, label) =>
       (await gh.openTicketsWith(repo, label)).map((t) => ({
         ticket: { repo, key: String(t.number) },
@@ -991,6 +1067,10 @@ export type Pull = {
   open: boolean;
   merged: boolean;
   headRef: string;
+  /** The head branch's newest commit. */
+  headOid: string;
+  /** The branch it merges into. */
+  base: string;
   body: string;
   createdAt: string;
   closedAt: string | null;
@@ -1000,7 +1080,8 @@ type RestPull = {
   html_url: string;
   state: string;
   merged_at: string | null;
-  head: { ref: string };
+  head: { ref: string; sha: string };
+  base: { ref: string };
   body: string | null;
   created_at: string;
   closed_at: string | null;
@@ -1011,6 +1092,8 @@ const restPull = (p: RestPull): Pull => ({
   open: p.state === "open",
   merged: p.merged_at !== null,
   headRef: p.head.ref,
+  headOid: p.head.sha,
+  base: p.base.ref,
   body: p.body ?? "",
   createdAt: p.created_at,
   closedAt: p.closed_at,

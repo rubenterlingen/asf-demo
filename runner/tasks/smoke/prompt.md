@@ -1,9 +1,9 @@
-This run checks that a run works end to end. It reads, and writes one reply.
+This run checks that a run works end to end, through the `asf` tools. It reads, and writes one reply.
 
-Your reply ends the run: write it whenever you've done the task, as it tells the humans the run is over, and end it with `{{REPLY_TAG}}`. The run's one reply is step 4's line.
+Your reply ends the run: post it with `reply` whenever you've done the task, as it tells the humans the run is over, and the run's tag is added to it for you. The run's one reply is step 4's line.
 
 1. Run `sleep {{WAIT}}`.
-2. Run `gh api repos/{{REPO}} --jq .full_name`.
-3. Print the name it returns.
-4. Reply with one line, "I finished the smoke test.", in `.asf/replies/1.md`.
+2. Call `find_tickets` with `label` set to `agent:smoke`.
+3. Print how many tickets it found.
+4. Reply with `reply`, one line: "I finished the smoke test."
 5. After your last write, print only <promise>COMPLETE</promise> and stop.

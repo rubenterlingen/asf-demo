@@ -16,39 +16,47 @@ The App's repository permissions, on the target repo and on asf-demo:
 - Metadata: read: who may direct the factory, and who last pushed to a PR's branch.
 - Checks: read and Commit statuses: read, on the target repo: the CI results a retro reads.
 
-Begin and end work with the App's full token. A run's agent gets a token of its own, for `gh`
-and git alike, with only its task's permissions (`lib/tasks.ts`, `agentToken`), so it can't push:
+Begin and end work with the App's full token. A run's agent gets a git credential that only reads
+the target repo (Contents: read), so it can't push, and no other token: no `GH_TOKEN`.
 
-| Task | Agent token |
-|---|---|
-| smoke | Metadata: read |
-| triage | Pull requests: read |
-| review | Pull requests: write, Contents: read |
-| plan | Contents: read |
-| implement, comment response | Contents, Pull requests: read |
-| retro | Contents, Pull requests: read |
+The agent's only route out is the run's ASF tool set, `asf` (`lib/tools/`): an MCP server over
+stdio that Begin sets up, which Claude Code gets with `--mcp-config` and Copilot CLI with
+`--additional-mcp-config`, with Copilot's own built-in servers off (`--disable-builtin-mcps`). The
+target repo's own MCP servers still load; one it names `asf` loses to ASF's. The server gets a token
+of its own, with Issues and Pull requests write and the CI results read, never Contents write; a
+retro's server also gets one that only files issues in asf-demo. Each task's tools are a row in
+`lib/tasks.ts` (`tools`), and the rules live in the server's code: every call goes in the run log;
+a write that holds one of the run's secrets or a token's shape is refused and fails the run; an
+exact duplicate of a write the run, or an earlier try of it, made is refused; after a hand-off, only
+replies and hand-offs go; plan hands off to implement only with the human input that approves it;
+a mention of anyone outside the conversation loses its `@`. The end also scans the commits it
+would push the same way, and a hit refuses the push and fails the run.
 
-The agent reads nothing from the ticket tracker: Begin puts what it needs of it in the prompt (the
-conversation, triage's labels, the tickets a reviewed PR closes) or in the retro's inputs. The
-agent writes its replies, label changes and a ticket's new body to its outbox, `.asf/` in the
-checkout, and the run's end posts them through the ticket tracker (`lib/outbox.ts`,
-`lib/tracker.ts`), whatever the run's result, before anything else. A retro's tickets go there
-too, and the end files them first. A run of a task whose prompt asks for a reply (triage, plan,
-comment response, smoke, retro: `mustReply` in `lib/tasks.ts`) that signals completion with no
-reply in its outbox has failed: the end posts none of its outbox, and it tries again. A review's
-review is the agent's only own write. Why:
+For a target repo with a Jira ticket tracker, the server also holds Jira's token, until the
+sandbox (#74): on Actions the agent runs as the same user, so it can read the server's environment
+in `/proc`, as it can the server's GitHub token. The Jira service account is no admin, and every
+write through the tools is scanned for secrets.
+
+Beside the tools' reads, Begin puts what the agent needs of the ticket tracker in the prompt (the
+conversation, the tickets a reviewed PR closes) or in the retro's inputs. A run of a task whose
+prompt asks for a reply (triage, plan, comment response, smoke, retro: `mustReply` in
+`lib/tasks.ts`) that signals completion without one has failed, and it tries again: the end uploads the
+run's journal of writes, and the retry's prompt lists what its earlier tries already did, by run
+tag. A review's reply is its review, through
+`submit_review`. Why:
 [`docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md`](docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md).
 
 The agent commits; the run's end pushes the run's branch alone, when it has new commits, after a
-run that succeeded. For implement and a retro, the agent writes the PR's title and body to
-`.asf/pr.md`, and the end opens the PR with `agent` and `agent:review`, or puts the body on the
-open one; for implement, it then replies "I opened #N." or "I updated #N." (on a Jira ticket, a
-link to the PR). Implement also writes its code review's result to `.asf/review.md` (`mustReview`
-in `lib/tasks.ts`): a PR without it fails the run, and the result goes in the run's log. Why:
+run that succeeded. Implement and a retro stage the PR's title and body with `open_pr`; the end
+opens the PR with `agent` and `agent:review`, or puts the body on the open one; for implement, it then replies "I opened #N." or "I updated #N." (on a Jira ticket, a
+link to the PR). Implement's `open_pr` takes its code review's result (`mustReview` in
+`lib/tasks.ts`): a PR without it is refused, so the run fails, and the result goes in the run's
+log. Why:
 [`docs/adr/0001-the-agent-gets-a-narrow-token.md`](docs/adr/0001-the-agent-gets-a-narrow-token.md).
 
-In asf-demo, Issues: write also files the retro tickets: a retro's begin reads the open ones with
-a token that only reads them, and its end files them with one for that alone. Actions: write, on asf-demo only, lets the webhook receiver start the task runs with
+In asf-demo, Issues: write also files the retro tickets: a retro's tool server files them with a
+token for that alone, which no other task's server gets. A target run reads none of asf-demo's
+tickets; another agent or a person combines and prunes them. Actions: write, on asf-demo only, lets the webhook receiver start the task runs with
 `workflow_dispatch`, cancel a comment response a work task replaces, and read which runs are at
 work.
 
@@ -57,8 +65,8 @@ request review comment events; Pull request's `closed` starts the retros. A PR f
 gets no retro: its words are untrusted, and the factory never ran on it. The labels it uses
 (`agent`, `agent:plan`, `agent:implement`, `agent:review`, `agent:retro`,
 `agent:input-pending`, `agent:working`, `needs-human`, `planned`) must exist in the target
-repo: `gh pr create --label` fails on a missing one. A retro's end makes `retro` where it is
-missing, in the target repo and in asf-demo. A person or a check puts `throwaway` on a PR, or on
+repo: `gh pr create --label` fails on a missing one. A retro's `file_retro_ticket` makes `retro` where
+it is missing, in the target repo and in asf-demo. A person or a check puts `throwaway` on a PR, or on
 a ticket it closes, that is no real work: that PR gets no retro when it closes, whatever went
 wrong on it, and the router logs "Ignored: … is a throwaway".
 
@@ -70,9 +78,9 @@ person's comment or task label.
 A retro reads the Sandcastle logs of the runs on a PR from asf-demo's Actions artifacts, with
 the workflow's own token, so it needs no App permission for them.
 
-Each line of a run's log starts with its time. A `gh` first on the agent's PATH adds a start and
-an end line for each `gh` call, with its arguments (each cut to 80 characters), its exit code and
-how long it took; it passes the call's input, output and exit code through unchanged.
+Each line of a run's log starts with its time. The tool server adds a line for each tool call,
+with its arguments (each string cut to 80 characters, every secret masked), what came of it and
+how long it took.
 
 ## Variables
 
@@ -136,8 +144,8 @@ with the key at its title's start, `POR-1 Add a page`, as Jira's GitHub integrat
 Implement's end puts the key there; review and retro read every ticket a PR names.
 
 On Jira the factory sets the same labels, and never a ticket's status. Begin shows the agent Jira's
-rich text as Markdown, a mention as `@Display Name`, and End posts the agent's Markdown as Jira's
-(`lib/adf.ts`). A comment's hidden tag is a comment property, `asf`, which people don't see. A
+rich text as Markdown, a mention as `@Display Name`, and the tool server posts the agent's Markdown
+as Jira's (`lib/adf.ts`). A comment's hidden tag is a comment property, `asf`, which people don't see. A
 person directs the factory on a Jira ticket when they wrote on it (its body, a comment, a label
 or an edit) with a person's account (type `atlassian`, not `app` or `customer`). Jira lets only
 those with access to the project write there, so **whoever may comment on a paired project may
@@ -155,7 +163,8 @@ To set it up:
 1. In the Vercel project: `JIRA_API_TOKEN`, `JIRA_EMAIL` (the service account's) and
    `JIRA_WEBHOOK_SECRET`.
 2. In asf-demo's Actions: the secret `JIRA_API_TOKEN` and the variable `JIRA_EMAIL`, for Begin and
-   the end step. The agent never gets them.
+   the end step, and the run's tool server, whose environment the agent can read until the
+   sandbox (#74).
 3. One admin webhook in Jira (System → WebHooks) to the receiver's `/api/jira`, with JQL
    `project = POR`, the events Issue created, Issue updated, Comment created and Comment updated,
    and the secret: the receiver checks its `X-Hub-Signature` (`sha256=<HMAC-SHA256 of the body>`).

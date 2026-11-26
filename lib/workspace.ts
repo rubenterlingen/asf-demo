@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Kind, SubjectRef } from "./subject.ts";
 import { repoPath } from "./subject.ts";
+import { findSecret } from "./secrets.ts";
 import { afterCloseOf } from "./tasks.ts";
 
 const exec = promisify(execFile);
@@ -21,7 +22,7 @@ export type Workspace = {
   serverUrl: string;
   /** The App's full token, for the clone. */
   token: string;
-  /** The agent's token (lib/tasks.ts), the git credential the agent works with. */
+  /** The agent's token, the git credential the agent works with: it only reads the repo. */
   agentToken: string;
   app: { login: string; id: number };
   checkout: string;
@@ -84,8 +85,7 @@ export async function prepare(workspace: Workspace): Promise<{ branch: string }>
   const url = cloneUrl(workspace.serverUrl, workspace.subject);
   // Blobless rather than shallow: the agent needs history, as implement's review against origin/main does.
   await git(workspace.home, "clone", "-q", "--filter=blob:none", url, workspace.checkout);
-  // .asf/ is the agent's outbox (lib/outbox.ts): never a commit's.
-  await appendFile(join(workspace.checkout, ".git/info/exclude"), ".sandcastle/\n.asf/\n");
+  await appendFile(join(workspace.checkout, ".git/info/exclude"), ".sandcastle/\n");
 
   const branch = branchFor(workspace);
   const remote = await git(workspace.checkout, "ls-remote", "--heads", "origin", branch);
@@ -93,9 +93,9 @@ export async function prepare(workspace: Workspace): Promise<{ branch: string }>
 
   // The same skills and instructions where each agent looks: Claude Code, then Copilot CLI.
   const skills = join(workspace.asfRoot, ".agents/skills");
-  const instructions = (await readFile(join(workspace.asfRoot, "runner/action/agent-skills.md"), "utf8"))
-    .replaceAll("{{ASF}}", workspace.asfRoot)
-    .replaceAll("{{OUTBOX}}", join(workspace.checkout, ".asf"));
+  const instructions = (
+    await readFile(join(workspace.asfRoot, "runner/action/agent-skills.md"), "utf8")
+  ).replaceAll("{{ASF}}", workspace.asfRoot);
   for (const [dir, file] of [
     [".claude", "CLAUDE.md"],
     [".copilot", "copilot-instructions.md"],
@@ -119,6 +119,8 @@ export type Push = {
   /** The App's full token: the agent's can't push. */
   token: string;
   home: string;
+  /** The run's secret values: a push whose commits hold one, or a token's shape, is refused. */
+  secrets: readonly string[];
 };
 
 /**
@@ -134,12 +136,21 @@ export async function pushBranch(push: Push): Promise<boolean> {
       await exec("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
         cwd: push.checkout,
         env,
+        maxBuffer: 256 * 1024 * 1024,
       })
     ).stdout.trim();
   const ref = `refs/heads/${push.branch}`;
   // New: on the run's branch, and on no branch of the target repo's as the checkout last fetched it.
   const fresh = await git("rev-list", "--count", ref, "--not", "--remotes=origin");
   if (fresh === "0") return false;
+  // What the push would publish: each new commit's message and the lines it adds, without the
+  // diff's own `+`, so a secret over several lines reads as it was written.
+  const added = (await git("log", "-p", "--format=%B", ref, "--not", "--remotes=origin"))
+    .split("\n")
+    .map((line) => line.replace(/^\+/, ""))
+    .join("\n");
+  const secret = findSecret(added, push.secrets);
+  if (secret) throw new Error(`ASF refused the push of ${push.branch}: its commits hold ${secret}.`);
   await git("push", "--no-verify", "-q", cloneUrl(push.serverUrl, push.subject), `${ref}:${ref}`);
   return true;
 }

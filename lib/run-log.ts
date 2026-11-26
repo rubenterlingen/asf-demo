@@ -1,23 +1,19 @@
-// The run log: Sandcastle's own log with a timestamp on every line, beside a start and an end line
-// for each `gh` call the agent makes (lib/gh-log.ts). Sandcastle has no option to stamp its lines,
+// The run log: Sandcastle's own log with a timestamp on every line, beside the line the ASF tool
+// server writes for each tool call (lib/tools/). Sandcastle has no option to stamp its lines,
 // so it logs to a file of its own, which this copies into the run log as it grows. A run log's
 // permission denials are read here too, for the live test.
 import {
-  accessSync,
   appendFileSync,
-  chmodSync,
   closeSync,
-  constants,
   mkdirSync,
   mkdtempSync,
   openSync,
   readSync,
   rmSync,
   statSync,
-  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 
 /** How often Sandcastle's log is copied: the precision of its lines' timestamps. */
 const COPY_MS = 100;
@@ -25,8 +21,6 @@ const COPY_MS = 100;
 export type RunLog = {
   /** Where Sandcastle logs. */
   sandcastleLog: string;
-  /** What the agent's environment adds: PATH with the `gh` wrapper first, when there is a gh. */
-  env: Record<string, string>;
   /** Copies the rest of Sandcastle's log and removes its temporary files. */
   close: () => void;
 };
@@ -41,7 +35,6 @@ export function openRunLog(logFile: string): RunLog {
   process.on("exit", copy.flush);
   return {
     sandcastleLog,
-    env: ghWrapper(join(dir, "bin"), logFile),
     close: () => {
       clearInterval(timer);
       process.off("exit", copy.flush);
@@ -88,33 +81,6 @@ function copier(from: string, to: string): { drain: () => void; flush: () => voi
 }
 
 const stamp = (at: string, line: string) => `${`${at} ${line}`.trimEnd()}\n`;
-
-/** Installs the `gh` wrapper in `bin`, around the gh on PATH, and returns the PATH that puts it first. */
-function ghWrapper(bin: string, logFile: string): Record<string, string> {
-  const path = process.env.PATH ?? "";
-  const real = path
-    .split(delimiter)
-    .filter(Boolean)
-    .map((dir) => join(dir, "gh"))
-    .find(isExecutable);
-  if (!real) return {};
-  mkdirSync(bin);
-  const argv = [process.execPath, join(import.meta.dirname, "gh-log.ts"), real, logFile];
-  writeFileSync(join(bin, "gh"), `#!/bin/sh\nexec ${argv.map(quote).join(" ")} "$@"\n`);
-  chmodSync(join(bin, "gh"), 0o755);
-  return { PATH: `${bin}${delimiter}${path}` };
-}
-
-function isExecutable(file: string): boolean {
-  try {
-    accessSync(file, constants.X_OK);
-    return statSync(file).isFile();
-  } catch {
-    return false;
-  }
-}
-
-const quote = (arg: string) => `'${arg.replaceAll("'", `'\\''`)}'`;
 
 /**
  * What an agent says when it was refused a permission: Copilot CLI's denial and the agent's own
