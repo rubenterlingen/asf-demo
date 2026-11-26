@@ -1,8 +1,9 @@
 // The target repo's own setup: its package.json script `asf:setup`, which Begin runs in the target
-// checkout before the agent, so the agent finds the repo's tools in place, such as its browsers
-// for e2e tests. ASF knows no repo's tools: the repo names them. The script is target code, run on
-// the runner before the sandbox (#74), like the agent (docs/adr/0001), so it gets the run's
-// environment without ASF's secrets.
+// checkout before the agent of a task that may change code and run the repo's checks (`setup` in
+// lib/tasks.ts), so the agent finds the repo's tools in place, such as its browsers for e2e tests.
+// The other tasks skip it, as a setup can take minutes. ASF knows no repo's tools: the repo names
+// them. The script is target code, run on the runner before the sandbox (#74), like the agent
+// (docs/adr/0001), so it gets the run's environment without ASF's secrets.
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
@@ -85,6 +86,14 @@ export async function runSetup(checkout: string, logFile: string, env: NodeJS.Pr
   if (code !== 0) {
     throw new Error(`${SETUP_SCRIPT} failed with exit code ${String(code)}: its output is in the run log.`);
   }
+}
+
+/** Says, in the job's log and the run log `logFile`, that `task` skips `asf:setup`. */
+export async function skipSetup(task: string, logFile: string): Promise<void> {
+  const line = `${task} skips ${SETUP_SCRIPT}.`;
+  console.log(line);
+  await mkdir(dirname(logFile), { recursive: true });
+  stamped(logFile, [line]);
 }
 
 /** Appends `lines` to the run log `file`, each with the time it came, as the run log's lines have. */

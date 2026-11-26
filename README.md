@@ -88,9 +88,11 @@ The runner enables corepack, so a target repo whose `package.json` names its `pa
 in its `package.json`, such as
 `"asf:setup": "pnpm install && pnpm exec playwright install --with-deps chromium"`: Begin runs it
 in the target checkout before the agent, with that package manager (`pnpm run asf:setup`; npm
-without one), and skips it when there is none. It runs with the job's environment without ASF's
-secrets (`lib/setup.ts`): no App key or token, no Jira or Redis credentials, no Actions file that
-sets a later step's environment. Its output goes in the job's log and the run log; a setup that
+without one), and skips it when there is none. It runs only for the tasks that may change code and
+run the repo's checks: implement, comment response and retro (`setup` in `lib/tasks.ts`). Triage,
+plan, review and smoke skip it, as a setup can take minutes. It runs with the job's environment
+without ASF's secrets (`lib/setup.ts`): no App key or token, no Jira or Redis credentials, no
+Actions file that sets a later step's environment. Its output goes in the job's log and the run log; a setup that
 fails fails the run before the agent starts. Without one, the agent installs what it needs itself.
 
 ## Routing

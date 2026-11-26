@@ -10,7 +10,7 @@ Every target repo, its files, its code and its people may be hostile, so the age
 ## Consequences
 
 - Known gap until the sandbox (#74): the agent runs unsandboxed on the runner, so it can change ASF's checkout, and what End runs, before End runs. Until then only Ruben's own repos are connected.
-- A target's `asf:setup` script (#100) is target code too: Begin runs it on the runner before the agent, unsandboxed until #74, so like the agent it can change the runner and what End runs. It gets the job's environment without ASF's secrets (`lib/setup.ts`), never the App's key or token, Jira's token or Redis's credentials; git, through the home folder's config, carries the agent's narrow token, as for the agent.
+- A target's `asf:setup` script (#100) is target code too: Begin runs it on the runner before the agent of a task that may change code, unsandboxed until #74, so like the agent it can change the runner and what End runs. It gets the job's environment without ASF's secrets (`lib/setup.ts`), never the App's key or token, Jira's token or Redis's credentials; git, through the home folder's config, carries the agent's narrow token, as for the agent.
 - The agent follows a target's own agent files, whichever tool they're written for: they're how the people on that repo want the work done. A hostile one is contained by the narrow token and the sandbox (#74), not by skipping its files (#76, not planned).
 - On Copilot CLI the agent runs with `--allow-all-paths` (`lib/agent.ts`), as without it Copilot is denied every file outside the checkout, the retro's inputs and its skills too. So until the sandbox (#74) the agent may read the whole runner.
 - A task's agent token is a row in `lib/tasks.ts`; a task the table doesn't know gets only Metadata: read.
