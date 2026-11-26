@@ -364,3 +364,15 @@ test("a review lands on the commit the run reviewed, also when a push came in si
 
   assert.equal(world.gh.subject(8).reviews[0]?.commit, "head8");
 });
+
+test("a follow-up with a parent on GitHub is a native sub-issue of it, and waits for a person", async () => {
+  world.gh.addSubject(7, "ticket");
+  tools = await Tools.start(world, { task: "plan", key: "7" });
+
+  const filed = await tools.call("file_ticket", { title: "Dark mode", body: "Later.", parent: "7" });
+
+  const { key } = JSON.parse(filed.text) as { key: string };
+  const child = world.gh.subject(Number(key));
+  assert.deepEqual([child.title, child.body, child.labels], ["Dark mode", "Later.", []]);
+  assert.equal(child.parent, 7, "GitHub's sub-issue of #7");
+});

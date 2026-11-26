@@ -89,8 +89,14 @@ export type TicketTracker = {
   editBody(ticket: TicketRef, body: string): Promise<void>;
   /** The ticket as a retro looks back on it: more than `read` returns, and only for the retro. */
   readHistory(ticket: TicketRef): Promise<TicketHistory>;
-  /** Files a new ticket in `repo`'s tracker with `labels`, which it makes where they must exist first. */
-  create(repo: TargetRepo, ticket: { title: string; body: string; labels: string[] }): Promise<TicketRef>;
+  /**
+   * Files a new ticket in `repo`'s tracker with `labels`, which it makes where they must exist
+   * first; with `parent`, as its tracker's own child of that ticket: a sub-issue, a subtask.
+   */
+  create(
+    repo: TargetRepo,
+    ticket: { title: string; body: string; labels: string[]; parent?: TicketRef },
+  ): Promise<TicketRef>;
   /** The open tickets in `repo`'s tracker that have `label`: up to 100. */
   openTickets(repo: TargetRepo, label: string): Promise<OpenTicket[]>;
   /** The tickets in `repo`'s tracker that match `query`, newest first: up to 100. */

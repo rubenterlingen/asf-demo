@@ -10,6 +10,8 @@ import { zip } from "./zip.ts";
 
 export const CLIENT_ID = "Iv23liFakeClientId";
 export const INSTALLATION_ID = 77;
+/** An issue's REST `id`, which GitHub keeps apart from its number: here the number plus this. */
+const ISSUE_ID_BASE = 500_000;
 export const ACTIONS_TOKEN = "actions-token";
 /** The repo ASF runs in, where its workflows run. */
 export const ASF_REPO = "rubenterlingen/asf-demo";
@@ -100,6 +102,8 @@ export type Subject = {
   commits: Commit[];
   /** The tickets a PR closes, as GitHub's closing references. */
   closes: number[];
+  /** The issue this one is a sub-issue of, by its number. */
+  parent?: number;
   labelHistory: LabelChange[];
 };
 
@@ -762,6 +766,7 @@ export class FakeGitHub {
     const at = (re: string) => new RegExp(`^${repo}${re}$`).exec(path);
     let match: RegExpExecArray | null;
     const issue = (s: Subject) => ({
+      id: ISSUE_ID_BASE + s.number,
       number: s.number,
       html_url: s.url,
       state: s.state === "OPEN" ? "open" : "closed",
@@ -830,6 +835,14 @@ export class FakeGitHub {
         .filter((s) => labels.every((label) => s.labels.includes(label)))
         .reverse();
       return { status: 200, body: subjects.map(issue) };
+    }
+    if ((match = at("/issues/(\\d+)/sub_issues")) && method === "POST") {
+      const parent = this.subjects.get(Number(match[1]));
+      const child = this.subjects.get((body as { sub_issue_id: number }).sub_issue_id - ISSUE_ID_BASE);
+      if (!parent || !child) return { status: 404, body: {} };
+      child.parent = parent.number;
+      this.writes.push(`sub-issue ${String(child.number)} of ${String(parent.number)}`);
+      return { status: 201, body: issue(parent) };
     }
     if ((match = at("/issues/(\\d+)")) && method === "PATCH") {
       const subject = this.subjects.get(Number(match[1]));

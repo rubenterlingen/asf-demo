@@ -519,13 +519,19 @@ const TOOLS: Record<ToolName, Tool> = {
       if (parentKey !== undefined && !isKey(parentKey)) refuse(`${parentKey} isn't a ticket's key.`);
       const parent = parentKey === undefined ? undefined : { repo: subject.repo, key: parentKey };
       if (parent) await trackers.of(parent).read(parent);
-      const from = parent ?? subject;
-      const kind = parent ? "ticket" : (await read()).kind;
-      const tracker = kind === "ticket" ? trackers.of(from) : trackers.default(subject.repo);
-      const line = `${parent ? "Part of" : "Follows"} ${tracker.reference(from, subject.repo)}.`;
+      const body = arg(args, "body").trim();
+      // A subtask is its tracker's own child of the parent; a follow-up names what it follows.
+      if (parent) {
+        const tracker = trackers.of(parent);
+        const filed = await tracker.create(subject.repo, { title, body, labels: [], parent });
+        return { ticket: tracker.reference(filed, subject.repo), key: filed.key };
+      }
+      const tracker =
+        (await read()).kind === "ticket" ? trackers.of(subject) : trackers.default(subject.repo);
+      const line = `Follows ${tracker.reference(subject, subject.repo)}.`;
       const filed = await tracker.create(subject.repo, {
         title,
-        body: `${arg(args, "body").trim()}\n\n${line}`.trim(),
+        body: `${body}\n\n${line}`.trim(),
         labels: [],
       });
       return { ticket: tracker.reference(filed, subject.repo), key: filed.key };

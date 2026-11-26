@@ -629,10 +629,15 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     async openTicket(
       repo: TargetRepo,
       ticket: { title: string; body: string; labels: string[] },
-    ): Promise<{ number: number; url: string; createdAt: string }> {
-      type Rest = { number: number; html_url: string; created_at: string };
+    ): Promise<{ id: number; number: number; url: string; createdAt: string }> {
+      type Rest = { id: number; number: number; html_url: string; created_at: string };
       const opened = await call<Rest>("POST", `/repos/${repoPath(repo)}/issues`, ticket);
-      return { number: opened.number, url: opened.html_url, createdAt: opened.created_at };
+      return { id: opened.id, number: opened.number, url: opened.html_url, createdAt: opened.created_at };
+    },
+
+    /** Makes issue `child`, by its REST id, a sub-issue of `parent`: Issues write is enough. */
+    async addSubIssue(parent: IssueRef, child: number): Promise<void> {
+      await call("POST", `${issuePath(parent)}/sub_issues`, { sub_issue_id: child });
     },
 
     /** The open tickets in `repo` with `label`, newest first, up to 100. */
@@ -1010,10 +1015,12 @@ export function githubIssues(gh: GitHub): TicketTracker {
     removeLabel: async (ticket, label) => gh.removeLabel(issue(ticket), label),
     editBody: async (ticket, body) => gh.editBody(issue(ticket), body),
     readHistory: async (ticket) => gh.readTicketHistory(issue(ticket)),
-    create: async (repo, ticket) => {
+    create: async (repo, { parent, ...ticket }) => {
       for (const label of ticket.labels)
         await gh.ensureLabel(repo, label, "ededed", LABEL_DESCRIPTIONS[label] ?? "");
-      return { repo, key: String((await gh.openTicket(repo, ticket)).number) };
+      const opened = await gh.openTicket(repo, ticket);
+      if (parent) await gh.addSubIssue(issue(parent), opened.id);
+      return { repo, key: String(opened.number) };
     },
     find: async (repo, query) =>
       (await gh.findTickets(repo, query)).map((t) => ({
