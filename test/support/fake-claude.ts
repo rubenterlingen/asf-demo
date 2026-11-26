@@ -6,6 +6,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os";
 import { dirname, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { postsOutbox } from "../../lib/tasks.ts";
 
 export type Scenario = {
   /** Commit this file on the current branch, as the agent does: the run's end pushes it. */
@@ -24,7 +25,10 @@ export type Scenario = {
   promptLog?: string;
   /** Append the arguments the CLI was started with to this file, as one line. */
   argsLog?: string;
-  /** Write this reply to the outbox, for the run's ticket or PR, with the reply tag its prompt gives. */
+  /**
+   * Reply this, on the run's ticket or PR: with the `reply` tool for a task that writes through the
+   * asf tools, else in the outbox, with the reply tag its prompt gives.
+   */
   reply?: string;
   /** Write a reply to the outbox for the review thread that starts with review comment `to`, after `reply`, with the prompt's reply tag. */
   threadReply?: { to: number; body: string };
@@ -192,7 +196,12 @@ const tag = (handoff = false) => {
   return handoff ? reply?.replace(/^(<!-- asf-reply \S+ \S+)(?: [a-z-]+(?= |$))?/, "$1 handoff") : reply;
 };
 
-if (scenario.reply) {
+// A task whose prompt writes through the asf tools replies with `reply`; the others, in the outbox.
+if (scenario.reply && !postsOutbox(process.env.ASF_TASK ?? "")) {
+  const args = { text: scenario.reply, ...(scenario.handoff ? { leaves_input: true } : {}) };
+  await callTools([{ name: "reply", args }]);
+  say("Replied.");
+} else if (scenario.reply) {
   toOutbox("replies/1.md", [scenario.reply, tag(scenario.handoff)].filter(Boolean).join("\n\n"));
   say("Wrote the reply.");
 }

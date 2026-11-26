@@ -170,7 +170,7 @@ test("Jira's issue and comment events become the router's: labels from the chang
   );
 });
 
-test("a plan round on a Jira ticket: agent:plan starts plan on agent/POR-1, and End posts its outbox to Jira", async () => {
+test("a plan round on a Jira ticket: agent:plan starts plan on agent/POR-1, which writes to Jira through its tools", async () => {
   world.jira.addIssue(KEY, { summary: "Add a page", description: "A **page** for @Ruben." });
   const log = `${world.dir}/prompts.txt`;
 
@@ -190,8 +190,8 @@ test("a plan round on a Jira ticket: agent:plan starts plan on agent/POR-1, and 
   const job = await begin("plan", KEY, {
     promptLog: log,
     commit: { file: "notes.md", content: "Notes" },
+    tools: { calls: [{ name: "write_plan", args: { plan: "- Blue" } }] },
     reply: "Which **colour** should it be?",
-    body: "A page.\n\n## Plan\n\n- Blue",
   });
   await finish(job);
 
@@ -202,7 +202,11 @@ test("a plan round on a Jira ticket: agent:plan starts plan on agent/POR-1, and 
   assert.deepEqual(world.filesOn("agent/POR-1"), ["README.md", "notes.md"]);
   assert.deepEqual(world.jira.replies(KEY), ["Which **colour** should it be?"]);
   assert.deepEqual(world.jira.working(KEY), [], "End deleted the working comment");
-  assert.equal(adfToMarkdown(world.jira.issue(KEY).description), "A page.\n\n## Plan\n\n- Blue");
+  assert.equal(
+    adfToMarkdown(world.jira.issue(KEY).description),
+    "A **page** for @Ruben.\n\n## Plan\n\n- Blue",
+    "the plan goes under the body's own text",
+  );
 
   const reply = world.jira.issue(KEY).comments.at(-1);
   assert.ok(reply);
@@ -281,10 +285,21 @@ test("the go on Jira: plan hands off with agent:implement, and the service accou
   await comment(KEY, "Go.");
   assert.deepEqual(started(), [`plan · ${REPO}#${KEY} · queued`]);
 
+  const go = world.jira.issue(KEY).comments.findLast((c) => c.author === "ruben-id")?.id ?? "";
   const job = await begin("plan", KEY, {
-    unlabels: ["agent:plan", "agent:implement"],
-    labels: ["planned", "agent:implement"],
-    reply: "I wrote the plan in the ticket body, and I'm starting the implementation.",
+    tools: {
+      calls: [
+        { name: "set_labels", args: { add: ["planned"], remove: [] } },
+        {
+          name: "reply",
+          args: { text: "I wrote the plan in the ticket body, and I'm starting the implementation." },
+        },
+        {
+          name: "hand_off",
+          args: { task: "implement", approval: `https://${JIRA_SITE}/browse/${KEY}?focusedCommentId=${go}` },
+        },
+      ],
+    },
   });
   await finish(job);
   assert.deepEqual(world.jira.issue(KEY).labels, ["agent", "planned", "agent:implement"]);

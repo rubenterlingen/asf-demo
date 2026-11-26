@@ -228,7 +228,7 @@ test("the end posts the agent's outbox: the ticket's body, then its label change
   world.gh.comment(7, "ruben", "Blue. Go.");
   const job = world.job({
     number: 7,
-    task: "plan",
+    task: "comment-response",
     interruptible: true,
     claude: {
       reply: "I wrote the plan in the ticket body, and I'm starting the implementation.",
@@ -253,7 +253,7 @@ test("the end posts the agent's outbox: the ticket's body, then its label change
   ]);
   assert.deepEqual(
     world.gh.tags(7).map((tag) => [tag.task, tag.mark]),
-    [["plan", null]],
+    [["comment-response", null]],
     "the reply ends with the tag the agent gave it, and handles the input",
   );
 });
@@ -304,7 +304,7 @@ test("an outbox the end can't read posts nothing of it, and fails the run, which
   world.gh.comment(7, "ruben", "Please plan a page.");
   const job = world.job({
     number: 7,
-    task: "plan",
+    task: "comment-response",
     interruptible: true,
     claude: { reply: "Planned.", outbox: { labels: "add agent:plan please\n" } },
   });
@@ -316,7 +316,7 @@ test("an outbox the end can't read posts nothing of it, and fails the run, which
   assert.match(end.output, /\.asf\/labels has 'add agent:plan please'/);
   assert.deepEqual(world.gh.replies(7), []);
   assert.deepEqual(world.gh.subject(7).labels, ["agent"]);
-  assert.deepEqual(routed(), ["plan try 2"]);
+  assert.deepEqual(routed(), ["comment-response try 2"]);
 });
 
 test("a reply file the end doesn't know by its name fails the run: none of the outbox is posted", async () => {
@@ -1079,14 +1079,16 @@ test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptib
   assert.match(run.output, /never emitted the completion signal \(3 iterations\)/);
   const prompt = readFileSync(log, "utf8");
   assert.match(prompt, /^You're grilling ticket #7 in rubenterlingen\/portfolio in its comments/);
-  assert.match(prompt, /Swap the labels in `\.asf\/labels`: `remove agent:plan`, then `add planned`\./);
+  assert.match(prompt, /Then add the `planned` label with `set_labels`\./);
   assert.match(
     prompt,
-    /`remove agent:implement`, then `add agent:implement`, in `\.asf\/labels` after the swap, because adding is what starts the task, even when the label was already on\./,
-    "a go hands off as comment response does: adding the label starts implement, even when it was on",
+    /`hand_off` with task `implement`, and as `approval` the `url` of the go's entry/,
+    "a go hands off with the human input that approves the plan",
   );
-  assert.doesNotMatch(prompt, /gh issue (comment|edit)/, "the agent writes nothing on the ticket itself");
-  // Step 7 replies by step 5's decision, one case each, in this order.
+  assert.match(prompt, /`link_ticket`, with one line on why it matters here/);
+  assert.match(prompt, /A filed ticket waits for a person: the factory never starts it\./);
+  assert.doesNotMatch(prompt, /\bgh |\.asf\/|asf-reply/, "plan talks through the asf tools alone");
+  // Step 7 replies by step 6's decision, one case each, in this order.
   assert.match(
     prompt,
     /\n {3}- A go: "I wrote the plan in the ticket body, and I'm starting the implementation\."\n {3}- Unsure: "I wrote the plan in the ticket body\." and one short question, as the `grilling` skill writes one, on whether to build it now\.\n {3}- Not a go: "I wrote the plan in the ticket body\. Say go when you want me to build it\."\n/,
@@ -1102,7 +1104,7 @@ test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptib
   );
   assert.match(
     prompt,
-    /2\. Check the repo against the ask first\. The ask already holds only when the repo already does everything the ticket asks, exactly as asked: step 3's round is then one short, gentle note in place of a plan/,
+    /2\. Check the repo against the ask first\. The ask already holds only when the repo already does everything the ticket asks, exactly as asked: step 4's round is then one short, gentle note in place of a plan/,
   );
   assert.match(
     prompt,

@@ -54,9 +54,23 @@ test("an answer that says go: plan writes the plan and hands the ticket to imple
   await talk.settle({
     plan: [
       {
-        reply: "I wrote the plan in the ticket body, and I'm starting the implementation.",
-        unlabels: ["agent:plan"],
-        labels: ["planned", "agent:implement"],
+        tools: {
+          calls: [
+            { name: "write_plan", args: { plan: "Goal: a blue page." } },
+            { name: "set_labels", args: { add: ["planned"], remove: [] } },
+            {
+              name: "reply",
+              args: { text: "I wrote the plan in the ticket body, and I'm starting the implementation." },
+            },
+            {
+              name: "hand_off",
+              args: {
+                task: "implement",
+                approval: world.gh.subject(7).comments.findLast((c) => c.author === "ruben")?.url,
+              },
+            },
+          ],
+        },
       },
     ],
     implement: [{ reply: "I opened #9." }],

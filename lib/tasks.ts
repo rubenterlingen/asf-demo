@@ -148,7 +148,6 @@ export const TASKS = {
     handsOffTo: ["plan", "implement", "review", "comment-response"],
   },
   plan: {
-    outbox: true,
     interruptible: true,
     conversation: true,
     group: "work",

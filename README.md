@@ -35,7 +35,7 @@ Pull requests write and the CI results read, never Contents write. Each task's t
 `lib/tasks.ts` (`tools`); every call goes in the run log, and a write that holds one of the run's
 secrets or a token's shape is refused and fails the run: the end then posts none of the run's
 outbox. The end also scans the commits it would push the same way, and a hit refuses the push and
-fails the run. Triage talks to the ticket or PR through these tools alone; the other tasks still
+fails the run. Triage and plan talk to the ticket or PR through these tools alone; the other tasks still
 write to their outbox (`outbox` in `lib/tasks.ts`).
 
 For a target repo with a Jira ticket tracker, the server also holds Jira's token, until the
