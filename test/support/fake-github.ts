@@ -709,14 +709,14 @@ export class FakeGitHub {
     if (method === "POST" && (match = new RegExp(`^${repo}/pulls/(\\d+)/reviews$`).exec(path))) {
       const number = Number(match[1]);
       type Finding = { path: string; line: number; body: string };
-      const posted = body as { body: string; event: string; comments?: Finding[] };
+      const posted = body as { body: string; event: string; commit_id?: string; comments?: Finding[] };
       if (this.rejectsInlineComments && posted.comments?.length) {
         return { status: 422, body: { message: "Pull request review thread line must be part of the diff" } };
       }
       const review = this.review(number, viewer, posted.body);
       review.event = posted.event;
       review.state = posted.event === "COMMENT" ? "COMMENTED" : posted.event;
-      review.commit = this.subject(number).headOid;
+      review.commit = posted.commit_id ?? this.subject(number).headOid;
       review.comments = (posted.comments ?? []).map((c) => ({
         ...this.newComment(viewer, c.body, (id) => `${this.subject(number).url}#discussion_r${String(id)}`),
         path: c.path,

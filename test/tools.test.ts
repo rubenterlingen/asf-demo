@@ -354,3 +354,13 @@ test("implement stages its PR only with its code review's result, and reads the 
     "the review is in the run log",
   );
 });
+
+test("a review lands on the commit the run reviewed, also when a push came in since", async () => {
+  world.gh.addSubject(8, "pr", "agent/7");
+  tools = await Tools.start(world, { task: "review", key: "8", head: "head8" });
+  world.gh.subject(8).headOid = "pushed-since";
+
+  await tools.call("submit_review", { summary: "No findings.", findings: [] });
+
+  assert.equal(world.gh.subject(8).reviews[0]?.commit, "head8");
+});

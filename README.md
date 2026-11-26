@@ -23,8 +23,7 @@ a `GH_TOKEN` with only its task's permissions (`lib/tasks.ts`, `gh`):
 | Task | `GH_TOKEN` |
 |---|---|
 | smoke | Metadata: read |
-| review | Pull requests: write, Contents: read |
-| triage, plan, comment response, implement, retro | none |
+| triage, plan, comment response, implement, review, retro | none |
 
 Beside it, Begin starts the run's ASF tool set, `asf` (`lib/tools/`): an MCP server over stdio
 that Claude Code gets with `--mcp-config` and Copilot CLI with `--additional-mcp-config`, with
@@ -34,7 +33,7 @@ Pull requests write and the CI results read, never Contents write. Each task's t
 `lib/tasks.ts` (`tools`); every call goes in the run log, and a write that holds one of the run's
 secrets or a token's shape is refused and fails the run: the end then posts none of the run's
 outbox. The end also scans the commits it would push the same way, and a hit refuses the push and
-fails the run. Triage, plan, comment response and implement talk to the ticket or PR through these tools alone; the other tasks still
+fails the run. Triage, plan, comment response, implement and review talk to the ticket or PR through these tools alone; the other tasks still
 write to their outbox (`outbox` in `lib/tasks.ts`).
 
 For a target repo with a Jira ticket tracker, the server also holds Jira's token, until the
@@ -50,8 +49,7 @@ checkout, and the run's end posts them through the ticket tracker (`lib/outbox.t
 too, and the end files them first. A run of a task whose prompt asks for a reply (triage, plan,
 comment response, smoke, retro: `mustReply` in `lib/tasks.ts`) that signals completion with no
 reply, through the tools or in its outbox, has failed: the end posts none of its outbox, and it
-tries again. A review's
-review is the agent's only own write. Why:
+tries again. A review posts its review with the tools' `submit_review`. Why:
 [`docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md`](docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md).
 
 The agent commits; the run's end pushes the run's branch alone, when it has new commits, after a

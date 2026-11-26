@@ -34,7 +34,7 @@ export type Scenario = {
   threadReply?: { to: number; body: string };
   /** End the reply with the prompt's hand-off tag instead of its reply tag. */
   handoff?: boolean;
-  /** Post one review with event COMMENT on the run's PR: this body, with the reply tag, and these inline findings. */
+  /** Post one review of the run's PR with `submit_review`: this summary, and these inline findings. */
   review?: { body: string; comments: { path: string; line: number; body: string }[] };
   /** Write these files in the outbox, by their path in `.asf/`, after everything else; `{{REPLY_TAG}}` becomes the prompt's reply tag. */
   outbox?: Record<string, string>;
@@ -174,18 +174,6 @@ function toOutbox(path: string, content: string): void {
   writeFileSync(`.asf/${path}`, content);
 }
 
-/** Posts to the run's PR, with the run's GH_TOKEN: a review is the agent's own write. */
-async function post(path: string, body: unknown): Promise<void> {
-  const { GITHUB_API_URL, GH_TOKEN, ASF_REPO, ASF_NUMBER } = process.env;
-  const url = `${GITHUB_API_URL ?? ""}/repos/${ASF_REPO ?? ""}/pulls/${ASF_NUMBER ?? ""}/${path}`;
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { authorization: `Bearer ${GH_TOKEN ?? ""}` },
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) throw new Error(`POST ${path} failed: ${String(response.status)}`);
-}
-
 /** The prompt's first reply tag; with `handoff`, marked as triage's HANDOFF_TAG marks it. */
 const tag = (handoff = false) => {
   const reply = /<!-- asf-reply [^>]+ -->/.exec(prompt)?.[0];
@@ -209,11 +197,8 @@ if (scenario.threadReply) {
 }
 
 if (scenario.review) {
-  await post("reviews", {
-    event: "COMMENT",
-    body: [scenario.review.body, tag()].filter(Boolean).join("\n\n"),
-    comments: scenario.review.comments.map((comment) => ({ ...comment, side: "RIGHT" })),
-  });
+  const { body, comments } = scenario.review;
+  await callTools([{ name: "submit_review", args: { summary: body, findings: comments } }]);
   say("Reviewed.");
 }
 

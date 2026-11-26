@@ -22,6 +22,7 @@ import { connectTrackers } from "../../lib/trackers.ts";
 import { describeSubject, repoPath } from "../../lib/subject.ts";
 import { ghPermissionsOf, handsOff, replyMark, runsSetup } from "../../lib/tasks.ts";
 import { TOOLS_TOKEN, writeToolServer } from "../../lib/tools/config.ts";
+import { issueRef } from "../../lib/github.ts";
 import { prepare } from "../../lib/workspace.ts";
 
 const run = readRun();
@@ -80,6 +81,7 @@ await writeToolServer({
           },
         }),
     branch,
+    ...(view.kind === "pr" ? { head: (await gh.pull(issueRef(run.subject))).headOid } : {}),
     runLog: logFile,
     journal: files.toolsJournal,
     failFile: files.toolsFailed,

@@ -1459,12 +1459,9 @@ test("review runs its own prompt on a PR, with its spec, as an interruptible tas
   const prompt = readFileSync(log, "utf8");
   assert.match(prompt, /^You're reviewing PR #8 in rubenterlingen\/portfolio/);
   assert.match(prompt, /`code-review` skill/);
-  assert.match(prompt, /"event": "COMMENT"/);
-  assert.match(
-    prompt,
-    /When GitHub answers 422.*post once more with every inline comment moved into the summary/,
-  );
-  assert.match(prompt, /gh api repos\/rubenterlingen\/portfolio\/pulls\/8\/reviews/);
+  assert.match(prompt, /Post the review with `submit_review`, in one call/);
+  assert.match(prompt, /its base branch and head commit from `read_conversation`/);
+  assert.doesNotMatch(prompt, /\bgh |\.asf\/|asf-reply/, "review talks through the asf tools alone");
   assert.match(prompt, /None: the PR names no ticket\./);
   assert.match(prompt, /2\. Find the spec: the plan, and the instructions given on the PR since\./);
   assert.match(prompt, /<conversation kind="pr" number="8">/, "the PR's conversation is in the prompt");
@@ -1587,7 +1584,7 @@ test("gh on the agent's PATH passes its stdin, stdout, stderr and exit code thro
   assert.doesNotMatch(log, /secret|gh got/, "never what gh read or wrote");
 });
 
-test("every task prompt ends by printing the completion signal alone, reads no ticket tracker, and writes on the git host only a review", () => {
+test("every task prompt ends by printing the completion signal alone, reads no ticket tracker, and writes nothing on the git host itself", () => {
   const tasks = readdirSync(join(ROOT, "runner/tasks"));
   for (const task of tasks) {
     const prompt = readFileSync(join(ROOT, "runner/tasks", task, "prompt.md"), "utf8");
@@ -1597,7 +1594,7 @@ test("every task prompt ends by printing the completion signal alone, reads no t
       task,
     );
   }
-  // The rest goes in the outbox, which End posts.
+  // Writes go through the asf tools, or in the outbox, which End posts.
   const writes =
     /gh (?:issue (?:comment|edit|create|close)|label create|pr (?:comment|edit|create)|api \S+ (?:-f|-X|--input))/g;
   const found = [
@@ -1606,9 +1603,7 @@ test("every task prompt ends by printing the completion signal alone, reads no t
   ].flatMap((file) =>
     (readFileSync(join(ROOT, file), "utf8").match(writes) ?? []).map((write) => `${file}: ${write}`),
   );
-  assert.deepEqual(found, [
-    "runner/tasks/review/prompt.md: gh api repos/{{REPO}}/pulls/{{NUMBER}}/reviews --input",
-  ]);
+  assert.deepEqual(found, []);
   for (const file of [
     ...tasks.map((task) => `runner/tasks/${task}/prompt.md`),
     "runner/action/agent-skills.md",
@@ -2075,7 +2070,7 @@ test("each task's agent reads the repo with git, and gets a gh token only while 
   const rows: Record<string, Record<string, string> | undefined> = {
     smoke: { metadata: "read" },
     triage: undefined,
-    review: { pull_requests: "write", contents: "read" },
+    review: undefined,
     plan: undefined,
     implement: undefined,
     "comment-response": undefined,

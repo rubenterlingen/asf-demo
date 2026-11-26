@@ -28,7 +28,7 @@ export type TaskInfo = {
    * The prompt asks the agent for a reply, through the ASF tools or in its outbox: a run that
    * signals completion without one hasn't done its work, and fails, so the cleanup's "I've
    * finished …" never hides it. Implement's reply is optional, as End posts its PR line, and
-   * review posts its own review.
+   * review's reply is its review, through `submit_review`.
    */
   mustReply?: true;
   /**
@@ -152,14 +152,12 @@ export const TASKS = {
     handsOffTo: ["implement"],
   },
   review: {
-    outbox: true,
     interruptible: true,
     conversation: true,
     takesInput: false,
     group: "review",
     work: "reviewing this",
     working: "Reviewing…",
-    gh: { pull_requests: "write", contents: "read" },
     label: "agent:review",
     tools: [...READ_TOOLS, "submit_review"],
   },

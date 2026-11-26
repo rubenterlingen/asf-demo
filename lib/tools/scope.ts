@@ -34,6 +34,8 @@ export type ToolScope = {
   workingComment?: { id: number; thread?: number };
   /** The run's branch: the head of the PR open_pr stages. */
   branch: string;
+  /** A PR's head commit as the run began: the commit its review covers. */
+  head?: string;
   /** The run log, where each call gets a line (lib/run-log.ts). */
   runLog: string;
   /**

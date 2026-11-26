@@ -437,7 +437,8 @@ const TOOLS: Record<ToolName, Tool> = {
           .filter(Boolean)
           .join("\n\n");
       const ref = issueRef(subject);
-      const commit = (await gh.pull(ref)).headOid;
+      // The commit the run reviewed: a push since then gets a review of its own.
+      const commit = scope.head ?? (await gh.pull(ref)).headOid;
       const comments = inline.map((f) => ({ path: f.path ?? "", line: f.line ?? 0, body: f.body }));
       try {
         return {
