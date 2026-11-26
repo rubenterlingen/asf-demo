@@ -68,3 +68,4 @@ What's in flight or waiting, as of 2026-11-23 10:00 UTC. History up to today: [o
 - Plan agreed (9 commits: server, wiring, triage, plan, comment response, implement, review, retro, cleanup). Q117: smoke proves the tool route (find_tickets + reply). Q118: read_conversation returns a PR's base, head, labels and commits (no read_pr).
 - Mentions: participants loaded once per run; unknown @names lose the @ locally, no API call.
 - Opus subagent building steps 1–2 in /home/user/asf-trust (commits only, no push). Check in with Ruben after step 2 and after each live test.
+- Steps 1–2 done (98a7a3b server, e4f1afd wiring; 335 tests; pushed to claude/jolly-davinci-nl2ki6, no PR). Q119 yes: Jira token in server env until #74, README says so. Q120 yes: only retro's server gets Issues:write on asf-demo (step 8), reads refused. Q121 yes: no change. Q122 yes: End skips outbox after a secret hit and scans the push, in step 3. Step 3 (triage) briefed.
