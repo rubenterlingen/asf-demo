@@ -30,6 +30,8 @@ export type TaskInfo = {
   mustReply?: true;
   /** A PR it writes needs the code review's result in `.asf/review.md`; without it the run fails. */
   mustReview?: true;
+  /** Begin runs the target's `asf:setup` (lib/setup.ts) first, as the task may change code and run the repo's checks. */
+  setup?: true;
   /**
    * Triage: End posts its reply before its labels, as a label starts the next task. Every other
    * task's reply ends its run, after its other changes.
@@ -89,6 +91,7 @@ const READS: Permissions = { contents: "read", pull_requests: "read" };
 
 export const TASKS = {
   implement: {
+    setup: true,
     interruptible: false,
     conversation: true,
     group: "work",
@@ -99,6 +102,7 @@ export const TASKS = {
     mustReview: true,
   },
   "comment-response": {
+    setup: true,
     interruptible: true,
     conversation: true,
     group: "respond",
@@ -148,6 +152,7 @@ export const TASKS = {
   },
   // On a closed PR, where a reply starts nothing: agent:retro tries again.
   retro: {
+    setup: true,
     interruptible: false,
     takesInput: false,
     group: "retro",
@@ -188,6 +193,9 @@ export const mustReply = (task: string): boolean => info(task).mustReply ?? fals
 
 /** Whether a PR the task writes needs the code review's result in the outbox. */
 export const mustReview = (task: string): boolean => info(task).mustReview ?? false;
+
+/** Whether Begin runs the target's `asf:setup` for a task; a task the table doesn't know, it doesn't. */
+export const runsSetup = (task: string): boolean => info(task).setup ?? false;
 
 /** Whether End posts a task's replies before its other changes. */
 export const repliesFirst = (task: string): boolean => info(task).repliesFirst ?? false;

@@ -12,10 +12,10 @@ import {
 } from "../../lib/env.ts";
 import { begin } from "../../lib/base.ts";
 import { prepareRun } from "../../lib/prepare.ts";
-import { runSetup } from "../../lib/setup.ts";
+import { runSetup, skipSetup } from "../../lib/setup.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
 import { describeSubject, repoPath } from "../../lib/subject.ts";
-import { agentTokenOf } from "../../lib/tasks.ts";
+import { agentTokenOf, runsSetup } from "../../lib/tasks.ts";
 import { prepare } from "../../lib/workspace.ts";
 
 const run = readRun();
@@ -46,5 +46,6 @@ const asf = connectAsf();
 await begin(run, tracker, view, stateFile, asf, branch);
 await prepareRun(run, { gh, trackers, asf, dir: inputs, view }, stateFile);
 // Last, once the state is written: a setup that fails ends the run, and its end replies.
-await runSetup(checkout, logFile, process.env);
+if (runsSetup(run.task)) await runSetup(checkout, logFile, process.env);
+else await skipSetup(run.task, logFile);
 console.log(`${run.task} on ${describeSubject(run.subject)}, branch ${branch}.`);

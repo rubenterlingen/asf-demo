@@ -1262,6 +1262,37 @@ test("begin runs the target's asf:setup in its checkout before the agent, with t
   assert.ok(env.PATH?.includes(world.bin), "the run's PATH");
 });
 
+test("begin runs asf:setup only for a task that may change code: implement does, triage, plan and review skip it", async () => {
+  const marker = join(world.dir, "setup-ran");
+  world.commitToMain({
+    "package.json": packageJson(`node -e "require('fs').writeFileSync(process.argv[1], '')" ${marker}`),
+  });
+  world.branch("agent/7");
+  world.gh.addSubject(7, "ticket");
+  world.gh.addSubject(8, "pr", "agent/7");
+
+  for (const [task, number] of [
+    ["triage", 7],
+    ["plan", 7],
+    ["review", 8],
+  ] as const) {
+    const job = world.job({ number, task, interruptible: true });
+    const { begin } = await job.all();
+    assert.equal(begin.code, 0, begin.output);
+    assert.equal(existsSync(marker), false, `${task} doesn't run asf:setup`);
+    assert.match(begin.output, new RegExp(`${task} skips asf:setup\\.`));
+    assert.match(
+      job.uploadedLog() ?? "",
+      new RegExp(`^\\S+Z ${task} skips asf:setup\\.$`, "m"),
+      "in the run log",
+    );
+  }
+
+  const begin = await world.job({ number: 7 }).begin();
+  assert.equal(begin.code, 0, begin.output);
+  assert.ok(existsSync(marker), "implement runs asf:setup");
+});
+
 test("asf:setup runs with the package manager the repo names", async () => {
   const calls = join(world.dir, "calls.txt");
   for (const manager of ["pnpm", "yarn"]) {
