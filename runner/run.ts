@@ -5,10 +5,10 @@ import { dirname, join, resolve } from "node:path";
 import { runTask } from "../lib/agent.ts";
 import { ASF_ROOT, readAgent, readRun, required, stepFiles } from "../lib/env.ts";
 import { renderChanges } from "../lib/input.ts";
-import { readState, runTag } from "../lib/base.ts";
+import { readState } from "../lib/base.ts";
 import { repoPath, subjectName } from "../lib/subject.ts";
 import { prNamingText } from "../lib/trackers.ts";
-import { handsOff, replyMark } from "../lib/tasks.ts";
+import { handsOff } from "../lib/tasks.ts";
 
 const run = readRun();
 const { checkout, logFile, resultFile, stateFile, mcpConfig } = stepFiles();
@@ -68,7 +68,6 @@ const { result, message } = await runTask({
     KIND: state.kind,
     CHANGES: renderChanges(state.changes),
     ...(state.conversation === undefined ? {} : { CONVERSATION: state.conversation }),
-    REPLY_TAG: runTag(run, state, replyMark(run.task)),
     // Triage's own: the tasks at work beside it.
     ...(handsOff(run.task)
       ? {

@@ -294,16 +294,19 @@ test("a re-run is a run of its own: attempt 1's reply isn't its reply", async ()
   world.gh.addSubject(7, "ticket");
   const first = world.job({ number: 7, claude: { reply: "I opened #9." } });
   await first.all();
-  const log = `${world.dir}/prompts.txt`;
-
-  await world.job({ number: 7, runId: first.runId, attempt: 2, claude: { promptLog: log } }).all();
+  const rerun = world.job({ number: 7, runId: first.runId, attempt: 2 });
+  await rerun.all();
 
   assert.deepEqual(world.gh.replies(7), ["I opened #9.", "I've finished implementing this."]);
   assert.deepEqual(
     world.gh.tags(7).map((tag) => tag.run),
     [`${first.runId}-1`, `${first.runId}-2`],
   );
-  assert.match(readFileSync(log, "utf8"), new RegExp(`<!-- asf-reply ${first.runId}-2 `));
+  assert.match(
+    readFileSync(join(rerun.runner, "temp/asf-tools.json"), "utf8"),
+    new RegExp(`<!-- asf-reply ${first.runId}-2 `),
+    "its tools tag its replies as its own",
+  );
 });
 
 test("input from just before a run's read, which the read may not have returned, stays unhandled", async () => {
@@ -698,16 +701,14 @@ test("a run that ended on Actions doesn't count as newer", async () => {
   assert.deepEqual(world.gh.replies(7), ["Hi."]);
 });
 
-test("the prompt gets REPO, NUMBER, KIND, the reply tag and the task's own arguments", async () => {
+test("the prompt gets REPO, NUMBER, KIND and the task's own arguments", async () => {
   world.gh.addSubject(7, "ticket");
   const log = `${world.dir}/prompts.txt`;
   await world.job({ number: 7, claude: { promptLog: log }, promptArgs: { EXTRA: "x" } }).all();
 
-  const [tag] = world.gh.tags(7);
-  assert.ok(tag);
   assert.equal(
     readFileSync(log, "utf8"),
-    `Work on ticket 7 in rubenterlingen/portfolio. Extra: x.\nReply tag: <!-- asf-reply 9001-1 ${tag.startedAt} task=implement -->\nChanges:\nNone.\n`,
+    "Work on ticket 7 in rubenterlingen/portfolio. Extra: x.\nChanges:\nNone.\n",
   );
 });
 

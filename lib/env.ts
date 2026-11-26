@@ -1,5 +1,4 @@
 // Reads the job's environment, as the composite action sets it. Only the entry points use this.
-import { appendFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { AgentName, Effort } from "./agent.ts";
 import { connect, connectAsApp, githubIssues, type Asf, type Permissions } from "./github.ts";
@@ -132,14 +131,6 @@ export async function mintToken(repo: string, permissions: Permissions): Promise
 export async function connectFactoryTracker(repo: string, permissions: Permissions): Promise<TrackerOf> {
   const gh = connect({ apiUrl: apiUrl(), token: await mintToken(repo, permissions) });
   return { tracker: githubIssues(gh), repo: parseRepo(repo) };
-}
-
-/** Makes a value available to the job's later steps as an environment variable, masked in logs. */
-export async function exportSecret(name: string, value: string): Promise<void> {
-  const file = process.env.GITHUB_ENV;
-  if (!file) return;
-  mask(value);
-  await appendFile(file, `${name}=${value}\n`);
 }
 
 /** Masks a secret in the job's logs. */
