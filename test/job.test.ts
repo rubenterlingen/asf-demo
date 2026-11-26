@@ -1491,34 +1491,10 @@ test("triage's hand-off waits for no task label put on while it ran: that task g
   assert.deepEqual(world.gh.replies(7), ["I'll plan this ticket first: the colour is open."]);
 });
 
-/** A line of the run log: its time, then what Sandcastle or the `gh` wrapper wrote. */
+/** A line of the run log: its time, then what Sandcastle or the tool server wrote. */
 const STAMPED = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z( |$)/;
 
-test("the run log has a timestamp on every line, and each gh call's start and end with its arguments", async () => {
-  world.gh.addSubject(7, "ticket");
-  const out = `${world.dir}/gh.json`;
-  const body = `${"a".repeat(80)}${"b".repeat(120)}`;
-  const job = world.job({
-    number: 7,
-    claude: {
-      gh: { args: ["issue", "comment", "7", "--title", "Two words", "--body", body], stdin: "", out },
-    },
-  });
-
-  await job.all();
-
-  const log = job.uploadedLog() ?? "";
-  assert.match(log, /Agent signaled completion/);
-  for (const line of log.trimEnd().split("\n")) assert.match(line, STAMPED);
-  const args = `issue comment 7 --title "Two words" --body ${"a".repeat(80)}…`;
-  const calls = log.split("\n").filter((line) => / gh (start|end) /.test(line));
-  assert.equal(calls.length, 2, log);
-  assert.equal(calls[0]?.replace(STAMPED, ""), `gh start ${args}`);
-  assert.match(calls[1]?.replace(STAMPED, "") ?? "", new RegExp(`^gh end 3 \\d+ms ${literal(args)}$`));
-  assert.doesNotMatch(log, /b{10}/, "a long argument is cut");
-});
-
-test("gh on the agent's PATH passes its stdin, stdout, stderr and exit code through unchanged", async () => {
+test("the run log has a timestamp on every line, and the agent's gh is the runner's own, unwrapped and unlogged", async () => {
   world.gh.addSubject(7, "ticket");
   const out = `${world.dir}/gh.json`;
   const job = world.job({
@@ -1528,14 +1504,15 @@ test("gh on the agent's PATH passes its stdin, stdout, stderr and exit code thro
 
   await job.all();
 
+  const log = job.uploadedLog() ?? "";
+  assert.match(log, /Agent signaled completion/);
+  for (const line of log.trimEnd().split("\n")) assert.match(line, STAMPED);
   assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), {
     stdout: "secret\nlines\n",
     stderr: "gh got: api -X POST x --input -\n",
     status: 3,
   });
-  const log = job.uploadedLog() ?? "";
-  assert.match(log, / gh end 3 \d+ms api -X POST x --input -\n/);
-  assert.doesNotMatch(log, /secret|gh got/, "never what gh read or wrote");
+  assert.doesNotMatch(log, / gh (start|end) |secret|gh got/, "no wrapper of ASF's logs gh");
 });
 
 test("every task prompt ends by printing the completion signal alone, reads no ticket tracker, and writes nothing on the git host itself", () => {

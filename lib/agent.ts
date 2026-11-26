@@ -22,7 +22,7 @@ export type Task = {
   effort: Effort;
   maxIterations: number;
   checkout: string;
-  /** The run log: Sandcastle's lines and the agent's `gh` calls, each with its time (lib/run-log.ts). */
+  /** The run log: Sandcastle's lines and the tool server's, each with its time (lib/run-log.ts). */
   logFile: string;
   /** The MCP config that starts the run's ASF tool server (lib/tools/config.ts). */
   mcpConfig: string;
@@ -87,7 +87,7 @@ export async function runTask(task: Task): Promise<{ result: Result; message?: s
         task.agent === "copilot"
           ? copilotWithTools(task.model, task.effort, task.mcpConfig)
           : claudeWithTools(task.model, task.effort, task.mcpConfig),
-      sandbox: noSandbox({ env: log.env }),
+      sandbox: noSandbox(),
       cwd: task.checkout,
       promptFile: task.promptFile,
       promptArgs: referencedArgs(await readFile(task.promptFile, "utf8"), task.promptArgs),
