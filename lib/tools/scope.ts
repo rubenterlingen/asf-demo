@@ -21,6 +21,8 @@ export type ToolName = (typeof READ_TOOLS)[number] | (typeof WRITE_TOOLS)[number
 
 export type ToolScope = {
   task: string;
+  /** The run attempt, by its name in the replies' tags: its writes in the journal carry it. */
+  run: string;
   /** The run's subject: its key names its ticket tracker, its repo is the run's target. */
   subject: SubjectRef;
   /** Where the git host's API is, as in GITHUB_API_URL, and its web pages, as in GITHUB_SERVER_URL. */

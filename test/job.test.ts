@@ -2133,3 +2133,25 @@ test("a push whose commits hold a secret is refused, and fails the run, which tr
   assert.deepEqual(world.gh.replies(7), []);
   assert.deepEqual(routed(), ["implement try 2"]);
 });
+
+test("a retry's prompt lists what its earlier try already did, and the tools refuse it again", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  world.gh.comment(7, "ruben", "Please add a page.");
+  const stage = { name: "open_pr", args: { title: "Add a page", body: "A page.", review: "No findings." } };
+  const first = world.job({
+    number: 7,
+    maxIterations: 1,
+    claude: { complete: false, tools: { calls: [stage] } },
+  });
+  await first.all();
+  assert.deepEqual(routed(), ["implement try 2"]);
+
+  const log = join(world.dir, "prompts.txt");
+  const out = join(world.dir, "tools.json");
+  const retry = world.job({ number: 7, try: 2, claude: { promptLog: log, tools: { calls: [stage], out } } });
+  await retry.all();
+
+  const prompt = readFileSync(log, "utf8");
+  assert.match(prompt, new RegExp(`- ${first.runId}-1: open_pr \\{"title":"Add a page"`), "by its run tag");
+  assert.match(readFileSync(out, "utf8"), /already made this exact open_pr/);
+});

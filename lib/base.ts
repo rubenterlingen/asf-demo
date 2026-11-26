@@ -96,6 +96,8 @@ export type State = {
   running?: string[];
   /** The conversation as the run's first read returned it, for the prompt; for the tasks that show it. */
   conversation?: string;
+  /** A retry's: what its earlier tries already did, by run tag, from their journal. */
+  earlier?: string;
   /** The prompt arguments of the task's own preparation (lib/prepare.ts). */
   promptArgs?: Record<string, string>;
 };

@@ -1,6 +1,7 @@
 // Step 5 of the composite action: the task's prompt, through Sandcastle, in the target checkout.
 import { writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { runTask } from "../lib/agent.ts";
 import { ASF_ROOT, readAgent, readRun, required, stepFiles } from "../lib/env.ts";
 import { renderChanges } from "../lib/input.ts";
@@ -41,11 +42,22 @@ if (minutes > 0) {
   ).unref();
 }
 
+/**
+ * The task's prompt, with what a retry's earlier tries already did before it, in a copy of its
+ * own; the prompt itself when there is nothing to add.
+ */
+async function withEarlier(promptFile: string, earlier: string | undefined): Promise<string> {
+  if (!earlier) return promptFile;
+  const file = join(dirname(stateFile), "asf-prompt.md");
+  await writeFile(file, `${earlier}\n\n${await readFile(promptFile, "utf8")}`);
+  return file;
+}
+
 const { agent, model, effort } = readAgent();
 const { result, message } = await runTask({
   agent,
   name: run.task,
-  promptFile: resolve(ASF_ROOT, required("ASF_PROMPT_FILE")),
+  promptFile: await withEarlier(resolve(ASF_ROOT, required("ASF_PROMPT_FILE")), state.earlier),
   promptArgs: {
     ...(JSON.parse(process.env.ASF_PROMPT_ARGS ?? "{}") as Record<string, string>),
     REPO: repoPath(run.subject.repo),

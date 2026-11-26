@@ -1,6 +1,7 @@
 // Before the agent runs: the workspace, the state the later steps need, the task's own
 // preparation, and the run's ASF tool server.
 import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -14,7 +15,9 @@ import {
   required,
   stepFiles,
 } from "../../lib/env.ts";
-import { begin, readState, runTag } from "../../lib/base.ts";
+import { downloadJournal } from "../../lib/artifacts.ts";
+import { begin, readState, runName, runTag, writeState } from "../../lib/base.ts";
+import { earlierWrites, journalArtifact, readJournal } from "../../lib/tools/journal.ts";
 import { prepareRun } from "../../lib/prepare.ts";
 import { runSetup, skipSetup } from "../../lib/setup.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
@@ -55,8 +58,25 @@ await begin(run, tracker, view, stateFile, asf, branch);
 await prepareRun(run, { gh, trackers, asf, dir: inputs, view }, stateFile);
 
 // The agent's only route to the ticket tracker: a server of its own, with a token that can't push.
-const state = await readState(stateFile);
+let state = await readState(stateFile);
 if (!state) throw new Error("begin() wrote no state.");
+// A retry carries on its earlier tries' journal: its prompt lists what they did, and the tools
+// refuse an exact repeat of it.
+const carried =
+  run.try > 1
+    ? await downloadJournal(asf, journalArtifact(describeSubject(run.subject), run.task)).catch(
+        (error: unknown) => {
+          console.error("The earlier try's journal is unknown:", error);
+          return undefined;
+        },
+      )
+    : undefined;
+if (carried) {
+  await writeFile(files.toolsJournal, carried);
+  const earlier = earlierWrites(readJournal(files.toolsJournal));
+  if (earlier) state = { ...state, earlier };
+  await writeState(stateFile, state);
+}
 const toolsToken = await mintToken(repo, TOOLS_TOKEN);
 mask(toolsToken);
 // A retro files its factory tickets in ASF's own repo: only its server gets a token there, which
@@ -68,6 +88,7 @@ const runLogs = join(inputs, "logs");
 await writeToolServer({
   scope: {
     task: run.task,
+    run: runName(run),
     subject: run.subject,
     apiUrl: apiUrl(),
     serverUrl: required("GITHUB_SERVER_URL"),

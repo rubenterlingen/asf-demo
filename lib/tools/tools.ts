@@ -629,7 +629,10 @@ export function asfTools(context: ToolContext): ToolServer {
         if (value === undefined && param.optional) continue;
         if (!fits(param, value)) refuse(`${name} takes \`${key}\`: ${param.description}`);
       }
-      const done = readJournal(scope.journal);
+      // The journal holds the earlier tries' writes too, which Begin carried over: a duplicate of
+      // one is refused, while the rules for a run's own writes count only this run's.
+      const journal = readJournal(scope.journal);
+      const done = journal.filter((d) => d.run === undefined || d.run === scope.run);
       let given = args;
       if (tool.write) {
         if (existsSync(scope.failFile)) refuse("This run has failed: it makes no more writes.");
@@ -645,8 +648,13 @@ export function asfTools(context: ToolContext): ToolServer {
           refuse(`The write holds ${secret}: I refused it, and this run has failed.`);
         }
         const same = JSON.stringify(args);
-        if (done.some((d) => d.tool === name && JSON.stringify(d.args) === same)) {
-          refuse(`This run already made this exact ${name}.`);
+        const twice = journal.find((d) => d.tool === name && JSON.stringify(d.args) === same);
+        if (twice) {
+          refuse(
+            done.includes(twice)
+              ? `This run already made this exact ${name}.`
+              : `An earlier try of this run already made this exact ${name}.`,
+          );
         }
         const known = await people;
         given = JSON.parse(
@@ -661,7 +669,7 @@ export function asfTools(context: ToolContext): ToolServer {
         read: () => tracker.read(subject),
         done,
       });
-      if (tool.write) addToJournal(scope.journal, { tool: name, args, result });
+      if (tool.write) addToJournal(scope.journal, { tool: name, args, result, run: scope.run });
       outcome("ok");
       return { text: typeof result === "string" ? result : JSON.stringify(result) };
     } catch (error) {

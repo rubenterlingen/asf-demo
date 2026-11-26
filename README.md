@@ -27,7 +27,7 @@ of its own, with Issues and Pull requests write and the CI results read, never C
 retro's server also gets one that only files issues in asf-demo. Each task's tools are a row in
 `lib/tasks.ts` (`tools`), and the rules live in the server's code: every call goes in the run log;
 a write that holds one of the run's secrets or a token's shape is refused and fails the run; an
-exact duplicate of a write the run made is refused; after a hand-off, only
+exact duplicate of a write the run, or an earlier try of it, made is refused; after a hand-off, only
 replies and hand-offs go; plan hands off to implement only with the human input that approves it;
 a mention of anyone outside the conversation loses its `@`. The end also scans the commits it
 would push the same way, and a hit refuses the push and fails the run.
@@ -40,7 +40,9 @@ write through the tools is scanned for secrets.
 Beside the tools' reads, Begin puts what the agent needs of the ticket tracker in the prompt (the
 conversation, the tickets a reviewed PR closes) or in the retro's inputs. A run of a task whose
 prompt asks for a reply (triage, plan, comment response, smoke, retro: `mustReply` in
-`lib/tasks.ts`) that signals completion without one has failed, and it tries again. A review's reply is its review, through
+`lib/tasks.ts`) that signals completion without one has failed, and it tries again: the end uploads the
+run's journal of writes, and the retry's prompt lists what its earlier tries already did, by run
+tag. A review's reply is its review, through
 `submit_review`. Why:
 [`docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md`](docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md).
 

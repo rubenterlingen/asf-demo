@@ -8,6 +8,8 @@ import { end, runName, type Result } from "../../lib/base.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
 import { redisFromEnv } from "../../lib/lock.ts";
 import { toolSecrets } from "../../lib/tools/config.ts";
+import { journalArtifact } from "../../lib/tools/journal.ts";
+import { describeSubject } from "../../lib/subject.ts";
 
 /** The secrets End holds beside the App's token, which no commit it pushes may hold. */
 const endSecrets = (env: NodeJS.ProcessEnv): string[] =>
@@ -21,6 +23,8 @@ const errors: unknown[] = [];
 
 try {
   if (!(await uploadLog(logFile, logArtifact(runName(run))))) console.log("No log to upload.");
+  // Its retry carries the run's writes on, by this artifact.
+  await uploadLog(toolsJournal, journalArtifact(describeSubject(run.subject), run.task));
 } catch (error) {
   errors.push(error);
 }

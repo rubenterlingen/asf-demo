@@ -69,6 +69,7 @@ export class Tools {
     });
     const { key, ...rest } = scope;
     const full: ToolScope = {
+      run: "9001-1",
       subject: { repo: parseRepo(REPO), key },
       apiUrl: world.gh.url,
       serverUrl: "https://github.com",

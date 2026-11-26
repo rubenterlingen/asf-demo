@@ -1,5 +1,6 @@
-// Uploads the run's log: to Actions on a runner, or to a directory (ASF_ARTIFACT_DIR) in tests.
-// Downloads an earlier run's log from Actions, for a retro.
+// Uploads the run's log and its tool server's journal: to Actions on a runner, or to a directory
+// (ASF_ARTIFACT_DIR) in tests. Downloads an earlier run's log from Actions, for a retro, and an
+// earlier try's journal, for its retry.
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
@@ -34,4 +35,10 @@ export async function downloadLog(asf: Asf, run: string, dir: string): Promise<b
   await mkdir(dir, { recursive: true });
   for (const file of unzip(zip)) await writeFile(join(dir, basename(file.name)), file.data);
   return true;
+}
+
+/** The journal the newest run of artifact `name` uploaded, as its text; undefined when there is none. */
+export async function downloadJournal(asf: Asf, name: string): Promise<string | undefined> {
+  const zip = await asf.gh.downloadArtifact(asf.repo, name);
+  return zip ? unzip(zip)[0]?.data.toString("utf8") : undefined;
 }
