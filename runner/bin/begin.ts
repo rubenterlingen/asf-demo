@@ -20,8 +20,8 @@ import { prepareRun } from "../../lib/prepare.ts";
 import { runSetup, skipSetup } from "../../lib/setup.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
 import { describeSubject, repoPath } from "../../lib/subject.ts";
-import { ghPermissionsOf, handsOff, replyMark, runsSetup } from "../../lib/tasks.ts";
-import { TOOLS_TOKEN, writeToolServer } from "../../lib/tools/config.ts";
+import { ghPermissionsOf, handsOff, replyMark, runsSetup, toolsOf } from "../../lib/tasks.ts";
+import { FACTORY_TOKEN, TOOLS_TOKEN, writeToolServer } from "../../lib/tools/config.ts";
 import { issueRef } from "../../lib/github.ts";
 import { prepare } from "../../lib/workspace.ts";
 
@@ -63,6 +63,11 @@ const state = await readState(stateFile);
 if (!state) throw new Error("begin() wrote no state.");
 const toolsToken = await mintToken(repo, TOOLS_TOKEN);
 mask(toolsToken);
+// A retro files its factory tickets in ASF's own repo: only its server gets a token there, which
+// writes issues and reads nothing the tools offer.
+const filesFactoryTickets = toolsOf(run.task).includes("file_retro_ticket");
+const factoryToken = filesFactoryTickets ? await mintToken(asf.repo, FACTORY_TOKEN) : undefined;
+if (factoryToken) mask(factoryToken);
 const runLogs = join(inputs, "logs");
 await writeToolServer({
   scope: {
@@ -86,10 +91,12 @@ await writeToolServer({
     journal: files.toolsJournal,
     failFile: files.toolsFailed,
     ...(existsSync(runLogs) ? { runLogs } : {}),
+    ...(factoryToken ? { factory: asf.repo } : {}),
   },
   scopeFile: files.toolsScope,
   configFile: files.mcpConfig,
   token: toolsToken,
+  ...(factoryToken ? { factoryToken } : {}),
   secrets: [gitToken, ...(ghToken ? [ghToken] : [])],
   env: process.env,
 });

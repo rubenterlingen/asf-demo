@@ -372,9 +372,17 @@ test("a retro reads the Jira ticket its PR names, and files its target tickets i
   const routed = await world.route({ number: 8, event: "pull_request", action: "closed" });
   assert.match(routed.output, /Started retro on .*#8 \(needs-human on its ticket\)/);
 
+  const n = String(world.gh.nextNumber());
   const job = await begin("retro", 8, {
-    outbox: { "tickets/target/1.md": "Ask before building\n\nThe ticket needed a human." },
-    reply: "I filed {{ticket:target/1}}.",
+    tools: {
+      calls: [
+        {
+          name: "file_retro_ticket",
+          args: { where: "target", title: "Ask before building", body: "The ticket needed a human." },
+        },
+      ],
+    },
+    reply: `I filed #${n}.`,
   });
   assert.match(readFileSync(`${job.runner}/temp/inputs/ticket-POR-1.md`, "utf8"), /label="needs-human"/);
   await finish(job);

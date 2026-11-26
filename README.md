@@ -45,16 +45,14 @@ Beside the tools, the agent reads nothing from the ticket tracker: Begin puts wh
 the prompt (the conversation, the tickets a reviewed PR closes) or in the retro's inputs. An outbox
 task's agent writes its replies to its outbox, `.asf/` in the
 checkout, and the run's end posts them through the ticket tracker (`lib/outbox.ts`,
-`lib/tracker.ts`), whatever the run's result, before anything else. A retro's tickets go there
-too, and the end files them first. A run of a task whose prompt asks for a reply (triage, plan,
+`lib/tracker.ts`), whatever the run's result, before anything else. A run of a task whose prompt asks for a reply (triage, plan,
 comment response, smoke, retro: `mustReply` in `lib/tasks.ts`) that signals completion with no
 reply, through the tools or in its outbox, has failed: the end posts none of its outbox, and it
 tries again. A review posts its review with the tools' `submit_review`. Why:
 [`docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md`](docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md).
 
 The agent commits; the run's end pushes the run's branch alone, when it has new commits, after a
-run that succeeded. Implement stages the PR's title and body with `open_pr`, and a retro writes
-them to `.asf/pr.md`; the end opens the PR with `agent` and `agent:review`, or puts the body on the
+run that succeeded. Implement and a retro stage the PR's title and body with `open_pr`; the end opens the PR with `agent` and `agent:review`, or puts the body on the
 open one; for implement, it then replies "I opened #N." or "I updated #N." (on a Jira ticket, a
 link to the PR). Implement's `open_pr` takes its code review's result (`mustReview` in
 `lib/tasks.ts`): a PR without it is refused, so the run fails, and the result goes in the run's
@@ -62,7 +60,8 @@ log. Why:
 [`docs/adr/0001-the-agent-gets-a-narrow-token.md`](docs/adr/0001-the-agent-gets-a-narrow-token.md).
 
 In asf-demo, Issues: write also files the retro tickets: a retro's begin reads the open ones with
-a token that only reads them, and its end files them with one for that alone. Actions: write, on asf-demo only, lets the webhook receiver start the task runs with
+a token that only reads them, and its tool server files them with one for that alone, which no
+other task's server gets; the server reads nothing of asf-demo with it. Actions: write, on asf-demo only, lets the webhook receiver start the task runs with
 `workflow_dispatch`, cancel a comment response a work task replaces, and read which runs are at
 work.
 
@@ -71,8 +70,8 @@ request review comment events; Pull request's `closed` starts the retros. A PR f
 gets no retro: its words are untrusted, and the factory never ran on it. The labels it uses
 (`agent`, `agent:plan`, `agent:implement`, `agent:review`, `agent:retro`,
 `agent:input-pending`, `agent:working`, `needs-human`, `planned`) must exist in the target
-repo: `gh pr create --label` fails on a missing one. A retro's end makes `retro` where it is
-missing, in the target repo and in asf-demo. A person or a check puts `throwaway` on a PR, or on
+repo: `gh pr create --label` fails on a missing one. A retro's `file_retro_ticket` makes `retro` where
+it is missing, in the target repo and in asf-demo. A person or a check puts `throwaway` on a PR, or on
 a ticket it closes, that is no real work: that PR gets no retro when it closes, whatever went
 wrong on it, and the router logs "Ignored: … is a throwaway".
 

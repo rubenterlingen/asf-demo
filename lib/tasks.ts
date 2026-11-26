@@ -85,7 +85,7 @@ export type TaskInfo = {
    */
   gh?: Permissions;
   /**
-   * End opens the run's PR from the agent's `.asf/pr.md`, or edits the open one's body, once it
+   * End opens the PR the run staged with `open_pr`, or edits the open one's body, once it
    * has pushed new commits; with `reply`, it then posts the run's reply naming the PR.
    */
   pr?: { reply: boolean };
@@ -175,7 +175,6 @@ export const TASKS = {
   },
   // On a closed PR, where a reply starts nothing: agent:retro tries again.
   retro: {
-    outbox: true,
     setup: true,
     interruptible: false,
     takesInput: false,

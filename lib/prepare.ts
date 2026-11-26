@@ -5,7 +5,7 @@
 import { readState, writeState, type Run } from "./base.ts";
 import { connectFactoryTracker, exportSecret } from "./env.ts";
 import { issueRef, type Asf, type GitHub } from "./github.ts";
-import type { TrackerOf } from "./outbox.ts";
+import type { TrackerOf } from "./tracker.ts";
 import { prepareRetro } from "./retro-inputs.ts";
 import type { SubjectRef } from "./subject.ts";
 import type { SubjectView } from "./tracker.ts";

@@ -22,7 +22,7 @@ import { describeSubject, subjectName, type SubjectRef } from "./subject.ts";
 import type { OpenTicket } from "./tracker.ts";
 import type { Trackers } from "./trackers.ts";
 import type { Pull } from "./github.ts";
-import type { TrackerOf } from "./outbox.ts";
+import type { TrackerOf } from "./tracker.ts";
 import { RETRO_TICKET } from "./labels.ts";
 import { element, escapeText, inline, type Attrs } from "./xml.ts";
 

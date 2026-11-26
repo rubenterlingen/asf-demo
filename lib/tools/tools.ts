@@ -8,11 +8,10 @@ import { join } from "node:path";
 import { readTag, workingBody, workingComments, WAITS_LINE } from "../reply.ts";
 import { GitHubError, issueRef, type GitHub } from "../github.ts";
 import { INPUT_PENDING, RETRO_TICKET } from "../labels.ts";
-import type { TrackerOf } from "../outbox.ts";
 import { commentsOn } from "../router.ts";
-import { GITHUB_KEY, isKey, type SubjectRef } from "../subject.ts";
+import { GITHUB_KEY, isKey, type SubjectRef, type TargetRepo } from "../subject.ts";
 import { handsOffToOf, labelOf, labelsUnlessOf, mustReview, toolsOf } from "../tasks.ts";
-import type { SubjectView } from "../tracker.ts";
+import type { SubjectView, TicketTracker } from "../tracker.ts";
 import { namingTicket, prNaming, ticketsOfPr, type Trackers } from "../trackers.ts";
 import type { ToolAnswer, ToolDefinition, ToolServer } from "./mcp.ts";
 import { addToJournal, readJournal, type Done } from "./journal.ts";
@@ -25,11 +24,17 @@ export type ToolContext = {
   /** The git host, with the server's own token: Issues and Pull requests on the target alone. */
   gh: GitHub;
   trackers: Trackers;
-  /** ASF's own ticket tracker, for a retro's factory tickets; none when the run may not file there. */
-  factory?: TrackerOf;
+  /**
+   * ASF's own ticket tracker, for a retro's factory tickets; none when the run may not file there.
+   * It only files: no tool reads ASF's own repo.
+   */
+  factory?: Filing;
   /** The run's secret values, which no write may hold. */
   secrets: readonly string[];
 };
+
+/** A ticket tracker that only files tickets, and the repo it files them in. */
+export type Filing = { tracker: Pick<TicketTracker, "create" | "reference">; repo: TargetRepo };
 
 /** Why a call was refused: the agent reads it as the call's answer. */
 class Refusal extends Error {}
@@ -489,7 +494,7 @@ const TOOLS: Record<ToolName, Tool> = {
         return { ticket: trackers.of(ticket).reference(ticket, subject.repo), key: on };
       }
       const title = optional(args, "title")?.trim() ?? refuse("A new retro ticket needs a title.");
-      const into: TrackerOf =
+      const into: Filing =
         where === "factory"
           ? (factory ?? refuse("This run can't file in the factory's ticket tracker."))
           : { tracker: trackers.default(subject.repo), repo: subject.repo };

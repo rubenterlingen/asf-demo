@@ -1,31 +1,14 @@
 // The agent's outbox: what it writes for End to post, in `.asf/` at the checkout's root, which is
-// never committed. The agent holds no token that writes to the ticket tracker
-// (docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md), so a task whose prompt still writes
-// one (`outbox` in lib/tasks.ts) writes its replies, a retro's retro tickets and its PR here, and
-// End posts them with the App's token. The other tasks write through the ASF tools (lib/tools/).
-// runner/action/agent-skills.md tells the agent the format.
+// never committed. A task whose prompt still writes one (`outbox` in lib/tasks.ts) writes its
+// replies here, and End posts them with the App's token; the other tasks write through the ASF
+// tools (lib/tools/). runner/action/agent-skills.md tells the agent the format.
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { RETRO_TICKET } from "./labels.ts";
-import type { SubjectRef, TargetRepo } from "./subject.ts";
-import type { TicketRef, TicketTracker } from "./tracker.ts";
+import type { SubjectRef } from "./subject.ts";
 import type { Trackers } from "./trackers.ts";
 
-/** Where a retro ticket goes: the target repo's ticket tracker, or the factory's own. */
-export type TicketFolder = "target" | "factory";
-
-/**
- * A retro ticket the agent wrote: a new one with its title, or, with `on`, a comment on the open
- * retro ticket with that key. `n` is its number in its folder.
- */
-export type RetroTicket = { folder: TicketFolder; n: number; title?: string; on?: string; body: string };
-
 export type Outbox = {
-  /** The retro tickets, by folder and then number: End files them before anything else. */
-  tickets: RetroTicket[];
-  /** The PR's title and body, from `.asf/pr.md`. */
-  pr?: { title: string; body: string };
   /** The replies, in the order the agent numbered them. */
   replies: { body: string }[];
 };
@@ -33,130 +16,33 @@ export type Outbox = {
 /** A reply's file name in `.asf/replies/`: its number. */
 const REPLY_FILE = /^(\d+)\.md$/;
 
-/** A retro ticket's file name in `.asf/tickets/<folder>/`. */
-const TICKET_FILE = /^(\d+)\.md$/;
-
-/** Where a reply or the PR names a retro ticket of the outbox, before End has filed it. */
-const PLACEHOLDER = /\{\{ticket:(\w+)\/(\d+)\}\}/g;
-
-/** A retro ticket's first line, when it adds to an open one. */
-const ON_LINE = /^on:\s*(\S+)\s*$/;
-
 /** Reads the outbox in `checkout`; an empty one when the agent wrote none. A file it can't read fails. */
 export async function readOutbox(checkout: string): Promise<Outbox> {
-  const dir = join(checkout, ".asf");
-  const outbox: Outbox = { tickets: [], replies: [] };
-
-  for (const folder of ["target", "factory"] as const) {
-    const ticketsDir = join(dir, "tickets", folder);
-    if (!existsSync(ticketsDir)) continue;
-    const numbered: RetroTicket[] = [];
-    for (const name of await readdir(ticketsDir)) {
-      const match = TICKET_FILE.exec(name);
-      if (!match) throw new Error(`.asf/tickets/${folder}/${name} isn't a ticket: name it <n>.md.`);
-      const [first = "", ...rest] = (await readFile(join(ticketsDir, name), "utf8")).split("\n");
-      const body = rest.join("\n").trim();
-      const on = ON_LINE.exec(first.trim())?.[1];
-      const title = first.replace(/^#+\s*/, "").trim();
-      if (on === undefined ? !title : !body) {
-        throw new Error(`.asf/tickets/${folder}/${name} needs a title, or on: <key> and a comment.`);
-      }
-      numbered.push({ folder, n: Number(match[1]), body, ...(on === undefined ? { title } : { on }) });
-    }
-    outbox.tickets.push(...numbered.sort((a, b) => a.n - b.n));
+  const outbox: Outbox = { replies: [] };
+  const repliesDir = join(checkout, ".asf", "replies");
+  if (!existsSync(repliesDir)) return outbox;
+  const numbered = [];
+  for (const name of await readdir(repliesDir)) {
+    const match = REPLY_FILE.exec(name);
+    if (!match) throw new Error(`.asf/replies/${name} isn't a reply: name it <n>.md.`);
+    const body = (await readFile(join(repliesDir, name), "utf8")).trim();
+    numbered.push({ n: Number(match[1]), name, body });
   }
-
-  const repliesDir = join(dir, "replies");
-  if (existsSync(repliesDir)) {
-    const numbered = [];
-    for (const name of await readdir(repliesDir)) {
-      const match = REPLY_FILE.exec(name);
-      if (!match) throw new Error(`.asf/replies/${name} isn't a reply: name it <n>.md.`);
-      const body = (await readFile(join(repliesDir, name), "utf8")).trim();
-      numbered.push({ n: Number(match[1]), name, body });
-    }
-    numbered.sort((a, b) => a.n - b.n);
-    for (const [i, reply] of numbered.entries()) {
-      if (i > 0 && numbered[i - 1]?.n === reply.n)
-        throw new Error(`Two replies in .asf/replies are numbered ${String(reply.n)}.`);
-      if (!reply.body) throw new Error(`.asf/replies/${reply.name} is empty.`);
-      outbox.replies.push({ body: reply.body });
-    }
-  }
-
-  const pr = await readPrFile(checkout);
-  if (pr) outbox.pr = pr;
-
-  // Every placeholder names a ticket of the outbox, so nothing is filed for a run that fails here.
-  const texts = [...outbox.replies.map((r) => r.body), outbox.pr?.title ?? "", outbox.pr?.body ?? ""];
-  for (const [placeholder, folder, n] of texts.flatMap((text) => [...text.matchAll(PLACEHOLDER)])) {
-    if (!outbox.tickets.some((t) => t.folder === folder && String(t.n) === n)) {
-      throw new Error(`${placeholder} names no ticket in .asf/tickets.`);
-    }
+  numbered.sort((a, b) => a.n - b.n);
+  for (const [i, reply] of numbered.entries()) {
+    if (i > 0 && numbered[i - 1]?.n === reply.n)
+      throw new Error(`Two replies in .asf/replies are numbered ${String(reply.n)}.`);
+    if (!reply.body) throw new Error(`.asf/replies/${reply.name} is empty.`);
+    outbox.replies.push({ body: reply.body });
   }
   return outbox;
 }
 
-/** A ticket tracker, and the repo whose tickets it holds. */
-export type TrackerOf = { tracker: TicketTracker; repo: TargetRepo };
-
-/**
- * Posts the outbox on the run's subject. First it files the retro tickets, each with `agent` and
- * `retro`, in the target's default ticket tracker or in `factory`'s, and puts each one's reference
- * in place of its placeholders. Then the replies, through the subject's ticket tracker.
- */
+/** Posts the outbox's replies on the run's subject, through its ticket tracker. */
 export async function postOutbox(
   outbox: Outbox,
-  {
-    trackers,
-    subject,
-    factory,
-  }: {
-    trackers: Trackers;
-    subject: SubjectRef;
-    /** The factory's own ticket tracker, for its retro tickets; connected only when there are any. */
-    factory: () => Promise<TrackerOf>;
-  },
-): Promise<{ pr?: { title: string; body: string } }> {
-  const ticket = subject;
+  { trackers, subject }: { trackers: Trackers; subject: SubjectRef },
+): Promise<void> {
   const tracker = trackers.of(subject);
-  const references = new Map<string, string>();
-  const folders: Partial<Record<TicketFolder, TrackerOf>> = {
-    target: { tracker: trackers.default(subject.repo), repo: subject.repo },
-  };
-  for (const retro of outbox.tickets) {
-    const where = (folders[retro.folder] ??= await factory());
-    let filed: TicketRef;
-    if (retro.on === undefined) {
-      filed = await where.tracker.create(where.repo, {
-        title: retro.title ?? "",
-        body: retro.body,
-        labels: ["agent", RETRO_TICKET],
-      });
-    } else {
-      filed = { repo: where.repo, key: retro.on };
-      await where.tracker.comment(filed, retro.body);
-    }
-    references.set(`${retro.folder}/${String(retro.n)}`, where.tracker.reference(filed, subject.repo));
-  }
-  const resolve = (text: string) =>
-    text.replaceAll(
-      PLACEHOLDER,
-      (placeholder, folder: string, n: string) => references.get(`${folder}/${n}`) ?? placeholder,
-    );
-
-  for (const { body } of outbox.replies) await tracker.comment(ticket, resolve(body));
-  return outbox.pr ? { pr: { title: resolve(outbox.pr.title), body: resolve(outbox.pr.body) } } : {};
-}
-
-/**
- * The PR the agent wrote to `.asf/pr.md` in the checkout: its first line is the title, the rest
- * the body. Undefined when there is none, or its title is empty.
- */
-export async function readPrFile(checkout: string): Promise<{ title: string; body: string } | undefined> {
-  const file = join(checkout, ".asf/pr.md");
-  if (!existsSync(file)) return undefined;
-  const [first = "", ...rest] = (await readFile(file, "utf8")).split("\n");
-  const title = first.replace(/^#+\s*/, "").trim();
-  return title ? { title, body: rest.join("\n").trim() } : undefined;
+  for (const { body } of outbox.replies) await tracker.comment(subject, body);
 }

@@ -3,7 +3,7 @@ import { appendFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { AgentName, Effort } from "./agent.ts";
 import { connect, connectAsApp, githubIssues, type Asf, type Permissions } from "./github.ts";
-import type { TrackerOf } from "./outbox.ts";
+import type { TrackerOf } from "./tracker.ts";
 import type { Run } from "./base.ts";
 import { parseRef } from "./reply.ts";
 import { parseKey, parseRepo } from "./subject.ts";

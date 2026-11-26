@@ -254,14 +254,14 @@ test("an outbox the end can't read posts nothing of it, and fails the run, which
   const job = world.job({
     number: 7,
     task: "smoke",
-    claude: { reply: "Planned.", outbox: { "tickets/target/one.md": "Add a check\n\nIt catches this." } },
+    claude: { reply: "Planned.", outbox: { "replies/2.md": " " } },
   });
 
   const { run, end } = await job.all();
 
   assert.equal(run.code, 0, run.output);
   assert.equal(end.code, 1);
-  assert.match(end.output, /\.asf\/tickets\/target\/one\.md isn't a ticket/);
+  assert.match(end.output, /\.asf\/replies\/2\.md is empty/);
   assert.deepEqual(world.gh.replies(7), []);
   assert.deepEqual(
     world.gh.subject(7).labels,
@@ -1333,7 +1333,7 @@ test("a run of a task that must reply, which signals completion with no reply, f
         number,
         task,
         interruptible: task !== "smoke",
-        claude: { outbox: { "tickets/target/1.md": "Add a check\n\nIt catches this." } },
+        claude: {},
       })
       .all();
 
@@ -1341,10 +1341,6 @@ test("a run of a task that must reply, which signals completion with no reply, f
     assert.equal(end.code, 1, `${task}: the step fails`);
     assert.match(end.output, new RegExp(`${task} wrote no reply, which its prompt asks for`));
     assert.deepEqual(world.gh.replies(number), [], `${task}: a try that will be retried says nothing`);
-    assert.ok(
-      ![...world.gh.subjects.values()].some((s) => s.title === "Add a check"),
-      `${task}: nothing is filed`,
-    );
   }
   assert.deepEqual(routed(), ["plan try 2", "triage try 2", "comment-response try 2", "smoke try 2"]);
 });
@@ -2077,9 +2073,17 @@ test("each task's agent reads the repo with git, and gets a gh token only while 
     retro: undefined,
   };
 
+  const factoryTokens = () =>
+    [...world.gh.tokenPermissions.values()].filter((p) => JSON.stringify(p) === '{"issues":"write"}').length;
   for (const [task, permissions] of Object.entries(rows)) {
+    const before = factoryTokens();
     const job = world.job({ number: 8, task });
     const begin = await job.begin();
+    assert.equal(
+      factoryTokens() - before,
+      task === "retro" ? 1 : 0,
+      `${task}: only a retro files in asf-demo`,
+    );
 
     assert.equal(begin.code, 0, begin.output);
     const token = /^GH_TOKEN=(.+)$/m.exec(job.exported)?.[1];

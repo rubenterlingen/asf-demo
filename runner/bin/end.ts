@@ -3,15 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { logArtifact, uploadLog } from "../../lib/artifacts.ts";
-import {
-  connectAsf,
-  connectFactoryTracker,
-  connectFromEnv,
-  readRun,
-  required,
-  routeRetryDelays,
-  stepFiles,
-} from "../../lib/env.ts";
+import { connectAsf, connectFromEnv, readRun, required, routeRetryDelays, stepFiles } from "../../lib/env.ts";
 import { end, runName, type Result } from "../../lib/base.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
 import { redisFromEnv } from "../../lib/lock.ts";
@@ -42,8 +34,6 @@ try {
     ...(await end(run, {
       gh,
       trackers,
-      // Only End files in it: the retro's agent gets no token for it.
-      factory: () => connectFactoryTracker(asf.repo, { issues: "write" }),
       asf,
       router: { target: gh, trackers, asf, ref: required("GITHUB_REF"), appLogin: login },
       redis: redisFromEnv(),

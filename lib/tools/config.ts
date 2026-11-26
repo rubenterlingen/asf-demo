@@ -19,6 +19,9 @@ export const TOOLS_TOKEN: Permissions = {
   statuses: "read",
 };
 
+/** A retro's server's token on ASF's own repo: it files the factory's retro tickets, nothing more. */
+export const FACTORY_TOKEN: Permissions = { issues: "write" };
+
 const SERVER = join(import.meta.dirname, "server.ts");
 
 /** Jira's credentials, as lib/jira.ts reads them, for a target repo with a Jira ticket tracker. */
@@ -34,6 +37,7 @@ export async function writeToolServer({
   scopeFile,
   configFile,
   token,
+  factoryToken,
   secrets,
   env,
 }: {
@@ -41,6 +45,8 @@ export async function writeToolServer({
   scopeFile: string;
   configFile: string;
   token: string;
+  /** A retro's: Issues write on ASF's own repo alone, for its factory tickets. */
+  factoryToken?: string;
   secrets: string[];
   env: NodeJS.ProcessEnv;
 }): Promise<void> {
@@ -50,7 +56,12 @@ export async function writeToolServer({
     type: "stdio",
     command: process.execPath,
     args: [SERVER, scopeFile],
-    env: { ...jira, ASF_TOOLS_TOKEN: token, ASF_TOOLS_SECRETS: JSON.stringify(secrets) },
+    env: {
+      ...jira,
+      ASF_TOOLS_TOKEN: token,
+      ...(factoryToken ? { ASF_TOOLS_FACTORY_TOKEN: factoryToken } : {}),
+      ASF_TOOLS_SECRETS: JSON.stringify(secrets),
+    },
   };
   await writeFile(configFile, JSON.stringify({ mcpServers: { asf } }), { mode: 0o600 });
 }
@@ -66,7 +77,11 @@ export function toolSecrets(configFile: string): string[] {
     type Config = { mcpServers: { asf?: { env?: Record<string, string> } } };
     const env = (JSON.parse(readFileSync(configFile, "utf8")) as Config).mcpServers.asf?.env ?? {};
     const secrets = JSON.parse(env.ASF_TOOLS_SECRETS ?? "[]") as unknown;
-    return [env.ASF_TOOLS_TOKEN ?? "", ...(Array.isArray(secrets) ? secrets.map(String) : [])];
+    return [
+      env.ASF_TOOLS_TOKEN ?? "",
+      env.ASF_TOOLS_FACTORY_TOKEN ?? "",
+      ...(Array.isArray(secrets) ? secrets.map(String) : []),
+    ];
   } catch {
     return [];
   }

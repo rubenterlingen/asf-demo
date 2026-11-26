@@ -8,7 +8,8 @@ import { parseRepo } from "../subject.ts";
 import { connectTrackers } from "../trackers.ts";
 import { serveMcp } from "./mcp.ts";
 import { readScope } from "./scope.ts";
-import { asfTools } from "./tools.ts";
+import { asfTools, type Filing } from "./tools.ts";
+import type { TicketTracker } from "../tracker.ts";
 
 /** The environment variables whose values are the run's secrets, wherever the server finds them. */
 const SECRET_VARIABLES = [
@@ -18,6 +19,12 @@ const SECRET_VARIABLES = [
   "CLAUDE_CODE_OAUTH_TOKEN",
   "COPILOT_GITHUB_TOKEN",
 ];
+
+/** ASF's own tracker as a run's server holds it: it files tickets, and reads none. */
+const filingOnly = (tracker: TicketTracker): Filing["tracker"] => ({
+  create: (repo, ticket) => tracker.create(repo, ticket),
+  reference: (ticket, from) => tracker.reference(ticket, from),
+});
 
 const [scopeFile] = process.argv.slice(2);
 if (!scopeFile) throw new Error("Usage: node lib/tools/server.ts <scope file>");
@@ -39,7 +46,7 @@ await serveMcp(
     ...(scope.factory && factoryToken
       ? {
           factory: {
-            tracker: githubIssues(connect({ apiUrl: scope.apiUrl, token: factoryToken })),
+            tracker: filingOnly(githubIssues(connect({ apiUrl: scope.apiUrl, token: factoryToken }))),
             repo: parseRepo(scope.factory),
           },
         }

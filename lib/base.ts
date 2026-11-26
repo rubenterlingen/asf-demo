@@ -39,7 +39,7 @@ import {
   type RunAtWork,
 } from "./runs.ts";
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
-import { postOutbox, readOutbox, type TrackerOf } from "./outbox.ts";
+import { postOutbox, readOutbox } from "./outbox.ts";
 import type { SubjectView, TicketTracker } from "./tracker.ts";
 import { namingTicket, trackerConfigOf, type Trackers } from "./trackers.ts";
 import { readJournal, stagedPr } from "./tools/journal.ts";
@@ -177,8 +177,6 @@ export type EndOptions = {
   gh: GitHub;
   /** The target repo's ticket trackers: the subject's comments and labels are in its own. */
   trackers: Trackers;
-  /** The factory's own ticket tracker, which a retro's factory tickets go in. */
-  factory: () => Promise<TrackerOf>;
   asf: Asf;
   /** Where the run's end routes its own input-pending and retry, in process, as the receiver does. */
   router: RouterContext;
@@ -211,7 +209,7 @@ function prReference(run: Run, options: EndOptions, number: number): string {
 
 /**
  * Delivers a successful run's work, which the agent committed but can't push: pushes the run's
- * branch when it has new commits, then, for a task with a PR, opens it from `.asf/pr.md` or
+ * branch when it has new commits, then, for a task with a PR, opens the PR it staged with `open_pr` or
  * edits the open one's body, and with the task's reply says which.
  */
 async function deliver(
@@ -284,24 +282,19 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   // posted, and it tries again, so the cleanup's "I've finished …" never hides it.
   const posted = await attempt(async () => {
     if (refused) throw new Error("A write held a secret: none of the outbox is posted.");
-    const outbox = postsOutbox(run.task)
-      ? await readOutbox(options.workspace.checkout)
-      : { tickets: [], replies: [] };
+    const outbox = postsOutbox(run.task) ? await readOutbox(options.workspace.checkout) : { replies: [] };
     const replied =
       outbox.replies.length > 0 || readJournal(options.tools.journal).some((done) => done.tool === "reply");
     if (result === "success" && mustReply(run.task) && !replied) {
       throw new Error(`${run.task} wrote no reply, which its prompt asks for.`);
     }
-    return postOutbox(outbox, {
-      trackers,
-      subject: run.subject,
-      factory: options.factory,
-    });
-  }, undefined);
+    await postOutbox(outbox, { trackers, subject: run.subject });
+    return true;
+  }, false);
   if (!posted && result === "success") result = "failed";
   if (result === "success") {
     const delivered = await attempt(async () => {
-      await deliver(run, state, options, posted?.pr ?? stagedPr(options.tools.journal));
+      await deliver(run, state, options, stagedPr(options.tools.journal));
       return true;
     }, false);
     if (!delivered) result = "failed";
