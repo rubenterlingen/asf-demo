@@ -22,6 +22,8 @@ export type JiraConfig = {
   project: string;
   /** The issue type a ticket the factory files gets; `Task` by default. */
   issueType?: string;
+  /** The issue type a subtask the factory files under a ticket gets; `Subtask` by default. */
+  subtaskType?: string;
 };
 
 /**
@@ -445,10 +447,13 @@ export function connectJira(config: JiraConfig, credentials: JiraCredentials): J
     },
 
     async create(repo, ticket) {
+      // A subtask has a subtask issue type and its parent's key (REST v3, Create issue).
+      const { parent } = ticket;
       const made = await call<{ key: string }>("POST", "/issue", {
         fields: {
           project: { key: config.project },
-          issuetype: { name: config.issueType ?? "Task" },
+          issuetype: { name: parent ? (config.subtaskType ?? "Subtask") : (config.issueType ?? "Task") },
+          ...(parent ? { parent: { key: parent.key } } : {}),
           summary: ticket.title,
           description: markdownToAdf(ticket.body),
           labels: ticket.labels,

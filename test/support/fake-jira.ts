@@ -48,6 +48,8 @@ export type JiraIssue = {
   creator: string;
   created: string;
   issueType: string;
+  /** A subtask's parent, by its key. */
+  parent?: string;
   comments: JiraComment[];
   changelog: JiraHistory[];
 };
@@ -282,6 +284,7 @@ export class FakeJira {
         description: AdfNode;
         labels: string[];
         issuetype: { name: string };
+        parent?: { key: string };
       };
       const n = [...this.issues.keys()].filter((k) => k.startsWith(`${fields.project.key}-`)).length + 1;
       const key = `${fields.project.key}-${String(n)}`;
@@ -290,6 +293,7 @@ export class FakeJira {
       issue.reporter = caller;
       issue.creator = caller;
       issue.issueType = fields.issuetype.name;
+      if (fields.parent) issue.parent = fields.parent.key;
       this.writes.push(`create ${key}`);
       return { status: 201, body: { id: issue.id, key } };
     }

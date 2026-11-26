@@ -376,3 +376,14 @@ test("a follow-up with a parent on GitHub is a native sub-issue of it, and waits
   assert.deepEqual([child.title, child.body, child.labels], ["Dark mode", "Later.", []]);
   assert.equal(child.parent, 7, "GitHub's sub-issue of #7");
 });
+
+test("a follow-up with a parent on Jira is a subtask of it", async () => {
+  world.jira.addIssue("POR-1");
+  tools = await Tools.start(world, { task: "plan", key: "POR-1" });
+
+  const filed = await tools.call("file_ticket", { title: "Dark mode", body: "Later.", parent: "POR-1" });
+
+  const { key } = JSON.parse(filed.text) as { key: string };
+  const child = world.jira.issue(key);
+  assert.deepEqual([child.summary, child.issueType, child.parent], ["Dark mode", "Subtask", "POR-1"]);
+});
