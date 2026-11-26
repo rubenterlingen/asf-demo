@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { logArtifact, uploadLog } from "../../lib/artifacts.ts";
 import { connectAsf, connectFromEnv, readRun, required, routeRetryDelays, stepFiles } from "../../lib/env.ts";
-import { end, runName, type Result } from "../../lib/base.ts";
+import { end, readState, runName, type Result } from "../../lib/base.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
 import { redisFromEnv } from "../../lib/lock.ts";
 import { toolSecrets } from "../../lib/tools/config.ts";
@@ -23,8 +23,12 @@ const errors: unknown[] = [];
 
 try {
   if (!(await uploadLog(logFile, logArtifact(runName(run))))) console.log("No log to upload.");
-  // Its retry carries the run's writes on, by this artifact.
-  await uploadLog(toolsJournal, journalArtifact(describeSubject(run.subject), run.task));
+  // Its retry, handed the run's working comment, carries the run's writes on by this artifact.
+  const state = await readState(stateFile);
+  if (state?.workingCommentId !== undefined) {
+    const comment = { id: state.workingCommentId, review: state.workingCommentThread !== undefined };
+    await uploadLog(toolsJournal, journalArtifact(describeSubject(run.subject), run.task, comment));
+  }
 } catch (error) {
   errors.push(error);
 }

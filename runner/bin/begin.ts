@@ -60,16 +60,17 @@ await prepareRun(run, { gh, trackers, asf, dir: inputs, view }, stateFile);
 // The agent's only route to the ticket tracker: a server of its own, with a token that can't push.
 let state = await readState(stateFile);
 if (!state) throw new Error("begin() wrote no state.");
-// A retry carries on its earlier tries' journal: its prompt lists what they did, and the tools
-// refuse an exact repeat of it.
+// A retry carries on its own chain's journal, by the working comment it was handed: its prompt
+// lists what the earlier tries did, and the tools refuse an exact repeat of it.
 const carried =
-  run.try > 1
-    ? await downloadJournal(asf, journalArtifact(describeSubject(run.subject), run.task)).catch(
-        (error: unknown) => {
-          console.error("The earlier try's journal is unknown:", error);
-          return undefined;
-        },
-      )
+  run.try > 1 && run.workingComment
+    ? await downloadJournal(
+        asf,
+        journalArtifact(describeSubject(run.subject), run.task, run.workingComment),
+      ).catch((error: unknown) => {
+        console.error("The earlier try's journal is unknown:", error);
+        return undefined;
+      })
     : undefined;
 if (carried) {
   await writeFile(files.toolsJournal, carried);

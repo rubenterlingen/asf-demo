@@ -1,6 +1,7 @@
 // The run's journal of the writes its ASF tool server made, one JSON line each: the server reads
 // it on every call, as the agent's CLI may start it afresh, and End reads what the run did.
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { refText, type CommentRef } from "../reply.ts";
 import type { ToolName } from "./scope.ts";
 
 /**
@@ -28,9 +29,13 @@ export function stagedPr(file: string): { title: string; body: string } | undefi
   return (done?.result as { staged?: { title: string; body: string } } | undefined)?.staged;
 }
 
-/** The artifact that carries a run's journal to its retry: one per subject and task. */
-export const journalArtifact = (subject: string, task: string): string =>
-  `asf-journal-${subject.replace(/[^\w-]/g, "-")}-${task}`;
+/**
+ * The artifact that carries a run's journal to its retry: one per subject, task and chain of tries.
+ * A chain is known by its working comment, which the router posts for the input that starts it and
+ * each try hands to the next, as its run-name says (`comment <ref>`).
+ */
+export const journalArtifact = (subject: string, task: string, comment: CommentRef): string =>
+  `asf-journal-${subject.replace(/[^\w-]/g, "-")}-${task}-${refText(comment)}`;
 
 /** What earlier tries did, by run tag, for a retry's prompt; undefined when they did nothing. */
 export function earlierWrites(done: Done[]): string | undefined {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { readTag } from "../lib/reply.ts";
+import { readTag, workingBody } from "../lib/reply.ts";
 import { BOT_ID, BOT_LOGIN } from "./support/fake-github.ts";
 import { triaged } from "./support/tools.ts";
 import { World } from "./support/world.ts";
@@ -2126,10 +2126,43 @@ test("a retry's prompt lists what its earlier try already did, and the tools ref
 
   const log = join(world.dir, "prompts.txt");
   const out = join(world.dir, "tools.json");
-  const retry = world.job({ number: 7, try: 2, claude: { promptLog: log, tools: { calls: [stage], out } } });
+  // The retry, as the router starts it: with the working comment its earlier try handed it.
+  const handed = world.gh.workflowRuns.find((run) => "working-comment" in run.inputs)?.inputs[
+    "working-comment"
+  ];
+  const retry = world.job({
+    number: 7,
+    try: 2,
+    workingComment: handed,
+    claude: { promptLog: log, tools: { calls: [stage], out } },
+  });
   await retry.all();
 
   const prompt = readFileSync(log, "utf8");
   assert.match(prompt, new RegExp(`- ${first.runId}-1: open_pr \\{"title":"Add a page"`), "by its run tag");
   assert.match(readFileSync(out, "utf8"), /already made this exact open_pr/);
+});
+
+test("a retry seeds only from its own chain's journal: an older chain's, on the same subject and task, stays out", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  world.gh.comment(7, "ruben", "Please add a page.");
+  const stage = { name: "open_pr", args: { title: "Add a page", body: "A page.", review: "No findings." } };
+  await world
+    .job({ number: 7, maxIterations: 1, claude: { complete: false, tools: { calls: [stage] } } })
+    .all();
+
+  // Another chain's retry: its working comment, from the input that started it, is its own.
+  const own = world.gh.comment(7, BOT_LOGIN, workingBody("Building…", "8001", { task: "implement" }));
+  const log = join(world.dir, "prompts.txt");
+  const out = join(world.dir, "tools.json");
+  const retry = world.job({
+    number: 7,
+    try: 2,
+    workingComment: own.id,
+    claude: { promptLog: log, tools: { calls: [stage], out } },
+  });
+  await retry.all();
+
+  assert.doesNotMatch(readFileSync(log, "utf8"), /An earlier try of this run/);
+  assert.doesNotMatch(readFileSync(out, "utf8"), /already made/);
 });
