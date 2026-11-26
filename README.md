@@ -144,8 +144,8 @@ with the key at its title's start, `POR-1 Add a page`, as Jira's GitHub integrat
 Implement's end puts the key there; review and retro read every ticket a PR names.
 
 On Jira the factory sets the same labels, and never a ticket's status. Begin shows the agent Jira's
-rich text as Markdown, a mention as `@Display Name`, and End posts the agent's Markdown as Jira's
-(`lib/adf.ts`). A comment's hidden tag is a comment property, `asf`, which people don't see. A
+rich text as Markdown, a mention as `@Display Name`, and the tool server posts the agent's Markdown
+as Jira's (`lib/adf.ts`). A comment's hidden tag is a comment property, `asf`, which people don't see. A
 person directs the factory on a Jira ticket when they wrote on it (its body, a comment, a label
 or an edit) with a person's account (type `atlassian`, not `app` or `customer`). Jira lets only
 those with access to the project write there, so **whoever may comment on a paired project may

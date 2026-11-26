@@ -22,7 +22,7 @@ export type Workspace = {
   serverUrl: string;
   /** The App's full token, for the clone. */
   token: string;
-  /** The agent's token (lib/tasks.ts), the git credential the agent works with. */
+  /** The agent's token, the git credential the agent works with: it only reads the repo. */
   agentToken: string;
   app: { login: string; id: number };
   checkout: string;

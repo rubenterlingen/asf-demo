@@ -23,8 +23,16 @@ Any file written for an agent to read: instructions, rules, skills, prompts, cus
 _Avoid_: prompt file, agent docs
 
 **Agent token**:
-The tokens a run's agent works with on the target repo: a git credential that only reads it, and, for a task whose prompt still calls `gh`, one for `gh` with only its task's permissions; never a push. The agent commits; the run's end pushes the run's own branch.
+The git credential a run's agent works with on the target repo: it only reads, never pushes, and writes nothing else. The agent commits; the run's end pushes the run's own branch.
 _Avoid_: GH token, installation token (that is the App's full token, which only a run's begin and end hold)
+
+**ASF tool set**:
+The verbs a run's agent acts in, and its only route out: reading the conversation, a reply, a hand-off, writing the plan, opening a PR, a review, filing a ticket. A task gets only its own, and their rules hold whatever the agent says.
+_Avoid_: the MCP server, the API, the outbox
+
+**Hand-off**:
+A run starting the next task on its ticket or PR, as triage starts a plan, or plan, on a go, starts implement: the run's own task label comes off, and the next task's goes on. After it, the run only replies.
+_Avoid_: handover, delegation
 
 **Subject**:
 The ticket or PR a run works on.

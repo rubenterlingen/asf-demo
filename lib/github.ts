@@ -995,8 +995,8 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
 const LABEL_DESCRIPTIONS: Partial<Record<string, string>> = { retro: "A retro's proposal" };
 
 /**
- * GitHub Issues as the ticket tracker, through `gh`: a ticket's key is its issue number. A PR's
- * comments and labels are its issue's too, so End posts on a PR through this same tracker.
+ * GitHub Issues as the ticket tracker: a ticket's key is its issue number. A PR's comments and
+ * labels are its issue's too, so a reply on a PR goes through this same tracker.
  */
 export function githubIssues(gh: GitHub): TicketTracker {
   const issue = issueRef;
