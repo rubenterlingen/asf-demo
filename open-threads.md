@@ -63,3 +63,8 @@ What's in flight or waiting, as of 2026-11-23 10:00 UTC. History up to today: [o
 - 2026-11-26: POR-3 triage "Thinking…" 3 min: Begin 158 s, all portfolio asf:setup (apt fonts 2 min 6 s at 173 kB/s), agent 18 s. Fix → PR #114 (setup only for implement, comment-response, retro; triage/plan/review/smoke skip; 339 tests). #113 merged (1d7d894). Follow-up idea: cache Playwright browsers for code tasks. Skills direction Q105–Q109 still open.
 - 2026-11-26: #114 merged. Direction settled (Ruben): bbtg colleagues want the factory continued. Skills-instead-of-factory (Q105–Q109) dropped; asf-demo not parked. Next: #79 (ASF tool set) then #80 (orchestrator) for speed, then see. #111 local runner/Azure and #112 wait. Q112–Q116 (#79 open points) asked.
 - 2026-11-26: Q112 (read_conversation built now, conversation stays in prompt), Q113–Q116 yes. #79 body updated (link_ticket, #105/#106 folded, one PR). #107 closed as duplicate of #105. #111 after #80. NEXT: build #79 here with an Opus subagent (/implement, /writing-for-agents), worktree /home/user/asf-trust, push branch claude/jolly-davinci-nl2ki6 restarted from origin/main (the remote branch is auto-deleted after each merge). Then grill #80's open Q4–Q8.
+
+## 2026-11-26: #79 build started
+- Plan agreed (9 commits: server, wiring, triage, plan, comment response, implement, review, retro, cleanup). Q117: smoke proves the tool route (find_tickets + reply). Q118: read_conversation returns a PR's base, head, labels and commits (no read_pr).
+- Mentions: participants loaded once per run; unknown @names lose the @ locally, no API call.
+- Opus subagent building steps 1–2 in /home/user/asf-trust (commits only, no push). Check in with Ruben after step 2 and after each live test.
