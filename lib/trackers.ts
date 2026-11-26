@@ -100,6 +100,8 @@ export type Trackers = {
   of(subject: SubjectRef): TicketTracker;
   /** The repo's default ticket tracker: where a write that follows no ticket goes. */
   default(repo: TargetRepo): TicketTracker;
+  /** Each of the repo's ticket trackers, its default first. */
+  all(repo: TargetRepo): TicketTracker[];
 };
 
 /**
@@ -128,6 +130,7 @@ export function connectTrackers(
   return {
     of: (subject) => connect(trackerConfigOf(subject)),
     default: (repo) => connect(trackersOf(repo)[0] ?? { kind: "github-issues" }),
+    all: (repo) => trackersOf(repo).map(connect),
     jira,
   };
 }

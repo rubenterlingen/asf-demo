@@ -2,9 +2,11 @@
 // group and cancel-in-progress repeat what this table says. What a task collects for its agent
 // before the agent starts is in lib/prepare.ts.
 import type { GitHub, Permissions } from "./github.ts";
+import { INPUT_PENDING, RETRO } from "./labels.ts";
 import type { Mark } from "./reply.ts";
 import { RETRO_BRANCH, retroGate, type Gate } from "./retro.ts";
 import type { SubjectRef } from "./subject.ts";
+import type { ToolName } from "./tools/scope.ts";
 import type { Trackers } from "./trackers.ts";
 
 export type Group = "work" | "respond" | "review" | "retro";
@@ -84,10 +86,22 @@ export type TaskInfo = {
    * has pushed new commits; with `reply`, it then posts the run's reply naming the PR.
    */
   pr?: { reply: boolean };
+  /**
+   * The ASF tools its agent may call (lib/tools/): the server offers no other, and refuses any
+   * other by name. What isn't here, the task can't do.
+   */
+  tools: readonly ToolName[];
+  /** The label that starts the task: `hand_off` puts it on, and takes the run's own off. */
+  label?: string;
+  /** The tasks its `hand_off` may start. */
+  handsOffTo?: readonly string[];
 };
 
 /** The agent's token for a task that reads the repo's files and PRs: End posts and pushes for it, and the prompt holds what it needs of the ticket tracker. */
 const READS: Permissions = { contents: "read", pull_requests: "read" };
+
+/** The reads every task's agent gets, beside its writes. */
+const READ_TOOLS = ["read_conversation", "find_tickets", "read_checks"] as const;
 
 export const TASKS = {
   implement: {
@@ -100,6 +114,8 @@ export const TASKS = {
     agentToken: READS,
     pr: { reply: true },
     mustReview: true,
+    label: "agent:implement",
+    tools: [...READ_TOOLS, "open_pr", "reply", "update_working_comment"],
   },
   "comment-response": {
     setup: true,
@@ -110,6 +126,9 @@ export const TASKS = {
     work: "answering you",
     working: "Thinking…",
     agentToken: READS,
+    label: INPUT_PENDING,
+    tools: [...READ_TOOLS, "reply", "write_plan", "hand_off", "file_ticket"],
+    handsOffTo: ["plan", "implement", "review"],
   },
   triage: {
     interruptible: true,
@@ -122,6 +141,8 @@ export const TASKS = {
     work: "triaging this",
     working: "Thinking…",
     agentToken: { pull_requests: "read" },
+    tools: [...READ_TOOLS, "reply", "hand_off", "set_labels", "update_working_comment"],
+    handsOffTo: ["plan", "implement", "review", "comment-response"],
   },
   plan: {
     interruptible: true,
@@ -131,6 +152,9 @@ export const TASKS = {
     work: "planning this",
     working: "Thinking…",
     agentToken: { contents: "read" },
+    label: "agent:plan",
+    tools: [...READ_TOOLS, "reply", "write_plan", "hand_off", "set_labels", "file_ticket", "link_ticket"],
+    handsOffTo: ["implement"],
   },
   review: {
     interruptible: true,
@@ -140,6 +164,8 @@ export const TASKS = {
     work: "reviewing this",
     working: "Reviewing…",
     agentToken: { pull_requests: "write", contents: "read" },
+    label: "agent:review",
+    tools: [...READ_TOOLS, "submit_review"],
   },
   smoke: {
     interruptible: false,
@@ -149,6 +175,8 @@ export const TASKS = {
     working: "Thinking…",
     chainGuard: false,
     agentToken: { metadata: "read" },
+    label: "agent:smoke",
+    tools: ["find_tickets", "reply"],
   },
   // On a closed PR, where a reply starts nothing: agent:retro tries again.
   retro: {
@@ -163,6 +191,8 @@ export const TASKS = {
     afterClose: { branchPrefix: RETRO_BRANCH, gate: retroGate },
     agentToken: READS,
     pr: { reply: false },
+    label: RETRO,
+    tools: [...READ_TOOLS, "file_retro_ticket", "open_pr", "reply", "read_run_log"],
   },
 } as const satisfies Record<string, TaskInfo>;
 
@@ -228,3 +258,12 @@ export const prOf = (task: string): TaskInfo["pr"] => info(task).pr;
 
 /** The working comment's text; a task without its own says it's thinking. */
 export const workingText = (task: string): string => info(task).working ?? "Thinking…";
+
+/** The ASF tools a task's agent may call; a task the table doesn't know gets none. */
+export const toolsOf = (task: string): readonly ToolName[] => info(task).tools ?? [];
+
+/** The label that starts a task, which a hand-off to it puts on; none for triage, which `agent` starts. */
+export const labelOf = (task: string): string | undefined => info(task).label;
+
+/** The tasks a task's `hand_off` may start; none for most. */
+export const handsOffToOf = (task: string): readonly string[] => info(task).handsOffTo ?? [];

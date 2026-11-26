@@ -175,6 +175,8 @@ export class FakeGitHub {
   url = "";
   /** Makes every call to the Actions API fail, as when GitHub's API errors. */
   failActions = false;
+  /** Answers a review with inline comments with 422, as GitHub does for a line outside the diff. */
+  rejectsInlineComments = false;
   /** Makes every new comment fail, as when GitHub's API errors. */
   failNewComments = false;
   /** Answers every workflow_dispatch with a bare 204, as without the run's ID. */
@@ -708,6 +710,9 @@ export class FakeGitHub {
       const number = Number(match[1]);
       type Finding = { path: string; line: number; body: string };
       const posted = body as { body: string; event: string; comments?: Finding[] };
+      if (this.rejectsInlineComments && posted.comments?.length) {
+        return { status: 422, body: { message: "Pull request review thread line must be part of the diff" } };
+      }
       const review = this.review(number, viewer, posted.body);
       review.event = posted.event;
       review.state = posted.event === "COMMENT" ? "COMMENTED" : posted.event;
@@ -773,7 +778,8 @@ export class FakeGitHub {
       html_url: s.url,
       state: s.state === "OPEN" ? "open" : "closed",
       merged_at: s.state === "MERGED" ? (s.closedAt ?? null) : null,
-      head: { ref: s.headRef ?? "" },
+      head: { ref: s.headRef ?? "", sha: s.headOid ?? "" },
+      base: { ref: s.base ?? "main" },
       body: s.body,
       created_at: s.createdAt,
       closed_at: s.closedAt ?? null,
@@ -886,6 +892,14 @@ export class FakeGitHub {
         this.writes.push(`edit PR ${String(subject.number)}`);
       }
       return { status: 200, body: pull(subject) };
+    }
+    if ((match = at("/pulls/(\\d+)/commits")) && method === "GET") {
+      const subject = this.subjects.get(Number(match[1]));
+      if (subject?.kind !== "pr") return { status: 404, body: {} };
+      return {
+        status: 200,
+        body: subject.commits.map((c) => ({ sha: c.oid, commit: { message: c.message } })),
+      };
     }
     if ((match = at("/pulls/(\\d+)/reviews")) && method === "GET") {
       const subject = this.subjects.get(Number(match[1]));

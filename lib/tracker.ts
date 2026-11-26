@@ -55,6 +55,12 @@ export type TicketHistory = {
 /** An open ticket, as a list of them shows it. */
 export type OpenTicket = { ticket: TicketRef; title: string; body: string; url: string };
 
+/** A ticket a search found: open or closed, with its labels. */
+export type FoundTicket = OpenTicket & { open: boolean; labels: string[] };
+
+/** What a search for tickets asks: each part it names narrows it. */
+export type TicketQuery = { label?: string; text?: string; open?: boolean };
+
 /**
  * What the runner does on a ticket. A comment's body ends with its hidden tag (lib/reply.ts), as
  * a reply's and a working comment's do; comment IDs are the tracker's own.
@@ -87,6 +93,8 @@ export type TicketTracker = {
   create(repo: TargetRepo, ticket: { title: string; body: string; labels: string[] }): Promise<TicketRef>;
   /** The open tickets in `repo`'s tracker that have `label`: up to 100. */
   openTickets(repo: TargetRepo, label: string): Promise<OpenTicket[]>;
+  /** The tickets in `repo`'s tracker that match `query`, newest first: up to 100. */
+  find(repo: TargetRepo, query: TicketQuery): Promise<FoundTicket[]>;
   /** How a PR or comment in `from` names the ticket. */
   reference(ticket: TicketRef, from: TargetRepo): string;
 };
