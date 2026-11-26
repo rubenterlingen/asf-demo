@@ -42,17 +42,17 @@ import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
 import { postOutbox, readOutbox, type TrackerOf } from "./outbox.ts";
 import type { SubjectView, TicketTracker } from "./tracker.ts";
 import { namingTicket, trackerConfigOf, type Trackers } from "./trackers.ts";
+import { readJournal } from "./tools/journal.ts";
 import { pushBranch, type Push } from "./workspace.ts";
 import {
   afterCloseOf,
   guarded,
   handsOff,
   isTask,
-  labelsUnlessOf,
   mustReply,
   mustReview,
   prOf,
-  repliesFirst,
+  postsOutbox,
   showsConversation,
   replyMark,
   takesInput,
@@ -193,6 +193,11 @@ export type EndOptions = {
   result: Result | undefined;
   /** The agent's checkout, and how to push from it with the App's full token. */
   workspace: Omit<Push, "subject" | "branch">;
+  /**
+   * The run's ASF tool server's journal of writes (lib/tools/), and the file it writes when it
+   * refused a write for a secret: the run has failed then, and none of its outbox is posted.
+   */
+  tools: { journal: string; failed: string };
 };
 
 /**
@@ -266,15 +271,27 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   // the next run's sweep below.
   const state = await readState(options.stateFile);
   if (!state) return errors;
+  const refused = existsSync(options.tools.failed)
+    ? (await readFile(options.tools.failed, "utf8")).trim()
+    : undefined;
+  if (refused) {
+    console.error(`The run failed: ${refused}`);
+    result = "failed";
+  }
   // The agent's outbox first, whatever the run's result, as though the agent had posted it as it
   // worked: its reply stands, also when the run failed after. Then the push, and the PR, so the
   // reply that names the PR is the run's own. Work that doesn't arrive fails the run, as does a
   // run that signalled completion without the reply its task must write: none of its outbox is
   // posted, and it tries again, so the cleanup's "I've finished …" never hides it.
   const posted = await attempt(async () => {
-    const outbox = await readOutbox(options.workspace.checkout);
-    if (result === "success" && mustReply(run.task) && outbox.replies.length === 0) {
-      throw new Error(`${run.task} wrote no reply in .asf/replies, which its prompt asks for.`);
+    if (refused) throw new Error("A write held a secret: none of the outbox is posted.");
+    const outbox = postsOutbox(run.task)
+      ? await readOutbox(options.workspace.checkout)
+      : { tickets: [], replies: [], labels: [] };
+    const replied =
+      outbox.replies.length > 0 || readJournal(options.tools.journal).some((done) => done.tool === "reply");
+    if (result === "success" && mustReply(run.task) && !replied) {
+      throw new Error(`${run.task} wrote no reply, which its prompt asks for.`);
     }
     // A PR whose code review left no result is work nobody checked: the review task finds it later.
     if (result === "success" && mustReview(run.task) && outbox.pr && !outbox.review) {
@@ -286,8 +303,6 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
       gh,
       subject: run.subject,
       factory: options.factory,
-      repliesFirst: repliesFirst(run.task),
-      labelsUnless: labelsUnlessOf(run.task),
     });
   }, undefined);
   if (!posted && result === "success") result = "failed";

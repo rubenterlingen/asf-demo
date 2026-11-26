@@ -23,10 +23,9 @@ a `GH_TOKEN` with only its task's permissions (`lib/tasks.ts`, `gh`):
 | Task | `GH_TOKEN` |
 |---|---|
 | smoke | Metadata: read |
-| triage | Pull requests: read |
 | review | Pull requests: write, Contents: read |
 | implement, comment response | Contents, Pull requests: read |
-| plan, retro | none |
+| triage, plan, retro | none |
 
 Beside it, Begin starts the run's ASF tool set, `asf` (`lib/tools/`): an MCP server over stdio
 that Claude Code gets with `--mcp-config` and Copilot CLI with `--additional-mcp-config`, with
@@ -34,16 +33,25 @@ Copilot's own built-in servers off (`--disable-builtin-mcps`). The target repo's
 still load; one it names `asf` loses to ASF's. The server gets a token of its own, with Issues and
 Pull requests write and the CI results read, never Contents write. Each task's tools are a row in
 `lib/tasks.ts` (`tools`); every call goes in the run log, and a write that holds one of the run's
-secrets or a token's shape is refused and fails the run.
+secrets or a token's shape is refused and fails the run: the end then posts none of the run's
+outbox. The end also scans the commits it would push the same way, and a hit refuses the push and
+fails the run. Triage talks to the ticket or PR through these tools alone; the other tasks still
+write to their outbox (`outbox` in `lib/tasks.ts`).
 
-The agent reads nothing from the ticket tracker: Begin puts what it needs of it in the prompt (the
-conversation, triage's labels, the tickets a reviewed PR closes) or in the retro's inputs. The
-agent writes its replies, label changes and a ticket's new body to its outbox, `.asf/` in the
+For a target repo with a Jira ticket tracker, the server also holds Jira's token, until the
+sandbox (#74): on Actions the agent runs as the same user, so it can read the server's environment
+in `/proc`, as it can the server's GitHub token. The Jira service account is no admin, and every
+write through the tools is scanned for secrets.
+
+Beside the tools, the agent reads nothing from the ticket tracker: Begin puts what it needs of it in
+the prompt (the conversation, the tickets a reviewed PR closes) or in the retro's inputs. An outbox
+task's agent writes its replies, label changes and a ticket's new body to its outbox, `.asf/` in the
 checkout, and the run's end posts them through the ticket tracker (`lib/outbox.ts`,
 `lib/tracker.ts`), whatever the run's result, before anything else. A retro's tickets go there
 too, and the end files them first. A run of a task whose prompt asks for a reply (triage, plan,
 comment response, smoke, retro: `mustReply` in `lib/tasks.ts`) that signals completion with no
-reply in its outbox has failed: the end posts none of its outbox, and it tries again. A review's
+reply, through the tools or in its outbox, has failed: the end posts none of its outbox, and it
+tries again. A review's
 review is the agent's only own write. Why:
 [`docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md`](docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md).
 
@@ -163,7 +171,8 @@ To set it up:
 1. In the Vercel project: `JIRA_API_TOKEN`, `JIRA_EMAIL` (the service account's) and
    `JIRA_WEBHOOK_SECRET`.
 2. In asf-demo's Actions: the secret `JIRA_API_TOKEN` and the variable `JIRA_EMAIL`, for Begin and
-   the end step. The agent never gets them.
+   the end step, and the run's tool server, whose environment the agent can read until the
+   sandbox (#74).
 3. One admin webhook in Jira (System → WebHooks) to the receiver's `/api/jira`, with JQL
    `project = POR`, the events Issue created, Issue updated, Comment created and Comment updated,
    and the secret: the receiver checks its `X-Hub-Signature` (`sha256=<HMAC-SHA256 of the body>`).

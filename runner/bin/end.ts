@@ -15,12 +15,16 @@ import {
 import { end, runName, type Result } from "../../lib/base.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
 import { redisFromEnv } from "../../lib/lock.ts";
+import { toolSecrets } from "../../lib/tools/config.ts";
+
+/** The secrets End holds beside the App's token, which no commit it pushes may hold. */
+const endSecrets = (env: NodeJS.ProcessEnv): string[] =>
+  ["ASF_APP_PRIVATE_KEY", "ASF_ACTIONS_TOKEN", "JIRA_API_TOKEN", "KV_REST_API_TOKEN"].map(
+    (name) => env[name] ?? "",
+  );
 
 const run = readRun();
-const { checkout, stateFile, resultFile, logFile, toolsFailed } = stepFiles();
-// A write the tool server refused for a secret fails the run, whatever the agent said after.
-const failedWrite = existsSync(toolsFailed) ? readFileSync(toolsFailed, "utf8").trim() : undefined;
-if (failedWrite) console.error(`The run failed: ${failedWrite}`);
+const { checkout, stateFile, resultFile, logFile, mcpConfig, toolsJournal, toolsFailed } = stepFiles();
 const errors: unknown[] = [];
 
 try {
@@ -46,13 +50,16 @@ try {
       routeRetryDelaysMs: routeRetryDelays(),
       appLogin: login,
       stateFile,
-      result: failedWrite
-        ? "failed"
-        : existsSync(resultFile)
-          ? (readFileSync(resultFile, "utf8") as Result)
-          : undefined,
-      // The full token pushes what the agent committed.
-      workspace: { checkout, serverUrl: required("GITHUB_SERVER_URL"), token, home: homedir() },
+      result: existsSync(resultFile) ? (readFileSync(resultFile, "utf8") as Result) : undefined,
+      // The full token pushes what the agent committed, unless the commits hold a secret.
+      workspace: {
+        checkout,
+        serverUrl: required("GITHUB_SERVER_URL"),
+        token,
+        home: homedir(),
+        secrets: [token, ...endSecrets(process.env), ...toolSecrets(mcpConfig)],
+      },
+      tools: { journal: toolsJournal, failed: toolsFailed },
     })),
   );
   await gh.revokeToken();

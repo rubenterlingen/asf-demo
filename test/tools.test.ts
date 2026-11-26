@@ -83,7 +83,7 @@ test("a write mentions only people in the conversation: anyone else's @ goes", a
   ]);
 });
 
-test("triage hands off to a comment response: its reply then hands the input on, and nothing else goes", async () => {
+test("triage's reply hands the input on to a comment response, then it starts that and a review: nothing else goes", async () => {
   world.gh.addSubject(8, "pr", "agent/7");
   tools = await Tools.start(world, {
     task: "triage",
@@ -92,19 +92,21 @@ test("triage hands off to a comment response: its reply then hands the input on,
   });
 
   const task = await tools.call("set_labels", { add: ["agent:review"], remove: [] });
+  const replied = await tools.call("reply", { text: "I'll answer the open comments.", leaves_input: true });
+  const again = await tools.call("reply", { text: "I'll answer the open comments.", leaves_input: true });
   const elsewhere = await tools.call("hand_off", { task: "retro" });
   const handed = await tools.call("hand_off", { task: "comment-response" });
+  const review = await tools.call("hand_off", { task: "review" });
   const labels = await tools.call("set_labels", { add: ["bug"], remove: [] });
-  const replied = await tools.call("reply", { text: "I'll answer the open comments." });
-  const again = await tools.call("reply", { text: "I'll answer the open comments." });
 
   assert.match(task.text, /never changes a task label: agent:review/);
-  assert.match(elsewhere.text, /triage hands off only to plan, implement, review, comment-response/);
-  assert.equal(handed.isError, false, handed.text);
-  assert.match(labels.text, /After hand_off, only reply is allowed/);
   assert.equal(replied.isError, false, replied.text);
   assert.match(again.text, /already made this exact reply/);
-  assert.deepEqual(world.gh.subject(8).labels, ["agent:input-pending"]);
+  assert.match(elsewhere.text, /triage hands off only to plan, implement, review, comment-response/);
+  assert.equal(handed.isError, false, handed.text);
+  assert.equal(review.isError, false, review.text);
+  assert.match(labels.text, /After hand_off, only reply and hand_off are allowed/);
+  assert.deepEqual(world.gh.subject(8).labels, ["agent:input-pending", "agent:review"]);
   assert.match(world.gh.subject(8).comments.at(-1)?.body ?? "", /handoff task=triage -->$/);
 });
 
@@ -229,7 +231,7 @@ test("the run's writes outlive a restart of the server, as each of the agent's i
   const labels = await tools.call("set_labels", { add: ["bug"], remove: [] });
   const again = await tools.call("reply", { text: "I'll plan this ticket first." });
 
-  assert.match(labels.text, /After hand_off, only reply is allowed/);
+  assert.match(labels.text, /After hand_off, only reply and hand_off are allowed/);
   assert.match(again.text, /already made this exact reply/);
   assert.deepEqual(world.gh.subject(7).labels, ["agent:plan"]);
 });

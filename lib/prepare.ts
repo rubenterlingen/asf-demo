@@ -32,13 +32,6 @@ export type Preparation = (
   context: PrepareContext,
 ) => Promise<{ promptArgs: Record<string, string>; secrets: Record<string, string> }>;
 
-/** Triage's: the labels the ticket had as the run began, as `{{LABELS}}`. */
-const prepareTriage: Preparation = ({ view }) =>
-  Promise.resolve({
-    promptArgs: { LABELS: view.labels.length ? view.labels.map((l) => `\`${l}\``).join(", ") : "none" },
-    secrets: {},
-  });
-
 /**
  * Review's: every ticket the PR names, by each tracker's convention (lib/trackers.ts ticketsOfPr),
  * as its ticket tracker has it, each with its title and body, which holds its plan, as
@@ -66,7 +59,6 @@ const prepareReview: Preparation = async ({ gh, trackers, subject }) => {
 const PREPARATIONS: Partial<Record<TaskName, Preparation>> = {
   retro: prepareRetro,
   review: prepareReview,
-  triage: prepareTriage,
 };
 
 /** Runs the task's preparation, if it has one, once begin() has written the run's state. */

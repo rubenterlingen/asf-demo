@@ -1,6 +1,7 @@
 // How the agent's CLI starts the run's ASF tool server: Begin writes the server's scope and an MCP
 // config, which run.ts hands to Claude Code (`--mcp-config`) or Copilot CLI
 // (`--additional-mcp-config`). Both read the same stdio form.
+import { existsSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Permissions } from "../github.ts";
@@ -52,4 +53,21 @@ export async function writeToolServer({
     env: { ...jira, ASF_TOOLS_TOKEN: token, ASF_TOOLS_SECRETS: JSON.stringify(secrets) },
   };
   await writeFile(configFile, JSON.stringify({ mcpServers: { asf } }), { mode: 0o600 });
+}
+
+/**
+ * The secret values the MCP config at `configFile` gave the run's tool server, its own token among
+ * them, for End's scan of the push; none when there is no config.
+ */
+export function toolSecrets(configFile: string): string[] {
+  if (!existsSync(configFile)) return [];
+  // The agent could have changed the file: one End can't read leaves the token shapes to the scan.
+  try {
+    type Config = { mcpServers: { asf?: { env?: Record<string, string> } } };
+    const env = (JSON.parse(readFileSync(configFile, "utf8")) as Config).mcpServers.asf?.env ?? {};
+    const secrets = JSON.parse(env.ASF_TOOLS_SECRETS ?? "[]") as unknown;
+    return [env.ASF_TOOLS_TOKEN ?? "", ...(Array.isArray(secrets) ? secrets.map(String) : [])];
+  } catch {
+    return [];
+  }
 }

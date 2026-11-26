@@ -722,7 +722,7 @@ test("a retro that signals completion without its reply fails, files none of its
   const { end } = await job.all();
 
   assert.equal(end.code, 1);
-  assert.match(end.output, /retro wrote no reply in \.asf\/replies, which its prompt asks for/);
+  assert.match(end.output, /retro wrote no reply, which its prompt asks for/);
   assert.deepEqual(world.gh.replies(20), []);
   assert.equal(world.gh.subjects.size, 1, "no retro ticket filed");
   assert.deepEqual(

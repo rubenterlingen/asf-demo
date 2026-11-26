@@ -1,35 +1,5 @@
-// What the ASF tool set does to the text of a write before it goes out: the secret scan, the
-// mentions, and the sections of a body it may change. Local string work, no call.
-
-/** The shapes of the tokens a write must never hold: GitHub's, a fine-grained PAT, Anthropic's. */
-const TOKEN_SHAPE = /(github_pat_|ghs_|sk-ant-)[A-Za-z0-9_-]{10,}/;
-
-/** The shortest secret value the scan looks for: a shorter one would match ordinary words. */
-const MIN_SECRET = 5;
-
-/** Every string in a call's arguments, however deep. */
-export function strings(value: unknown): string[] {
-  if (typeof value === "string") return [value];
-  if (Array.isArray(value)) return value.flatMap(strings);
-  if (value && typeof value === "object") return Object.values(value).flatMap(strings);
-  return [];
-}
-
-/** What of a secret `text` holds, as a refusal names it without the secret; undefined when none. */
-export function findSecret(text: string, secrets: readonly string[]): string | undefined {
-  if (secrets.some((secret) => secret.length >= MIN_SECRET && text.includes(secret))) {
-    return "one of the run's secret values";
-  }
-  const prefix = TOKEN_SHAPE.exec(text)?.[1];
-  return prefix === undefined ? undefined : `a token (${prefix}…)`;
-}
-
-/** `text` with every secret value and token shape in it masked, for the run log. */
-export const masked = (text: string, secrets: readonly string[]): string =>
-  secrets
-    .filter((secret) => secret.length >= MIN_SECRET)
-    .reduce((out, secret) => out.replaceAll(secret, "***"), text)
-    .replace(new RegExp(TOKEN_SHAPE.source, "g"), "***");
+// What the ASF tool set does to the text of a write before it goes out: the mentions, and the
+// sections of a body it may change. Local string work, no call.
 
 /** Code, where a mention notifies no one and an `@` is code's own: a fence or an inline span. */
 const CODE = /(```[\s\S]*?(?:```|$)|`[^`\n]*`)/;

@@ -57,10 +57,9 @@ const { result, message } = await runTask({
     CHANGES: renderChanges(state.changes),
     ...(state.conversation === undefined ? {} : { CONVERSATION: state.conversation }),
     REPLY_TAG: runTag(run, state, replyMark(run.task)),
-    // Triage's own: the tag for a reply that hands the input on, and the tasks at work beside it.
+    // Triage's own: the tasks at work beside it.
     ...(handsOff(run.task)
       ? {
-          HANDOFF_TAG: runTag(run, state, "handoff"),
           RUNNING:
             state.running === undefined
               ? "Unknown."

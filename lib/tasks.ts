@@ -25,22 +25,23 @@ export type TaskInfo = {
   /** Triage: its reply can hand the input on to a comment response, which its end then starts. */
   handsOff?: true;
   /**
-   * The prompt asks the agent for a reply in its outbox: a run that signals completion without
-   * one hasn't done its work, and fails, so the cleanup's "I've finished …" never hides it.
-   * Implement's reply is optional, as End posts its PR line, and review posts its own review.
+   * The prompt asks the agent for a reply, through the ASF tools or in its outbox: a run that
+   * signals completion without one hasn't done its work, and fails, so the cleanup's "I've
+   * finished …" never hides it. Implement's reply is optional, as End posts its PR line, and
+   * review posts its own review.
    */
   mustReply?: true;
+  /**
+   * End posts the agent's outbox (lib/outbox.ts), for a task whose prompt still writes one; a task
+   * without it writes through the ASF tools alone, and End reads no outbox of its.
+   */
+  outbox?: true;
   /** A PR it writes needs the code review's result in `.asf/review.md`; without it the run fails. */
   mustReview?: true;
   /** Begin runs the target's `asf:setup` (lib/setup.ts) first, as the task may change code and run the repo's checks. */
   setup?: true;
   /**
-   * Triage: End posts its reply before its labels, as a label starts the next task. Every other
-   * task's reply ends its run, after its other changes.
-   */
-  repliesFirst?: true;
-  /**
-   * Triage: End makes its label changes only while none of these is on the subject, as one put on
+   * Triage: its `hand_off` starts no task while one of these is on the subject, as one put on
    * since the run began is a task that started meanwhile, and goes on.
    */
   labelsUnless?: readonly string[];
@@ -107,6 +108,7 @@ const READ_TOOLS = ["read_conversation", "find_tickets", "read_checks"] as const
 
 export const TASKS = {
   implement: {
+    outbox: true,
     setup: true,
     interruptible: false,
     conversation: true,
@@ -120,6 +122,7 @@ export const TASKS = {
     tools: [...READ_TOOLS, "open_pr", "reply", "update_working_comment"],
   },
   "comment-response": {
+    outbox: true,
     setup: true,
     interruptible: true,
     conversation: true,
@@ -136,17 +139,16 @@ export const TASKS = {
     interruptible: true,
     conversation: true,
     handsOff: true,
-    repliesFirst: true,
     labelsUnless: ["agent:plan", "agent:implement"],
     group: "respond",
     mustReply: true,
     work: "triaging this",
     working: "Thinking…",
-    gh: { pull_requests: "read" },
     tools: [...READ_TOOLS, "reply", "hand_off", "set_labels", "update_working_comment"],
     handsOffTo: ["plan", "implement", "review", "comment-response"],
   },
   plan: {
+    outbox: true,
     interruptible: true,
     conversation: true,
     group: "work",
@@ -158,6 +160,7 @@ export const TASKS = {
     handsOffTo: ["implement"],
   },
   review: {
+    outbox: true,
     interruptible: true,
     conversation: true,
     takesInput: false,
@@ -169,6 +172,7 @@ export const TASKS = {
     tools: [...READ_TOOLS, "submit_review"],
   },
   smoke: {
+    outbox: true,
     interruptible: false,
     group: "work",
     mustReply: true,
@@ -181,6 +185,7 @@ export const TASKS = {
   },
   // On a closed PR, where a reply starts nothing: agent:retro tries again.
   retro: {
+    outbox: true,
     setup: true,
     interruptible: false,
     takesInput: false,
@@ -215,7 +220,7 @@ export const showsConversation = (task: string): boolean => info(task).conversat
 /** Whether a task's reply can hand its input on to a comment response. */
 export const handsOff = (task: string): boolean => info(task).handsOff ?? false;
 
-/** The labels whose presence makes End skip a task's label changes; none for most tasks. */
+/** The labels whose presence makes a task's `hand_off` start nothing; none for most tasks. */
 export const labelsUnlessOf = (task: string): readonly string[] => info(task).labelsUnless ?? [];
 
 /** Whether a task's prompt asks for a reply in the outbox, without which its run fails. */
@@ -227,8 +232,8 @@ export const mustReview = (task: string): boolean => info(task).mustReview ?? fa
 /** Whether Begin runs the target's `asf:setup` for a task; a task the table doesn't know, it doesn't. */
 export const runsSetup = (task: string): boolean => info(task).setup ?? false;
 
-/** Whether End posts a task's replies before its other changes. */
-export const repliesFirst = (task: string): boolean => info(task).repliesFirst ?? false;
+/** Whether End posts a task's outbox; a task the table doesn't know has none. */
+export const postsOutbox = (task: string): boolean => info(task).outbox ?? false;
 
 /** The mark a successful run's replies carry: a task that takes no input answers none. */
 export const replyMark = (task: string): Mark | null => (takesInput(task) ? null : "answers-no-input");

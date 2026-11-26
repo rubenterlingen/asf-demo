@@ -21,8 +21,7 @@ inputs:
       A JSON object of extra {{KEY}} values for the prompt. REPO, NUMBER (a number or a Jira key), SUBJECT (#42, or POR-1), KIND, CHANGES (the
       human input no reply has handled yet, as a Markdown list) and REPLY_TAG (the hidden
       line with the run's id, attempt and start time that ends each of its replies) are always
-      on offer, and a prompt gets only the {{KEY}} values its template references. A ticket's run also gets PR_NAMING (how its PR names it, as its ticket tracker links them). Triage also gets HANDOFF_TAG (the same line for a reply that hands its input on
-      unhandled) and RUNNING (the tasks at work beside it, from Actions). Retro also gets
+      on offer, and a prompt gets only the {{KEY}} values its template references. A ticket's run also gets PR_NAMING (how its PR names it, as its ticket tracker links them). Triage also gets RUNNING (the tasks at work beside it, from Actions). Retro also gets
       INPUTS (the folder of what it looks back on, which begin collects), ASF_REPO, BRANCH
       (its retro PR's) and RETRO_BRANCH (that branch's prefix).
     default: "{}"

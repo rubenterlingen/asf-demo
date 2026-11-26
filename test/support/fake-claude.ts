@@ -50,7 +50,7 @@ export type Scenario = {
    * their answers to `out`, as JSON: the server starts as the CLI starts it, with the config's own
    * environment alone.
    */
-  tools?: { calls: { name: string; args?: Record<string, unknown> }[]; out: string };
+  tools?: { calls: { name: string; args?: Record<string, unknown> }[]; out?: string };
   /** Run `gh` from PATH with these arguments and stdin, and write its stdout, stderr and status to `out`, as JSON. */
   gh?: { args: string[]; stdin: string; out: string };
 };
@@ -134,7 +134,8 @@ async function callTools(calls: { name: string; args?: Record<string, unknown> }
 }
 
 if (scenario.tools) {
-  writeFileSync(scenario.tools.out, JSON.stringify(await callTools(scenario.tools.calls)));
+  const answers = await callTools(scenario.tools.calls);
+  if (scenario.tools.out) writeFileSync(scenario.tools.out, JSON.stringify(answers));
   say("Called the tools.");
 }
 

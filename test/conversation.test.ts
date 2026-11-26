@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { BOT_LOGIN } from "./support/fake-github.ts";
 import { Conversation, matchSnapshot } from "./support/conversation.ts";
+import { triaged } from "./support/tools.ts";
 import { World } from "./support/world.ts";
 
 let world: World;
@@ -69,9 +70,7 @@ test("triage on a ticket hands it to plan", async () => {
 
   await talk.label("ruben", "agent");
   await talk.settle({
-    triage: [
-      { reply: "I'll plan this ticket first: the page's colour is still open.", labels: ["agent:plan"] },
-    ],
+    triage: [triaged("I'll plan this ticket first: the page's colour is still open.", "plan")],
     plan: [{ reply: QUESTION }],
   });
 
@@ -85,12 +84,11 @@ test("triage on a PR hands a question to comment response and starts a review be
   await talk.label("ruben", "agent");
   await talk.settle({
     triage: [
-      {
-        reply:
-          "I'll answer the open comments: one asks why. I'll review this PR: no review covers its commits.",
-        handoff: true,
-        labels: ["agent:input-pending", "agent:review"],
-      },
+      triaged(
+        "I'll answer the open comments: one asks why. I'll review this PR: no review covers its commits.",
+        "comment-response",
+        "review",
+      ),
     ],
     review: [reviewed("1 Standards finding.", "**1 · Standards**: `data` says nothing; name it `pages`.")],
     "comment-response": [{ reply: "It keeps the parser apart from the client." }],
@@ -104,7 +102,7 @@ test("triage on a PR with nothing to do says so", async () => {
 
   await talk.label("ruben", "agent");
   await talk.settle({
-    triage: [{ reply: "There's nothing for me to do here: my last review covers the newest commit." }],
+    triage: [triaged("There's nothing for me to do here: my last review covers the newest commit.")],
   });
 
   matchSnapshot("triage-nothing", talk.timeline);

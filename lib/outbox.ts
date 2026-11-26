@@ -155,10 +155,8 @@ export type TrackerOf = { tracker: TicketTracker; repo: TargetRepo };
  * Posts the outbox on the run's subject. First it files the retro tickets, each with `agent` and
  * `retro`, in the target's default ticket tracker or in `factory`'s, and puts each one's reference
  * in place of its placeholders. Then the body, the label changes and the replies, as a reply ends
- * the run; with `repliesFirst`, the replies go before the rest. With a label of `labelsUnless` on
- * the subject by then, the label changes are left out. A reply in a review thread goes through the
- * git host, the rest through the subject's ticket tracker, and a label change on another ticket or
- * PR through that one's.
+ * the run. A reply in a review thread goes through the git host, the rest through the subject's
+ * ticket tracker, and a label change on another ticket or PR through that one's.
  */
 export async function postOutbox(
   outbox: Outbox,
@@ -167,16 +165,12 @@ export async function postOutbox(
     gh,
     subject,
     factory,
-    repliesFirst = false,
-    labelsUnless = [],
   }: {
     trackers: Trackers;
     gh: GitHub;
     subject: SubjectRef;
     /** The factory's own ticket tracker, for its retro tickets; connected only when there are any. */
     factory: () => Promise<TrackerOf>;
-    repliesFirst?: boolean;
-    labelsUnless?: readonly string[];
   },
 ): Promise<{ pr?: { title: string; body: string } }> {
   const ticket = subject;
@@ -206,27 +200,18 @@ export async function postOutbox(
       (placeholder, folder: string, n: string) => references.get(`${folder}/${n}`) ?? placeholder,
     );
 
-  const replies = async () => {
-    for (const { body: text, thread } of outbox.replies) {
-      const body = resolve(text);
-      if (thread === undefined) await tracker.comment(ticket, body);
-      else await commentsOn(tracker, gh, subject).create(body, thread);
-    }
-  };
-  if (repliesFirst) await replies();
   if (outbox.body !== undefined) await tracker.editBody(ticket, resolve(outbox.body));
-  const held =
-    outbox.labels.length > 0 &&
-    labelsUnless.length > 0 &&
-    (await tracker.read(ticket)).labels.find((label) => labelsUnless.includes(label));
-  if (held) console.log(`Left the labels as they are: ${held} is on, and its task goes on.`);
-  for (const { action, label, key } of held ? [] : outbox.labels) {
+  for (const { action, label, key } of outbox.labels) {
     const on = key === undefined ? ticket : { repo: subject.repo, key };
     const where = trackers.of(on);
     if (action === "add") await where.addLabel(on, label);
     else await where.removeLabel(on, label);
   }
-  if (!repliesFirst) await replies();
+  for (const { body: text, thread } of outbox.replies) {
+    const body = resolve(text);
+    if (thread === undefined) await tracker.comment(ticket, body);
+    else await commentsOn(tracker, gh, subject).create(body, thread);
+  }
   return outbox.pr ? { pr: { title: resolve(outbox.pr.title), body: resolve(outbox.pr.body) } } : {};
 }
 

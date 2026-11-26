@@ -15,8 +15,10 @@ import { handsOffToOf, labelOf, labelsUnlessOf, toolsOf } from "../tasks.ts";
 import type { SubjectView } from "../tracker.ts";
 import { namingTicket, prNaming, ticketsOfPr, type Trackers } from "../trackers.ts";
 import type { ToolAnswer, ToolDefinition, ToolServer } from "./mcp.ts";
+import { addToJournal, readJournal, type Done } from "./journal.ts";
 import type { ToolName, ToolScope } from "./scope.ts";
-import { findSecret, keepMentions, masked, strings, withSection } from "./text.ts";
+import { findSecret, masked, strings } from "../secrets.ts";
+import { keepMentions, withSection } from "./text.ts";
 
 export type ToolContext = {
   scope: ToolScope;
@@ -43,9 +45,6 @@ type Param = {
   enum?: readonly string[];
 };
 type Args = Record<string, unknown>;
-
-/** A write the run made, as its journal keeps it. */
-type Done = { tool: ToolName; args: Args; result: unknown };
 
 type Tool = {
   description: string;
@@ -216,17 +215,25 @@ const TOOLS: Record<ToolName, Tool> = {
         description: "A review thread's id, from read_conversation.",
         optional: true,
       },
+      leaves_input: {
+        type: "boolean",
+        description:
+          "Triage's: true when a comment response will answer the input, so this reply leaves it unanswered.",
+        optional: true,
+      },
     },
     write: true,
-    run: async (args, { scope, gh, trackers, subject, read, done }) => {
+    run: async (args, { scope, gh, trackers, subject, read }) => {
       const body = arg(args, "text").trim();
       if (!body) refuse("The reply is empty.");
       const thread = typeof args.thread === "number" ? args.thread : undefined;
       if (thread !== undefined && !(await read()).conversation.some((e) => e.thread?.id === thread)) {
         refuse(`There is no review thread ${String(thread)} on ${subject.key}.`);
       }
-      const handedOn = done.some((d) => d.tool === "hand_off" && d.args.task === "comment-response");
-      const tag = handedOn && scope.handoffTag ? scope.handoffTag : scope.replyTag;
+      let tag = scope.replyTag;
+      if (args.leaves_input === true) {
+        tag = scope.handoffTag ?? refuse(`${scope.task} hands no input on: its replies answer it.`);
+      }
       const id = await commentsOn(trackers.of(subject), gh, subject).create(`${body}\n\n${tag}`, thread);
       return { posted: id };
     },
@@ -256,7 +263,7 @@ const TOOLS: Record<ToolName, Tool> = {
 
   hand_off: {
     description:
-      "Hands the work on to the next task: takes this run's task label off and puts the next task's on, which starts it. On a PR, `on` names the ticket it closes that the task starts on. Plan hands off to implement only with `approval`: the url of the human input that approves the plan. After hand_off, only reply is allowed.",
+      "Hands the work on to the next task: takes this run's task label off and puts the next task's on, which starts it. On a PR, `on` names the ticket it closes that the task starts on. Plan hands off to implement only with `approval`: the url of the human input that approves the plan. After hand_off, only reply and hand_off are allowed.",
     params: {
       task: { type: "string", description: "The next task." },
       on: { type: "string", description: "A ticket the run's PR closes, by its key.", optional: true },
@@ -548,15 +555,6 @@ function fits(param: Param, value: unknown): boolean {
   return typeof value === param.type && (!param.enum || param.enum.includes(value as string));
 }
 
-/** The writes the run has made, from its journal. */
-function readJournal(file: string): Done[] {
-  if (!existsSync(file)) return [];
-  return readFileSync(file, "utf8")
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line) as Done);
-}
-
 const isTool = (name: string): name is ToolName => Object.hasOwn(TOOLS, name);
 
 /** The ASF tool server for one run: the task's own tools, under its rules. */
@@ -597,8 +595,9 @@ export function asfTools(context: ToolContext): ToolServer {
       let given = args;
       if (tool.write) {
         if (existsSync(scope.failFile)) refuse("This run has failed: it makes no more writes.");
-        if (done.some((d) => d.tool === "hand_off") && name !== "reply") {
-          refuse("After hand_off, only reply is allowed.");
+        // A hand-off starts the next task: this run's work is done, and only says so.
+        if (done.some((d) => d.tool === "hand_off") && name !== "reply" && name !== "hand_off") {
+          refuse("After hand_off, only reply and hand_off are allowed.");
         }
         const secret = strings(args)
           .map((s) => findSecret(s, context.secrets))
@@ -624,7 +623,7 @@ export function asfTools(context: ToolContext): ToolServer {
         read: () => tracker.read(subject),
         done,
       });
-      if (tool.write) appendFileSync(scope.journal, `${JSON.stringify({ tool: name, args, result })}\n`);
+      if (tool.write) addToJournal(scope.journal, { tool: name, args, result });
       outcome("ok");
       return { text: typeof result === "string" ? result : JSON.stringify(result) };
     } catch (error) {
