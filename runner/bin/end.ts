@@ -17,7 +17,10 @@ import { connectTrackers } from "../../lib/trackers.ts";
 import { redisFromEnv } from "../../lib/lock.ts";
 
 const run = readRun();
-const { checkout, stateFile, resultFile, logFile } = stepFiles();
+const { checkout, stateFile, resultFile, logFile, toolsFailed } = stepFiles();
+// A write the tool server refused for a secret fails the run, whatever the agent said after.
+const failedWrite = existsSync(toolsFailed) ? readFileSync(toolsFailed, "utf8").trim() : undefined;
+if (failedWrite) console.error(`The run failed: ${failedWrite}`);
 const errors: unknown[] = [];
 
 try {
@@ -43,7 +46,11 @@ try {
       routeRetryDelaysMs: routeRetryDelays(),
       appLogin: login,
       stateFile,
-      result: existsSync(resultFile) ? (readFileSync(resultFile, "utf8") as Result) : undefined,
+      result: failedWrite
+        ? "failed"
+        : existsSync(resultFile)
+          ? (readFileSync(resultFile, "utf8") as Result)
+          : undefined,
       // The full token pushes what the agent committed.
       workspace: { checkout, serverUrl: required("GITHUB_SERVER_URL"), token, home: homedir() },
     })),

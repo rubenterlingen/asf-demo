@@ -16,17 +16,25 @@ The App's repository permissions, on the target repo and on asf-demo:
 - Metadata: read: who may direct the factory, and who last pushed to a PR's branch.
 - Checks: read and Commit statuses: read, on the target repo: the CI results a retro reads.
 
-Begin and end work with the App's full token. A run's agent gets a token of its own, for `gh`
-and git alike, with only its task's permissions (`lib/tasks.ts`, `agentToken`), so it can't push:
+Begin and end work with the App's full token. A run's agent gets a git credential that only reads
+the target repo (Contents: read), so it can't push, and, for a task whose prompt still calls `gh`,
+a `GH_TOKEN` with only its task's permissions (`lib/tasks.ts`, `gh`):
 
-| Task | Agent token |
+| Task | `GH_TOKEN` |
 |---|---|
 | smoke | Metadata: read |
 | triage | Pull requests: read |
 | review | Pull requests: write, Contents: read |
-| plan | Contents: read |
 | implement, comment response | Contents, Pull requests: read |
-| retro | Contents, Pull requests: read |
+| plan, retro | none |
+
+Beside it, Begin starts the run's ASF tool set, `asf` (`lib/tools/`): an MCP server over stdio
+that Claude Code gets with `--mcp-config` and Copilot CLI with `--additional-mcp-config`, with
+Copilot's own built-in servers off (`--disable-builtin-mcps`). The target repo's own MCP servers
+still load; one it names `asf` loses to ASF's. The server gets a token of its own, with Issues and
+Pull requests write and the CI results read, never Contents write. Each task's tools are a row in
+`lib/tasks.ts` (`tools`); every call goes in the run log, and a write that holds one of the run's
+secrets or a token's shape is refused and fails the run.
 
 The agent reads nothing from the ticket tracker: Begin puts what it needs of it in the prompt (the
 conversation, triage's labels, the tickets a reviewed PR closes) or in the retro's inputs. The

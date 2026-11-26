@@ -64,8 +64,7 @@ test("a ticket run works on agent/<n>, and ends with the agent's reply", async (
   assert.deepEqual(world.gh.subject(7).labels, []);
   assert.match(job.uploadedLog() ?? "", /Agent signaled completion/);
   assert.equal(existsSync(join(job.home, ".claude/skills/grilling/SKILL.md")), true);
-  assert.match(job.exported, /^GH_TOKEN=ghs_2$/m, "the agent gets a token of its own");
-  assert.match(begin.output, /::add-mask::ghs_2/);
+  assert.doesNotMatch(job.exported, /GH_TOKEN/, "plan's agent gets no gh token");
   assert.match(
     readFileSync(join(job.home, ".claude/CLAUDE.md"), "utf8"),
     /What you need of them is in your prompt; what you write on them goes in your outbox\./,
@@ -2130,16 +2129,16 @@ test("every prompt that shows the conversation has its placeholder, and retro an
   }
 });
 
-test("each task's agent gets a token with only its own permissions, for gh and for git alike", async () => {
+test("each task's agent reads the repo with git, and gets a gh token only while its prompt calls gh", async () => {
   factoryPr();
-  const rows: Record<string, Record<string, string>> = {
+  const rows: Record<string, Record<string, string> | undefined> = {
     smoke: { metadata: "read" },
     triage: { pull_requests: "read" },
     review: { pull_requests: "write", contents: "read" },
-    plan: { contents: "read" },
+    plan: undefined,
     implement: { contents: "read", pull_requests: "read" },
     "comment-response": { contents: "read", pull_requests: "read" },
-    retro: { contents: "read", pull_requests: "read" },
+    retro: undefined,
   };
 
   for (const [task, permissions] of Object.entries(rows)) {
@@ -2147,11 +2146,83 @@ test("each task's agent gets a token with only its own permissions, for gh and f
     const begin = await job.begin();
 
     assert.equal(begin.code, 0, begin.output);
-    const token = /^GH_TOKEN=(.+)$/m.exec(job.exported)?.[1] ?? "";
-    assert.deepEqual(world.gh.tokenPermissions.get(token), permissions, task);
+    const token = /^GH_TOKEN=(.+)$/m.exec(job.exported)?.[1];
+    assert.deepEqual(token && world.gh.tokenPermissions.get(token), permissions, task);
     const header = /extraheader = AUTHORIZATION: basic (\S+)/.exec(
       readFileSync(join(job.home, ".gitconfig"), "utf8"),
     )?.[1];
-    assert.equal(Buffer.from(header ?? "", "base64").toString(), `x-access-token:${token}`, task);
+    const git = /^x-access-token:(.+)$/.exec(Buffer.from(header ?? "", "base64").toString())?.[1] ?? "";
+    assert.deepEqual(world.gh.tokenPermissions.get(git), { contents: "read" }, task);
+    assert.match(begin.output, new RegExp(`::add-mask::${literal(git)}`), task);
   }
+});
+
+test("the agent writes through the run's asf tools, on Claude Code and on Copilot, whose server holds a token that can't push", async () => {
+  for (const [agent, number] of [
+    ["claude", 7],
+    ["copilot", 9],
+  ] as const) {
+    world.gh.addSubject(number, "ticket");
+    const out = join(world.dir, `tools-${agent}.json`);
+    const args = join(world.dir, `args-${agent}.txt`);
+    const job = world.job({
+      number,
+      agent,
+      claude: {
+        argsLog: args,
+        tools: { calls: [{ name: "reply", args: { text: "This one's already in place." } }], out },
+      },
+    });
+
+    const { begin, run, end } = await job.all();
+
+    assert.equal(begin.code, 0, begin.output);
+    assert.equal(run.code, 0, run.output);
+    assert.equal(end.code, 0, end.output);
+    assert.deepEqual(world.gh.replies(number), ["This one's already in place."], agent);
+    assert.equal(
+      readTag(world.gh.subject(number).comments.at(-1)?.body ?? "").kind,
+      "reply",
+      "with the run's tag",
+    );
+    const config = JSON.parse(readFileSync(join(job.runner, "temp/asf-mcp.json"), "utf8")) as {
+      mcpServers: { asf: { env: Record<string, string> } };
+    };
+    assert.deepEqual(
+      world.gh.tokenPermissions.get(config.mcpServers.asf.env.ASF_TOOLS_TOKEN ?? ""),
+      { issues: "write", pull_requests: "write", checks: "read", statuses: "read" },
+      "Issues and Pull requests, never Contents: write",
+    );
+    assert.match(job.uploadedLog() ?? "", /asf reply ok/, "the call is in the run log");
+    const flags = readFileSync(args, "utf8");
+    if (agent === "copilot") {
+      assert.match(
+        flags,
+        new RegExp(`--additional-mcp-config @${literal(join(job.runner, "temp/asf-mcp.json"))}`),
+      );
+      assert.match(flags, /--disable-builtin-mcps/, "Copilot's own GitHub server, with its login, stays off");
+    } else {
+      assert.match(flags, new RegExp(`--mcp-config ${literal(join(job.runner, "temp/asf-mcp.json"))}`));
+    }
+    assert.doesNotMatch(flags, /--strict-mcp-config/, "the target repo's own servers still load");
+  }
+});
+
+test("a write that holds a secret fails the run: nothing of it is posted, and the run tries again", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  world.gh.comment(7, "ruben", "Please add a page.");
+  const out = join(world.dir, "tools.json");
+  const job = world.job({
+    number: 7,
+    claude: {
+      tools: { calls: [{ name: "reply", args: { text: "Here: ghs_0123456789abcdefghij" } }], out },
+    },
+  });
+
+  const { end } = await job.all();
+
+  assert.match(readFileSync(out, "utf8"), /I refused it, and this run has failed/);
+  assert.match(end.output, /reply held a token \(ghs_…\)/);
+  assert.deepEqual(world.gh.replies(7), []);
+  assert.deepEqual(routed(), ["implement try 2"]);
 });

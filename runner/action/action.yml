@@ -4,9 +4,10 @@ description: >
   at the workspace root first, and grants `actions: write`: the cleanup routes the run's
   input-pending and retry, which starts and cancels runs.
   All logic lives in runner/bin/begin.ts, runner/run.ts and runner/bin/end.ts; this file only wires them up.
-  runner/bin/begin.ts exports GH_TOKEN for the agent, an installation token with only its task's
-  permissions (lib/tasks.ts), which can't push: the cleanup pushes the run's branch. For a retro
-  it also exports ASF_TICKETS_TOKEN, which can only write asf-demo's issues: its retro tickets.
+  runner/bin/begin.ts gives the agent a git credential that only reads the target repo, and, for a
+  task whose prompt still calls gh, GH_TOKEN with only its task's permissions (lib/tasks.ts): the
+  cleanup pushes the run's branch. It also writes the MCP config that starts the run's ASF tool
+  server (lib/tools/), with a token of the server's own.
 
 inputs:
   task:

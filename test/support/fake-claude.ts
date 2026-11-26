@@ -1,10 +1,11 @@
 // Stands in for the `claude` or `copilot` CLI that Sandcastle starts (FAKE_AGENT says which). It
 // prints that CLI's JSON lines and acts out the scenario in FAKE_CLAUDE (JSON, see Scenario), in
 // the directory it runs in.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, relative, resolve } from "node:path";
+import { createInterface } from "node:readline";
 
 export type Scenario = {
   /** Commit this file on the current branch, as the agent does: the run's end pushes it. */
@@ -44,6 +45,12 @@ export type Scenario = {
    * --allow-all-paths is denied a file outside the directory it runs in, as non-interactive Copilot is.
    */
   read?: { file: string; out: string };
+  /**
+   * Call these ASF tools, in order, through the `asf` server the CLI's MCP config names, and write
+   * their answers to `out`, as JSON: the server starts as the CLI starts it, with the config's own
+   * environment alone.
+   */
+  tools?: { calls: { name: string; args?: Record<string, unknown> }[]; out: string };
   /** Run `gh` from PATH with these arguments and stdin, and write its stdout, stderr and status to `out`, as JSON. */
   gh?: { args: string[]; stdin: string; out: string };
 };
@@ -86,6 +93,49 @@ if (scenario.gh) {
   const { stdout, stderr, status } = spawnSync("gh", args, { input: stdin, encoding: "utf8" });
   writeFileSync(out, JSON.stringify({ stdout, stderr, status }));
   say("Ran gh.");
+}
+
+/** The MCP config the CLI was started with: Claude Code's `--mcp-config`, Copilot's `--additional-mcp-config @`. */
+function mcpConfig(): string {
+  const argv = process.argv;
+  const at = argv.indexOf(copilot ? "--additional-mcp-config" : "--mcp-config");
+  const file = at === -1 ? undefined : argv[at + 1]?.replace(/^@/, "");
+  if (!file) throw new Error("No MCP config.");
+  return file;
+}
+
+/** Starts the config's `asf` server and calls each tool, as the CLI does over stdio. */
+async function callTools(calls: { name: string; args?: Record<string, unknown> }[]): Promise<unknown[]> {
+  type Server = { command: string; args: string[]; env: Record<string, string> };
+  const config = JSON.parse(readFileSync(mcpConfig(), "utf8")) as { mcpServers: Record<string, Server> };
+  const server = config.mcpServers.asf;
+  if (!server) throw new Error("No asf server in the MCP config.");
+  const child = spawn(server.command, server.args, {
+    env: { ...server.env, NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  const answers = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  let id = 0;
+  const request = async (method: string, params: unknown) => {
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params })}\n`);
+    const line = (await answers.next()).value as string;
+    return (JSON.parse(line) as { result: unknown }).result;
+  };
+  await request("initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "fake" },
+  });
+  const results = [];
+  for (const { name, args = {} } of calls)
+    results.push(await request("tools/call", { name, arguments: args }));
+  child.stdin.end();
+  return results;
+}
+
+if (scenario.tools) {
+  writeFileSync(scenario.tools.out, JSON.stringify(await callTools(scenario.tools.calls)));
+  say("Called the tools.");
 }
 
 if (scenario.commit) {

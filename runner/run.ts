@@ -10,7 +10,7 @@ import { prNamingText } from "../lib/trackers.ts";
 import { handsOff, replyMark } from "../lib/tasks.ts";
 
 const run = readRun();
-const { checkout, logFile, resultFile, stateFile } = stepFiles();
+const { checkout, logFile, resultFile, stateFile, mcpConfig } = stepFiles();
 const state = await readState(stateFile);
 if (!state) throw new Error("No state from begin: run runner/bin/begin.ts first.");
 
@@ -77,6 +77,7 @@ const { result, message } = await runTask({
   maxIterations: Number(required("ASF_MAX_ITERATIONS")),
   checkout,
   logFile,
+  mcpConfig,
   signal: controller.signal,
 });
 

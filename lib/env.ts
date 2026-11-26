@@ -92,6 +92,12 @@ export function stepFiles() {
     /** What a task's preparation collects for its agent (lib/prepare.ts). */
     inputs: join(temp, "inputs"),
     logFile: join(required("GITHUB_WORKSPACE"), ".sandcastle/logs/run.log"),
+    /** The agent's MCP config, with the run's ASF tool server (lib/tools/config.ts). */
+    mcpConfig: join(temp, "asf-mcp.json"),
+    /** What the tool server knows of the run, its journal of writes, and the mark of a failed write. */
+    toolsScope: join(temp, "asf-tools.json"),
+    toolsJournal: join(temp, "asf-tools-journal.jsonl"),
+    toolsFailed: join(temp, "asf-tools-failed"),
   };
 }
 
@@ -132,6 +138,11 @@ export async function connectFactoryTracker(repo: string, permissions: Permissio
 export async function exportSecret(name: string, value: string): Promise<void> {
   const file = process.env.GITHUB_ENV;
   if (!file) return;
-  console.log(`::add-mask::${value}`);
+  mask(value);
   await appendFile(file, `${name}=${value}\n`);
 }
+
+/** Masks a secret in the job's logs. */
+export const mask = (value: string): void => {
+  console.log(`::add-mask::${value}`);
+};

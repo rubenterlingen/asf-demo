@@ -23,7 +23,7 @@ Any file written for an agent to read: instructions, rules, skills, prompts, cus
 _Avoid_: prompt file, agent docs
 
 **Agent token**:
-The token a run's agent works with on the target repo: only its task's permissions, never a push. The agent commits; the run's end pushes the run's own branch.
+The tokens a run's agent works with on the target repo: a git credential that only reads it, and, for a task whose prompt still calls `gh`, one for `gh` with only its task's permissions; never a push. The agent commits; the run's end pushes the run's own branch.
 _Avoid_: GH token, installation token (that is the App's full token, which only a run's begin and end hold)
 
 **Subject**:

@@ -76,11 +76,13 @@ export type TaskInfo = {
    */
   chainGuard?: false;
   /**
-   * The agent's token, for its `gh` calls and its git credential: only these permissions on the
-   * target repo. Begin and End keep the App's full token: End pushes the run's branch, and posts
-   * the agent's outbox (lib/outbox.ts), so the agent's writes to the ticket or PR need none.
+   * The token the agent's `gh` gets as GH_TOKEN, for a task whose prompt still calls `gh`: only
+   * these permissions on the target repo. A task without it talks to the outside world through
+   * the ASF tools alone. Whatever the task, the agent's git credential only reads the repo, and
+   * Begin and End keep the App's full token: End pushes the run's branch, and posts the agent's
+   * outbox (lib/outbox.ts).
    */
-  agentToken: Permissions;
+  gh?: Permissions;
   /**
    * End opens the run's PR from the agent's `.asf/pr.md`, or edits the open one's body, once it
    * has pushed new commits; with `reply`, it then posts the run's reply naming the PR.
@@ -97,7 +99,7 @@ export type TaskInfo = {
   handsOffTo?: readonly string[];
 };
 
-/** The agent's token for a task that reads the repo's files and PRs: End posts and pushes for it, and the prompt holds what it needs of the ticket tracker. */
+/** The `gh` token for a task that reads the repo's files and PRs: End posts and pushes for it, and the prompt holds what it needs of the ticket tracker. */
 const READS: Permissions = { contents: "read", pull_requests: "read" };
 
 /** The reads every task's agent gets, beside its writes. */
@@ -111,7 +113,7 @@ export const TASKS = {
     group: "work",
     work: "implementing this",
     working: "Building…",
-    agentToken: READS,
+    gh: READS,
     pr: { reply: true },
     mustReview: true,
     label: "agent:implement",
@@ -125,7 +127,7 @@ export const TASKS = {
     mustReply: true,
     work: "answering you",
     working: "Thinking…",
-    agentToken: READS,
+    gh: READS,
     label: INPUT_PENDING,
     tools: [...READ_TOOLS, "reply", "write_plan", "hand_off", "file_ticket"],
     handsOffTo: ["plan", "implement", "review"],
@@ -140,7 +142,7 @@ export const TASKS = {
     mustReply: true,
     work: "triaging this",
     working: "Thinking…",
-    agentToken: { pull_requests: "read" },
+    gh: { pull_requests: "read" },
     tools: [...READ_TOOLS, "reply", "hand_off", "set_labels", "update_working_comment"],
     handsOffTo: ["plan", "implement", "review", "comment-response"],
   },
@@ -151,7 +153,6 @@ export const TASKS = {
     mustReply: true,
     work: "planning this",
     working: "Thinking…",
-    agentToken: { contents: "read" },
     label: "agent:plan",
     tools: [...READ_TOOLS, "reply", "write_plan", "hand_off", "set_labels", "file_ticket", "link_ticket"],
     handsOffTo: ["implement"],
@@ -163,7 +164,7 @@ export const TASKS = {
     group: "review",
     work: "reviewing this",
     working: "Reviewing…",
-    agentToken: { pull_requests: "write", contents: "read" },
+    gh: { pull_requests: "write", contents: "read" },
     label: "agent:review",
     tools: [...READ_TOOLS, "submit_review"],
   },
@@ -174,7 +175,7 @@ export const TASKS = {
     work: "the smoke test",
     working: "Thinking…",
     chainGuard: false,
-    agentToken: { metadata: "read" },
+    gh: { metadata: "read" },
     label: "agent:smoke",
     tools: ["find_tickets", "reply"],
   },
@@ -189,7 +190,6 @@ export const TASKS = {
     working: "Thinking…",
     tryAgain: "Add `agent:retro` to try again.",
     afterClose: { branchPrefix: RETRO_BRANCH, gate: retroGate },
-    agentToken: READS,
     pr: { reply: false },
     label: RETRO,
     tools: [...READ_TOOLS, "file_retro_ticket", "open_pr", "reply", "read_run_log"],
@@ -250,8 +250,8 @@ export const ownerOfBranch = (branch: string | undefined): TaskName | undefined 
     return prefix !== undefined && branch?.startsWith(prefix) === true;
   });
 
-/** The agent's token's permissions; a task the table doesn't know gets only to read the repo's metadata. */
-export const agentTokenOf = (task: string): Permissions => info(task).agentToken ?? { metadata: "read" };
+/** The permissions of the agent's `gh` token; none for a task without `gh`, or one the table doesn't know. */
+export const ghPermissionsOf = (task: string): Permissions | undefined => info(task).gh;
 
 /** How End delivers a task's PR, for a task whose commits go in one. */
 export const prOf = (task: string): TaskInfo["pr"] => info(task).pr;
