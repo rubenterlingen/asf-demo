@@ -75,3 +75,8 @@ What's in flight or waiting, as of 2026-11-23 10:00 UTC. History up to today: [o
 - Step 6 done (ca66ed3, pushed): implement on tools; read_conversation returns the branch's open PR; open_pr requires `review` (logged only, as on main); .asf/review.md gone, .asf/pr.md stays for retro. Q127 (reply more:true) open. Step 7 (review) briefed.
 - Step 7 done (2317425, pushed): review on tools; COMMENT + 422 fallback in code; posts on the run-start head (scope). Step 8 (retro + Q120 asf-demo Issues:write token for retro only) briefed.
 - Step 8 done (5cbdc40, pushed): retro on tools; asf-demo Issues:write token for retro only, wrapped file-only. Tickets filed live (a failed retro keeps them; retry adds). Factory duplicate proposals dropped (on is target-only). Q129 open: Begin still reads asf-demo's open retro tickets (pre-existing on main). Step 9 (smoke, delete outbox, retry list, glossary, ADR 0002, whole-branch review) briefed.
+
+## 2026-11-26 daily check
+- asf-demo last 24 h: all completed runs green (POR-3 triage, comment-response, plan; smoke #44; canary; CI). No failed or cancelled runs.
+- Waiting on Ruben: portfolio PR #97 and portfolio #87 (needs-human), both unchanged since 2026-11-20/22.
+- #79 step 9 done (69e783d smoke + outbox/GH_TOKEN gone, b7cc136 retry carries earlier writes, 0661bfc glossary/ADRs, 72c8d7e branch-review fixes); pushed, 336 tests. Follow-ups to file: retry journal seeding from an older chain, gh logging wrapper still on PATH, native parent links for file_ticket, Q129. PR waits on the live test (Q125).
