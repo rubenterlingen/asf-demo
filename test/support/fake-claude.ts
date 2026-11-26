@@ -13,9 +13,9 @@ export type Scenario = {
   commit?: { file: string; content: string };
   /** Commit this file on another branch, from the current one, then go back to it. */
   strayCommit?: { branch: string; file: string };
-  /** Write this as `.asf/pr.md`, the PR's title and body. */
+  /** The PR's title and body, as its first line and the rest: staged with open_pr, or in `.asf/pr.md` for an outbox task. */
   pr?: string;
-  /** Write this as `.asf/review.md`, the code review's result; with a PR, "No findings." unless null. */
+  /** The code review's result, which open_pr takes; with a PR, "No findings." unless null. */
   codeReview?: string | null;
   /** Emit the completion signal (default true). */
   complete?: boolean;
@@ -154,16 +154,18 @@ if (scenario.strayCommit) {
   say(`Committed ${file} on ${branch}.`);
 }
 
-if (scenario.pr !== undefined) {
+const codeReview =
+  scenario.codeReview === undefined && scenario.pr !== undefined ? "No findings." : scenario.codeReview;
+// A task whose prompt writes through the asf tools stages its PR with open_pr; the others write .asf/pr.md.
+if (scenario.pr !== undefined && !postsOutbox(process.env.ASF_TASK ?? "")) {
+  const [title = "", ...rest] = scenario.pr.split("\n");
+  const review = typeof codeReview === "string" ? { review: codeReview } : {};
+  await callTools([{ name: "open_pr", args: { title, body: rest.join("\n").trim(), ...review } }]);
+  say("Staged the PR.");
+} else if (scenario.pr !== undefined) {
   mkdirSync(".asf", { recursive: true });
   writeFileSync(".asf/pr.md", scenario.pr);
   say("Wrote the PR.");
-}
-const codeReview =
-  scenario.codeReview === undefined && scenario.pr !== undefined ? "No findings." : scenario.codeReview;
-if (typeof codeReview === "string") {
-  mkdirSync(".asf", { recursive: true });
-  writeFileSync(".asf/review.md", codeReview);
 }
 
 /** Writes `content` to `path` in the outbox, `.asf/`. */

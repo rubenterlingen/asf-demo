@@ -36,7 +36,7 @@ export type TaskInfo = {
    * without it writes through the ASF tools alone, and End reads no outbox of its.
    */
   outbox?: true;
-  /** A PR it writes needs the code review's result in `.asf/review.md`; without it the run fails. */
+  /** Its open_pr needs the code review's result: a PR without it is refused, and the run fails. */
   mustReview?: true;
   /** Begin runs the target's `asf:setup` (lib/setup.ts) first, as the task may change code and run the repo's checks. */
   setup?: true;
@@ -100,22 +100,17 @@ export type TaskInfo = {
   handsOffTo?: readonly string[];
 };
 
-/** The `gh` token for a task that reads the repo's files and PRs: End posts and pushes for it, and the prompt holds what it needs of the ticket tracker. */
-const READS: Permissions = { contents: "read", pull_requests: "read" };
-
 /** The reads every task's agent gets, beside its writes. */
 const READ_TOOLS = ["read_conversation", "find_tickets", "read_checks"] as const;
 
 export const TASKS = {
   implement: {
-    outbox: true,
     setup: true,
     interruptible: false,
     conversation: true,
     group: "work",
     work: "implementing this",
     working: "Building…",
-    gh: READS,
     pr: { reply: true },
     mustReview: true,
     label: "agent:implement",
@@ -223,7 +218,7 @@ export const labelsUnlessOf = (task: string): readonly string[] => info(task).la
 /** Whether a task's prompt asks for a reply in the outbox, without which its run fails. */
 export const mustReply = (task: string): boolean => info(task).mustReply ?? false;
 
-/** Whether a PR the task writes needs the code review's result in the outbox. */
+/** Whether the task's open_pr needs the code review's result. */
 export const mustReview = (task: string): boolean => info(task).mustReview ?? false;
 
 /** Whether Begin runs the target's `asf:setup` for a task; a task the table doesn't know, it doesn't. */

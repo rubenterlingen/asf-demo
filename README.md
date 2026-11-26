@@ -24,8 +24,7 @@ a `GH_TOKEN` with only its task's permissions (`lib/tasks.ts`, `gh`):
 |---|---|
 | smoke | Metadata: read |
 | review | Pull requests: write, Contents: read |
-| implement | Contents, Pull requests: read |
-| triage, plan, comment response, retro | none |
+| triage, plan, comment response, implement, retro | none |
 
 Beside it, Begin starts the run's ASF tool set, `asf` (`lib/tools/`): an MCP server over stdio
 that Claude Code gets with `--mcp-config` and Copilot CLI with `--additional-mcp-config`, with
@@ -35,7 +34,7 @@ Pull requests write and the CI results read, never Contents write. Each task's t
 `lib/tasks.ts` (`tools`); every call goes in the run log, and a write that holds one of the run's
 secrets or a token's shape is refused and fails the run: the end then posts none of the run's
 outbox. The end also scans the commits it would push the same way, and a hit refuses the push and
-fails the run. Triage, plan and comment response talk to the ticket or PR through these tools alone; the other tasks still
+fails the run. Triage, plan, comment response and implement talk to the ticket or PR through these tools alone; the other tasks still
 write to their outbox (`outbox` in `lib/tasks.ts`).
 
 For a target repo with a Jira ticket tracker, the server also holds Jira's token, until the
@@ -56,11 +55,12 @@ review is the agent's only own write. Why:
 [`docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md`](docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md).
 
 The agent commits; the run's end pushes the run's branch alone, when it has new commits, after a
-run that succeeded. For implement and a retro, the agent writes the PR's title and body to
-`.asf/pr.md`, and the end opens the PR with `agent` and `agent:review`, or puts the body on the
+run that succeeded. Implement stages the PR's title and body with `open_pr`, and a retro writes
+them to `.asf/pr.md`; the end opens the PR with `agent` and `agent:review`, or puts the body on the
 open one; for implement, it then replies "I opened #N." or "I updated #N." (on a Jira ticket, a
-link to the PR). Implement also writes its code review's result to `.asf/review.md` (`mustReview`
-in `lib/tasks.ts`): a PR without it fails the run, and the result goes in the run's log. Why:
+link to the PR). Implement's `open_pr` takes its code review's result (`mustReview` in
+`lib/tasks.ts`): a PR without it is refused, so the run fails, and the result goes in the run's
+log. Why:
 [`docs/adr/0001-the-agent-gets-a-narrow-token.md`](docs/adr/0001-the-agent-gets-a-narrow-token.md).
 
 In asf-demo, Issues: write also files the retro tickets: a retro's begin reads the open ones with

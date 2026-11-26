@@ -42,7 +42,7 @@ import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
 import { postOutbox, readOutbox, type TrackerOf } from "./outbox.ts";
 import type { SubjectView, TicketTracker } from "./tracker.ts";
 import { namingTicket, trackerConfigOf, type Trackers } from "./trackers.ts";
-import { readJournal } from "./tools/journal.ts";
+import { readJournal, stagedPr } from "./tools/journal.ts";
 import { pushBranch, type Push } from "./workspace.ts";
 import {
   afterCloseOf,
@@ -50,7 +50,6 @@ import {
   handsOff,
   isTask,
   mustReply,
-  mustReview,
   prOf,
   postsOutbox,
   showsConversation,
@@ -232,7 +231,7 @@ async function deliver(
     if (file) await gh.editPullBody({ repo, number: open.number }, file.body);
     reply = `I updated ${prReference(run, options, open.number)}.`;
   } else {
-    if (!file) throw new Error(`${run.task} pushed ${state.branch}, but left no .asf/pr.md for its PR.`);
+    if (!file) throw new Error(`${run.task} pushed ${state.branch}, but left no PR for it.`);
     const head = state.branch;
     // A ticket's PR names it as its tracker links them: a Jira ticket's key starts the title.
     const pull = state.kind === "ticket" ? namingTicket(file, run.subject) : file;
@@ -293,11 +292,6 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
     if (result === "success" && mustReply(run.task) && !replied) {
       throw new Error(`${run.task} wrote no reply, which its prompt asks for.`);
     }
-    // A PR whose code review left no result is work nobody checked: the review task finds it later.
-    if (result === "success" && mustReview(run.task) && outbox.pr && !outbox.review) {
-      throw new Error(`${run.task} wrote no code review in .asf/review.md, which its prompt asks for.`);
-    }
-    if (outbox.review) console.log(`The code review before the PR:\n${outbox.review}`);
     return postOutbox(outbox, {
       trackers,
       subject: run.subject,
@@ -307,7 +301,7 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   if (!posted && result === "success") result = "failed";
   if (result === "success") {
     const delivered = await attempt(async () => {
-      await deliver(run, state, options, posted?.pr);
+      await deliver(run, state, options, posted?.pr ?? stagedPr(options.tools.journal));
       return true;
     }, false);
     if (!delivered) result = "failed";
