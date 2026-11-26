@@ -3,7 +3,7 @@
 Grilled with Ruben on 2026-11-24. Written into asf-demo #79's body (2026-11-24); glossary terms go in #79's PR.
 
 ## Order
-#103 (review checks a suggested fix holds) → #79 (tool set) → #80 (orchestrator). The orchestrator and the sandbox (#74) arrive together: the orchestrator never runs target code, so any commit is a worker's, in a sandbox.
+#79 (tool set, one PR) → #80 (orchestrator) → #111 (local runner, Azure). #103 and the test trim are merged (2026-11-24/26). The orchestrator and the sandbox (#74) arrive together: the orchestrator never runs target code, so any commit is a worker's, in a sandbox.
 
 ## Tools (MCP server `asf`, stdio on Actions now, HTTP on the host later)
 Live: a tool acts when called, the outbox and End's posting go (simplicity rule). Push stays at hand-back: "the agent commits, whoever ran it pushes": End on Actions, the host at a worker's hand-back.
@@ -28,3 +28,10 @@ Live: a tool acts when called, the outbox and End's posting go (simplicity rule)
 - Settled: design + ADR now, build after the demo; comment response is the first slice, then plan, then workers.
 - Open (Ruben's answers pending): Q4 Agent SDK session per subject with resume (`sessionStore` Postgres adapter); Q5 Postgres replaces Redis + Actions runs list; Q6 Fly Machine + Fly Managed Postgres (EU); Q7 workers in Vercel Sandbox; Q8 brokered secrets, workers started by `hand_off`. Research: [research-orchestrator-hosting](research-orchestrator-hosting.md).
 - Agents: everything stays on Copilot + Sonnet (Ruben, 2026-11-24: no per-task Opus).
+
+## 2026-11-26 additions (Q112–Q116)
+- `read_conversation` built now for the orchestrator; the conversation also stays in the prompt.
+- New tool `link_ticket(key, why)` for plan (why required).
+- One PR, task by task in commits, live test per task.
+- Folded in: #105 (comment response runs the repo's checks before committing; #107 closed as its duplicate), #106 (comment response updates the ticket via write_plan after a human's answer).
+- #111 waits until after #80 (supersedes Q53).
