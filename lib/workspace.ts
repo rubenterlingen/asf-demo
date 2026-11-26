@@ -85,8 +85,7 @@ export async function prepare(workspace: Workspace): Promise<{ branch: string }>
   const url = cloneUrl(workspace.serverUrl, workspace.subject);
   // Blobless rather than shallow: the agent needs history, as implement's review against origin/main does.
   await git(workspace.home, "clone", "-q", "--filter=blob:none", url, workspace.checkout);
-  // .asf/ is the agent's outbox (lib/outbox.ts): never a commit's.
-  await appendFile(join(workspace.checkout, ".git/info/exclude"), ".sandcastle/\n.asf/\n");
+  await appendFile(join(workspace.checkout, ".git/info/exclude"), ".sandcastle/\n");
 
   const branch = branchFor(workspace);
   const remote = await git(workspace.checkout, "ls-remote", "--heads", "origin", branch);
@@ -94,9 +93,9 @@ export async function prepare(workspace: Workspace): Promise<{ branch: string }>
 
   // The same skills and instructions where each agent looks: Claude Code, then Copilot CLI.
   const skills = join(workspace.asfRoot, ".agents/skills");
-  const instructions = (await readFile(join(workspace.asfRoot, "runner/action/agent-skills.md"), "utf8"))
-    .replaceAll("{{ASF}}", workspace.asfRoot)
-    .replaceAll("{{OUTBOX}}", join(workspace.checkout, ".asf"));
+  const instructions = (
+    await readFile(join(workspace.asfRoot, "runner/action/agent-skills.md"), "utf8")
+  ).replaceAll("{{ASF}}", workspace.asfRoot);
   for (const [dir, file] of [
     [".claude", "CLAUDE.md"],
     [".copilot", "copilot-instructions.md"],

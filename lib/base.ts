@@ -1,4 +1,4 @@
-// The base around every run: the labels, the working comment, the agent's outbox, the push, the
+// The base around every run: the labels, the working comment, the push, the
 // closing reply, the retry and pending input. begin() runs before the agent, end() after it.
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
@@ -39,7 +39,6 @@ import {
   type RunAtWork,
 } from "./runs.ts";
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
-import { postOutbox, readOutbox } from "./outbox.ts";
 import type { SubjectView, TicketTracker } from "./tracker.ts";
 import { namingTicket, trackerConfigOf, type Trackers } from "./trackers.ts";
 import { readJournal, stagedPr } from "./tools/journal.ts";
@@ -51,7 +50,6 @@ import {
   isTask,
   mustReply,
   prOf,
-  postsOutbox,
   showsConversation,
   replyMark,
   takesInput,
@@ -192,7 +190,7 @@ export type EndOptions = {
   workspace: Omit<Push, "subject" | "branch">;
   /**
    * The run's ASF tool server's journal of writes (lib/tools/), and the file it writes when it
-   * refused a write for a secret: the run has failed then, and none of its outbox is posted.
+   * refused a write for a secret: the run has failed then.
    */
   tools: { journal: string; failed: string };
 };
@@ -275,23 +273,16 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
     console.error(`The run failed: ${refused}`);
     result = "failed";
   }
-  // The agent's outbox first, whatever the run's result, as though the agent had posted it as it
-  // worked: its reply stands, also when the run failed after. Then the push, and the PR, so the
-  // reply that names the PR is the run's own. Work that doesn't arrive fails the run, as does a
-  // run that signalled completion without the reply its task must write: none of its outbox is
-  // posted, and it tries again, so the cleanup's "I've finished …" never hides it.
-  const posted = await attempt(async () => {
-    if (refused) throw new Error("A write held a secret: none of the outbox is posted.");
-    const outbox = postsOutbox(run.task) ? await readOutbox(options.workspace.checkout) : { replies: [] };
-    const replied =
-      outbox.replies.length > 0 || readJournal(options.tools.journal).some((done) => done.tool === "reply");
-    if (result === "success" && mustReply(run.task) && !replied) {
-      throw new Error(`${run.task} wrote no reply, which its prompt asks for.`);
-    }
-    await postOutbox(outbox, { trackers, subject: run.subject });
-    return true;
-  }, false);
-  if (!posted && result === "success") result = "failed";
+  // A run that signalled completion without the reply its task must write hasn't done its work:
+  // it fails, and tries again, so the cleanup's "I've finished …" never hides it. Then the push,
+  // and the PR, so the reply that names the PR is the run's own.
+  const wroteReply = await attempt(() =>
+    Promise.resolve(readJournal(options.tools.journal).some((done) => done.tool === "reply")),
+  );
+  if (result === "success" && mustReply(run.task) && !wroteReply) {
+    errors.push(new Error(`${run.task} wrote no reply, which its prompt asks for.`));
+    result = "failed";
+  }
   if (result === "success") {
     const delivered = await attempt(async () => {
       await deliver(run, state, options, stagedPr(options.tools.journal));

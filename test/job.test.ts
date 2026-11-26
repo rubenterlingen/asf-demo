@@ -65,21 +65,17 @@ test("a ticket run works on agent/<n>, and ends with the agent's reply", async (
   assert.deepEqual(world.gh.subject(7).labels, []);
   assert.match(job.uploadedLog() ?? "", /Agent signaled completion/);
   assert.equal(existsSync(join(job.home, ".claude/skills/grilling/SKILL.md")), true);
-  assert.doesNotMatch(job.exported, /GH_TOKEN/, "plan's agent gets no gh token");
+  assert.doesNotMatch(job.exported, /GH_TOKEN/, "the agent gets no gh token");
   assert.match(
     readFileSync(join(job.home, ".claude/CLAUDE.md"), "utf8"),
-    /What you need of them is in your prompt or the `asf` tools' reads; what you write on them goes through the `asf` tools or in your outbox/,
+    /What you need of them is in your prompt or the `asf` tools' reads; what you write on them goes through the `asf` tools\./,
     "the agent reads no ticket tracker",
   );
   assert.doesNotMatch(
     readFileSync(join(job.home, ".claude/CLAUDE.md"), "utf8"),
     /issue-tracker\.md|GitHub Issues/,
   );
-  assert.match(
-    readFileSync(join(job.home, ".claude/CLAUDE.md"), "utf8"),
-    new RegExp(`go in your outbox, \`${join(job.checkout, ".asf").replaceAll("/", "\\/")}\``),
-    "the agent knows where its replies and labels go: the target's checkout, not ASF's",
-  );
+  assert.doesNotMatch(readFileSync(join(job.home, ".claude/CLAUDE.md"), "utf8"), /outbox|\.asf\//);
 });
 
 test("implement's open_pr without its code review's result is refused: the run fails, and opens nothing", async () => {
@@ -246,45 +242,6 @@ test("comment response replies in its order, one in its review thread, and hands
   );
   assert.deepEqual(world.gh.subject(7).labels, ["agent:implement"]);
   assert.deepEqual(world.gh.subject(8).labels, []);
-});
-
-test("an outbox the end can't read posts nothing of it, and fails the run, which tries again", async () => {
-  world.gh.addSubject(7, "ticket").labels.push("agent");
-  world.gh.comment(7, "ruben", "Please plan a page.");
-  const job = world.job({
-    number: 7,
-    task: "smoke",
-    claude: { reply: "Planned.", outbox: { "replies/2.md": " " } },
-  });
-
-  const { run, end } = await job.all();
-
-  assert.equal(run.code, 0, run.output);
-  assert.equal(end.code, 1);
-  assert.match(end.output, /\.asf\/replies\/2\.md is empty/);
-  assert.deepEqual(world.gh.replies(7), []);
-  assert.deepEqual(
-    world.gh.subject(7).labels,
-    ["agent", "agent:working"],
-    "its retry takes agent:working over",
-  );
-  assert.deepEqual(routed(), ["smoke try 2"]);
-});
-
-test("a reply file the end doesn't know by its name fails the run: none of the outbox is posted", async () => {
-  world.gh.addSubject(7, "ticket").labels.push("agent");
-  const job = world.job({
-    number: 7,
-    task: "smoke",
-    maxIterations: 1,
-    claude: { complete: false, outbox: { "replies/1.md": "Done.", "replies/reply.md": "Done." } },
-  });
-
-  const { end } = await job.all();
-
-  assert.match(end.output, /\.asf\/replies\/reply\.md isn't a reply/);
-  assert.deepEqual(routed(), ["smoke try 2"]);
-  assert.deepEqual(world.gh.replies(7), []);
 });
 
 test("a PR run works on the PR's own branch", async () => {
@@ -713,7 +670,7 @@ test("a newer run in the other group, or one that already replied, leaves this r
   await older.begin();
   await replied.begin();
   await replied.run();
-  // Its end posts its reply from the outbox; its run is still at work on Actions.
+  // Its reply went out through its tools; its run is still at work on Actions.
   await replied.end();
   await older.run();
   await older.end();
@@ -1117,7 +1074,7 @@ test("with ASF_AGENT=copilot a task runs on Copilot CLI, with the same prompt, s
   assert.equal(existsSync(join(job.home, ".agents/skills/grilling/SKILL.md")), true);
   assert.match(
     readFileSync(join(job.home, ".copilot/copilot-instructions.md"), "utf8"),
-    /goes through the `asf` tools or in your outbox/,
+    /goes through the `asf` tools\./,
   );
   assert.match(readFileSync(out, "utf8"), /^---\nname: grilling/);
 });
@@ -1345,7 +1302,7 @@ test("a run of a task that must reply, which signals completion with no reply, f
   assert.deepEqual(routed(), ["plan try 2", "triage try 2", "comment-response try 2", "smoke try 2"]);
 });
 
-test("the last try of a task that must reply, with no reply in its outbox, says it couldn't finish", async () => {
+test("the last try of a task that must reply, with no reply, says it couldn't finish", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
 
   await world.job({ number: 7, task: "plan", interruptible: true, try: 3 }).all();
@@ -1590,7 +1547,7 @@ test("every task prompt ends by printing the completion signal alone, reads no t
       task,
     );
   }
-  // Writes go through the asf tools, or in the outbox, which End posts.
+  // Writes go through the asf tools.
   const writes =
     /gh (?:issue (?:comment|edit|create|close)|label create|pr (?:comment|edit|create)|api \S+ (?:-f|-X|--input))/g;
   const found = [
@@ -2061,21 +2018,13 @@ test("every prompt that shows the conversation has its placeholder, and retro an
   }
 });
 
-test("each task's agent reads the repo with git, and gets a gh token only while its prompt calls gh", async () => {
+test("each task's agent reads the repo with git, and gets no gh token: its tool server holds the run's", async () => {
   factoryPr();
-  const rows: Record<string, Record<string, string> | undefined> = {
-    smoke: { metadata: "read" },
-    triage: undefined,
-    review: undefined,
-    plan: undefined,
-    implement: undefined,
-    "comment-response": undefined,
-    retro: undefined,
-  };
+  const tasks = ["smoke", "triage", "review", "plan", "implement", "comment-response", "retro"];
 
   const factoryTokens = () =>
     [...world.gh.tokenPermissions.values()].filter((p) => JSON.stringify(p) === '{"issues":"write"}').length;
-  for (const [task, permissions] of Object.entries(rows)) {
+  for (const task of tasks) {
     const before = factoryTokens();
     const job = world.job({ number: 8, task });
     const begin = await job.begin();
@@ -2086,8 +2035,7 @@ test("each task's agent reads the repo with git, and gets a gh token only while 
     );
 
     assert.equal(begin.code, 0, begin.output);
-    const token = /^GH_TOKEN=(.+)$/m.exec(job.exported)?.[1];
-    assert.deepEqual(token && world.gh.tokenPermissions.get(token), permissions, task);
+    assert.doesNotMatch(job.exported, /GH_TOKEN/, task);
     const header = /extraheader = AUTHORIZATION: basic (\S+)/.exec(
       readFileSync(join(job.home, ".gitconfig"), "utf8"),
     )?.[1];
@@ -2148,7 +2096,7 @@ test("the agent writes through the run's asf tools, on Claude Code and on Copilo
   }
 });
 
-test("a write that holds a secret fails the run: nothing of it, nor of the outbox, is posted, and the run tries again", async () => {
+test("a write that holds a secret fails the run: nothing of it is posted, and the run tries again", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   world.gh.comment(7, "ruben", "Please add a page.");
   const out = join(world.dir, "tools.json");
@@ -2156,7 +2104,6 @@ test("a write that holds a secret fails the run: nothing of it, nor of the outbo
     number: 7,
     claude: {
       tools: { calls: [{ name: "reply", args: { text: "Here: ghs_0123456789abcdefghij" } }], out },
-      reply: "Done, through the outbox.",
     },
   });
 

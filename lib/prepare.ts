@@ -1,9 +1,9 @@
 // What a task collects for its agent before the agent starts, beside the workspace. Begin runs a
 // task's preparation after the working comment; run.ts passes the prompt arguments it keeps in the
-// run's state on to the prompt, and the agent gets its secrets as environment variables. Apart from
-// lib/tasks.ts, as the router and the webhook receiver have no use for it.
+// run's state on to the prompt. The agent gets no secret from it. Apart from lib/tasks.ts, as the
+// router and the webhook receiver have no use for it.
 import { readState, writeState, type Run } from "./base.ts";
-import { connectFactoryTracker, exportSecret } from "./env.ts";
+import { connectFactoryTracker } from "./env.ts";
 import { issueRef, type Asf, type GitHub } from "./github.ts";
 import type { TrackerOf } from "./tracker.ts";
 import { prepareRetro } from "./retro-inputs.ts";
@@ -28,9 +28,7 @@ export type PrepareContext = {
   factory: () => Promise<TrackerOf>;
 };
 
-export type Preparation = (
-  context: PrepareContext,
-) => Promise<{ promptArgs: Record<string, string>; secrets: Record<string, string> }>;
+export type Preparation = (context: PrepareContext) => Promise<{ promptArgs: Record<string, string> }>;
 
 /**
  * Review's: every ticket the PR names, by each tracker's convention (lib/trackers.ts ticketsOfPr),
@@ -53,7 +51,7 @@ const prepareReview: Preparation = async ({ gh, trackers, subject }) => {
       ),
     );
   }
-  return { promptArgs: { TICKETS: tickets.join("\n") || "None: the PR names no ticket." }, secrets: {} };
+  return { promptArgs: { TICKETS: tickets.join("\n") || "None: the PR names no ticket." } };
 };
 
 const PREPARATIONS: Partial<Record<TaskName, Preparation>> = {
@@ -71,7 +69,6 @@ export async function prepareRun(
   const state = await readState(stateFile);
   if (!preparation || !state) return;
   const factory = () => connectFactoryTracker(context.asf.repo, { issues: "read" });
-  const { promptArgs, secrets } = await preparation({ ...context, subject: run.subject, factory });
+  const { promptArgs } = await preparation({ ...context, subject: run.subject, factory });
   await writeState(stateFile, { ...state, promptArgs });
-  for (const [name, value] of Object.entries(secrets)) await exportSecret(name, value);
 }

@@ -253,6 +253,5 @@ export const prepareRetro: Preparation = async ({ gh, trackers, asf, subject, di
       ASF_REPO: asf.repo,
       BRANCH: `${RETRO_BRANCH}${subject.key}`,
     },
-    secrets: {},
   };
 };

@@ -8,7 +8,6 @@ import {
   ASF_ROOT,
   connectAsf,
   connectFromEnv,
-  exportSecret,
   mask,
   mintToken,
   readRun,
@@ -20,7 +19,7 @@ import { prepareRun } from "../../lib/prepare.ts";
 import { runSetup, skipSetup } from "../../lib/setup.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
 import { describeSubject, repoPath } from "../../lib/subject.ts";
-import { ghPermissionsOf, handsOff, replyMark, runsSetup, toolsOf } from "../../lib/tasks.ts";
+import { handsOff, replyMark, runsSetup, toolsOf } from "../../lib/tasks.ts";
 import { FACTORY_TOKEN, TOOLS_TOKEN, writeToolServer } from "../../lib/tools/config.ts";
 import { issueRef } from "../../lib/github.ts";
 import { prepare } from "../../lib/workspace.ts";
@@ -29,14 +28,11 @@ const run = readRun();
 const files = stepFiles();
 const { checkout, stateFile, inputs, logFile } = files;
 const repo = repoPath(run.subject.repo);
-// Begin and End work with the App's full token. The agent's git credential only reads the repo,
-// and its gh, for a task whose prompt still calls gh, gets its task's own token.
+// Begin and End work with the App's full token. The agent's git credential only reads the repo;
+// everything else it does goes through the run's ASF tool server.
 const { gh, token, login } = await connectFromEnv(run);
 const gitToken = await mintToken(repo, { contents: "read" });
 mask(gitToken);
-const ghPermissions = ghPermissionsOf(run.task);
-const ghToken = ghPermissions && (await mintToken(repo, ghPermissions));
-if (ghToken) await exportSecret("GH_TOKEN", ghToken);
 
 const trackers = connectTrackers(gh);
 const tracker = trackers.of(run.subject);
@@ -97,7 +93,7 @@ await writeToolServer({
   configFile: files.mcpConfig,
   token: toolsToken,
   ...(factoryToken ? { factoryToken } : {}),
-  secrets: [gitToken, ...(ghToken ? [ghToken] : [])],
+  secrets: [gitToken],
   env: process.env,
 });
 

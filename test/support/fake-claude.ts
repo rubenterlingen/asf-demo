@@ -2,18 +2,17 @@
 // prints that CLI's JSON lines and acts out the scenario in FAKE_CLAUDE (JSON, see Scenario), in
 // the directory it runs in.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, relative, resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { postsOutbox } from "../../lib/tasks.ts";
 
 export type Scenario = {
   /** Commit this file on the current branch, as the agent does: the run's end pushes it. */
   commit?: { file: string; content: string };
   /** Commit this file on another branch, from the current one, then go back to it. */
   strayCommit?: { branch: string; file: string };
-  /** The PR's title and body, as its first line and the rest: staged with open_pr, or in `.asf/pr.md` for an outbox task. */
+  /** The PR's title and body, as its first line and the rest, staged with `open_pr`. */
   pr?: string;
   /** The code review's result, which open_pr takes; with a PR, "No findings." unless null. */
   codeReview?: string | null;
@@ -25,19 +24,14 @@ export type Scenario = {
   promptLog?: string;
   /** Append the arguments the CLI was started with to this file, as one line. */
   argsLog?: string;
-  /**
-   * Reply this, on the run's ticket or PR: with the `reply` tool for a task that writes through the
-   * asf tools, else in the outbox, with the reply tag its prompt gives.
-   */
+  /** Reply this on the run's ticket or PR, with the `reply` tool. */
   reply?: string;
   /** Reply with the `reply` tool in the review thread that starts with review comment `to`, after `reply`. */
   threadReply?: { to: number; body: string };
-  /** End the reply with the prompt's hand-off tag instead of its reply tag. */
+  /** Triage's: the reply leaves the input for a comment response (`leaves_input`). */
   handoff?: boolean;
   /** Post one review of the run's PR with `submit_review`: this summary, and these inline findings. */
   review?: { body: string; comments: { path: string; line: number; body: string }[] };
-  /** Write these files in the outbox, by their path in `.asf/`, after everything else; `{{REPLY_TAG}}` becomes the prompt's reply tag. */
-  outbox?: Record<string, string>;
   /**
    * Read `file` (`~/` for the home folder), and write what it holds to `out`. Copilot without
    * --allow-all-paths is denied a file outside the directory it runs in, as non-interactive Copilot is.
@@ -156,38 +150,17 @@ if (scenario.strayCommit) {
 
 const codeReview =
   scenario.codeReview === undefined && scenario.pr !== undefined ? "No findings." : scenario.codeReview;
-// A task whose prompt writes through the asf tools stages its PR with open_pr; the others write .asf/pr.md.
-if (scenario.pr !== undefined && !postsOutbox(process.env.ASF_TASK ?? "")) {
+if (scenario.pr !== undefined) {
   const [title = "", ...rest] = scenario.pr.split("\n");
   const review = typeof codeReview === "string" ? { review: codeReview } : {};
   await callTools([{ name: "open_pr", args: { title, body: rest.join("\n").trim(), ...review } }]);
   say("Staged the PR.");
-} else if (scenario.pr !== undefined) {
-  mkdirSync(".asf", { recursive: true });
-  writeFileSync(".asf/pr.md", scenario.pr);
-  say("Wrote the PR.");
 }
 
-/** Writes `content` to `path` in the outbox, `.asf/`. */
-function toOutbox(path: string, content: string): void {
-  mkdirSync(dirname(`.asf/${path}`), { recursive: true });
-  writeFileSync(`.asf/${path}`, content);
-}
-
-/** The prompt's first reply tag; with `handoff`, marked as triage's HANDOFF_TAG marks it. */
-const tag = (handoff = false) => {
-  const reply = /<!-- asf-reply [^>]+ -->/.exec(prompt)?.[0];
-  return handoff ? reply?.replace(/^(<!-- asf-reply \S+ \S+)(?: [a-z-]+(?= |$))?/, "$1 handoff") : reply;
-};
-
-// A task whose prompt writes through the asf tools replies with `reply`; the others, in the outbox.
-if (scenario.reply && !postsOutbox(process.env.ASF_TASK ?? "")) {
+if (scenario.reply) {
   const args = { text: scenario.reply, ...(scenario.handoff ? { leaves_input: true } : {}) };
   await callTools([{ name: "reply", args }]);
   say("Replied.");
-} else if (scenario.reply) {
-  toOutbox("replies/1.md", [scenario.reply, tag(scenario.handoff)].filter(Boolean).join("\n\n"));
-  say("Wrote the reply.");
 }
 
 if (scenario.threadReply) {
@@ -200,10 +173,6 @@ if (scenario.review) {
   const { body, comments } = scenario.review;
   await callTools([{ name: "submit_review", args: { summary: body, findings: comments } }]);
   say("Reviewed.");
-}
-
-for (const [path, content] of Object.entries(scenario.outbox ?? {})) {
-  toOutbox(path, content.replaceAll("{{REPLY_TAG}}", tag() ?? ""));
 }
 
 if (scenario.hangAfter) {

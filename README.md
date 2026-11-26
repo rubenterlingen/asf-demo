@@ -17,43 +17,36 @@ The App's repository permissions, on the target repo and on asf-demo:
 - Checks: read and Commit statuses: read, on the target repo: the CI results a retro reads.
 
 Begin and end work with the App's full token. A run's agent gets a git credential that only reads
-the target repo (Contents: read), so it can't push, and, for a task whose prompt still calls `gh`,
-a `GH_TOKEN` with only its task's permissions (`lib/tasks.ts`, `gh`):
+the target repo (Contents: read), so it can't push, and no other token: no `GH_TOKEN`.
 
-| Task | `GH_TOKEN` |
-|---|---|
-| smoke | Metadata: read |
-| triage, plan, comment response, implement, review, retro | none |
-
-Beside it, Begin starts the run's ASF tool set, `asf` (`lib/tools/`): an MCP server over stdio
-that Claude Code gets with `--mcp-config` and Copilot CLI with `--additional-mcp-config`, with
-Copilot's own built-in servers off (`--disable-builtin-mcps`). The target repo's own MCP servers
-still load; one it names `asf` loses to ASF's. The server gets a token of its own, with Issues and
-Pull requests write and the CI results read, never Contents write. Each task's tools are a row in
-`lib/tasks.ts` (`tools`); every call goes in the run log, and a write that holds one of the run's
-secrets or a token's shape is refused and fails the run: the end then posts none of the run's
-outbox. The end also scans the commits it would push the same way, and a hit refuses the push and
-fails the run. Triage, plan, comment response, implement and review talk to the ticket or PR through these tools alone; the other tasks still
-write to their outbox (`outbox` in `lib/tasks.ts`).
+The agent's only route out is the run's ASF tool set, `asf` (`lib/tools/`): an MCP server over
+stdio that Begin sets up, which Claude Code gets with `--mcp-config` and Copilot CLI with
+`--additional-mcp-config`, with Copilot's own built-in servers off (`--disable-builtin-mcps`). The
+target repo's own MCP servers still load; one it names `asf` loses to ASF's. The server gets a token
+of its own, with Issues and Pull requests write and the CI results read, never Contents write; a
+retro's server also gets one that only files issues in asf-demo. Each task's tools are a row in
+`lib/tasks.ts` (`tools`), and the rules live in the server's code: every call goes in the run log;
+a write that holds one of the run's secrets or a token's shape is refused and fails the run; an
+exact duplicate of a write the run made is refused; after a hand-off, only
+replies and hand-offs go; plan hands off to implement only with the human input that approves it;
+a mention of anyone outside the conversation loses its `@`. The end also scans the commits it
+would push the same way, and a hit refuses the push and fails the run.
 
 For a target repo with a Jira ticket tracker, the server also holds Jira's token, until the
 sandbox (#74): on Actions the agent runs as the same user, so it can read the server's environment
 in `/proc`, as it can the server's GitHub token. The Jira service account is no admin, and every
 write through the tools is scanned for secrets.
 
-Beside the tools, the agent reads nothing from the ticket tracker: Begin puts what it needs of it in
-the prompt (the conversation, the tickets a reviewed PR closes) or in the retro's inputs. An outbox
-task's agent writes its replies to its outbox, `.asf/` in the
-checkout, and the run's end posts them through the ticket tracker (`lib/outbox.ts`,
-`lib/tracker.ts`), whatever the run's result, before anything else. A run of a task whose prompt asks for a reply (triage, plan,
-comment response, smoke, retro: `mustReply` in `lib/tasks.ts`) that signals completion with no
-reply, through the tools or in its outbox, has failed: the end posts none of its outbox, and it
-tries again. A review posts its review with the tools' `submit_review`. Why:
+Beside the tools' reads, Begin puts what the agent needs of the ticket tracker in the prompt (the
+conversation, the tickets a reviewed PR closes) or in the retro's inputs. A run of a task whose
+prompt asks for a reply (triage, plan, comment response, smoke, retro: `mustReply` in
+`lib/tasks.ts`) that signals completion without one has failed, and it tries again. A review's reply is its review, through
+`submit_review`. Why:
 [`docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md`](docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md).
 
 The agent commits; the run's end pushes the run's branch alone, when it has new commits, after a
-run that succeeded. Implement and a retro stage the PR's title and body with `open_pr`; the end opens the PR with `agent` and `agent:review`, or puts the body on the
-open one; for implement, it then replies "I opened #N." or "I updated #N." (on a Jira ticket, a
+run that succeeded. Implement and a retro stage the PR's title and body with `open_pr`; the end
+opens the PR with `agent` and `agent:review`, or puts the body on the open one; for implement, it then replies "I opened #N." or "I updated #N." (on a Jira ticket, a
 link to the PR). Implement's `open_pr` takes its code review's result (`mustReview` in
 `lib/tasks.ts`): a PR without it is refused, so the run fails, and the result goes in the run's
 log. Why:
