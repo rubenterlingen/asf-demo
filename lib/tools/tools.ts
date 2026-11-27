@@ -3,7 +3,7 @@
 // a task gets only its own tools (lib/tasks.ts `tools`), scope comes from the run (scope.ts),
 // every call goes in the run log, and every write is scanned for the run's secrets, checked
 // against the run's earlier writes, and has its mentions of strangers made plain text.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readTag, workingBody, workingComments, WAITS_LINE } from "../reply.ts";
 import { GitHubError, issueRef, type GitHub } from "../github.ts";
@@ -14,9 +14,8 @@ import { handsOffToOf, labelOf, labelsUnlessOf, mustReview, toolsOf } from "../t
 import type { SubjectView, TicketTracker } from "../tracker.ts";
 import { namingTicket, prNaming, ticketsOfPr, type Trackers } from "../trackers.ts";
 import type { ToolAnswer, ToolDefinition, ToolServer } from "./mcp.ts";
-import type { Done } from "./journal.ts";
+import { addToJournal, readJournal, type Done } from "./journal.ts";
 import type { ToolName, ToolScope } from "./scope.ts";
-import type { RunStore } from "./store.ts";
 import { findSecret, masked, strings } from "../secrets.ts";
 import { keepMentions, withSection } from "./text.ts";
 
@@ -32,8 +31,6 @@ export type ToolContext = {
   factory?: Filing;
   /** The run's secret values, which no write may hold. */
   secrets: readonly string[];
-  /** Where the run log, the journal and a failed run's mark are kept. */
-  store: RunStore;
 };
 
 /** A ticket tracker that only files tickets, and the repo it files them in. */
@@ -402,7 +399,7 @@ const TOOLS: Record<ToolName, Tool> = {
       },
     },
     write: true,
-    run: async (args, { scope, subject, read, store }) => {
+    run: async (args, { scope, subject, read }) => {
       const pr = { title: arg(args, "title").trim(), body: arg(args, "body").trim() };
       if (!pr.title) refuse("The PR needs a title.");
       const review = optional(args, "review")?.trim();
@@ -410,7 +407,7 @@ const TOOLS: Record<ToolName, Tool> = {
       if (mustReview(scope.task) && !review) {
         refuse("open_pr takes `review`: the code review's result, each finding and how you fixed it.");
       }
-      if (review) await store.log(`The code review before the PR:\n${review}`);
+      if (review) appendFileSync(scope.runLog, `The code review before the PR:\n${review}\n`);
       if ((await read()).kind !== "ticket") return { staged: { ...pr, head: scope.branch } };
       // A Jira ticket's key starts the title; a GitHub ticket's `Closes` line, the body.
       const { title, body } = namingTicket(pr, subject);
@@ -604,51 +601,21 @@ function fits(param: Param, value: unknown): boolean {
 
 const isTool = (name: string): name is ToolName => Object.hasOwn(TOOLS, name);
 
-/** The people in a subject's conversation, by name: the ones a run's writes may mention. */
-export const peopleIn = (view: SubjectView): string[] => [
-  ...new Set(view.conversation.map((entry) => entry.author).filter((a) => a !== "ghost")),
-];
-
-/** The tools a run may call: its task's, and of those only the ones its pass allows, when it has one. */
-const toolsFor = (scope: ToolScope): ToolName[] =>
-  toolsOf(scope.task).filter((name) => scope.allowed?.includes(name) ?? true);
-
-/** The run's tools as `tools/list` describes them: what the agent sees before it calls one. */
-export function listTools(scope: ToolScope): ToolDefinition[] {
-  return toolsFor(scope).map((name) => {
-    const { description, params } = TOOLS[name];
-    const required = Object.entries(params)
-      .filter(([, p]) => !p.optional)
-      .map(([key]) => key);
-    return {
-      name,
-      description,
-      inputSchema: {
-        type: "object",
-        properties: Object.fromEntries(Object.entries(params).map(([key, p]) => [key, schemaOf(p)])),
-        required,
-        additionalProperties: false,
-      },
-    };
-  });
-}
-
 /** The ASF tool server for one run: the task's own tools, under its rules. */
 export function asfTools(context: ToolContext): ToolServer {
-  const { scope, store } = context;
-  const own = toolsFor(scope);
+  const { scope } = context;
+  const own = toolsOf(scope.task);
   const subject = scope.subject;
   const tracker = context.trackers.of(subject);
-  // The people in the conversation as the run started: the only ones a write may mention. The
-  // sandbox route reads them as it starts the run; on Actions, the server reads them as it starts.
-  const people: Promise<Set<string>> = scope.people
-    ? Promise.resolve(new Set(scope.people))
-    : tracker.read(subject).then((view) => new Set(peopleIn(view)));
+  // The people in the conversation as the run started: the only ones a write may mention.
+  const people = tracker
+    .read(subject)
+    .then((view) => new Set(view.conversation.map((entry) => entry.author).filter((a) => a !== "ghost")));
   people.catch(() => undefined);
 
-  const log = async (line: string) => {
+  const log = (line: string) => {
     try {
-      await store.log(line);
+      appendFileSync(scope.runLog, `${new Date().toISOString()} ${line}\n`);
     } catch {
       // The log is for people: the call stands all the same.
     }
@@ -657,8 +624,9 @@ export function asfTools(context: ToolContext): ToolServer {
   const call = async (name: string, rawArgs: Args): Promise<ToolAnswer> => {
     const started = Date.now();
     const args = rawArgs;
-    const outcome = (what: string) =>
+    const outcome = (what: string) => {
       log(`asf ${name} ${what} ${String(Date.now() - started)}ms ${shown(args, context.secrets)}`);
+    };
     try {
       if (!isTool(name) || !own.includes(name)) return refuse(`${name} isn't one of ${scope.task}'s tools.`);
       const tool = TOOLS[name];
@@ -669,11 +637,11 @@ export function asfTools(context: ToolContext): ToolServer {
       }
       // The journal holds the earlier tries' writes too, which Begin carried over: a duplicate of
       // one is refused, while the rules for a run's own writes count only this run's.
-      const journal = await store.journal();
+      const journal = readJournal(scope.journal);
       const done = journal.filter((d) => d.run === undefined || d.run === scope.run);
       let given = args;
       if (tool.write) {
-        if ((await store.failed()) !== undefined) refuse("This run has failed: it makes no more writes.");
+        if (existsSync(scope.failFile)) refuse("This run has failed: it makes no more writes.");
         // A hand-off starts the next task: this run's work is done, and only says so.
         if (done.some((d) => d.tool === "hand_off") && name !== "reply" && name !== "hand_off") {
           refuse("After hand_off, only reply and hand_off are allowed.");
@@ -682,7 +650,7 @@ export function asfTools(context: ToolContext): ToolServer {
           .map((s) => findSecret(s, context.secrets))
           .find(Boolean);
         if (secret) {
-          await store.fail(`${name} held ${secret}.`);
+          writeFileSync(scope.failFile, `${name} held ${secret}.\n`);
           refuse(`The write holds ${secret}: I refused it, and this run has failed.`);
         }
         const same = JSON.stringify(args);
@@ -707,19 +675,37 @@ export function asfTools(context: ToolContext): ToolServer {
         read: () => tracker.read(subject),
         done,
       });
-      if (tool.write) await store.record({ tool: name, args, result, run: scope.run });
-      await outcome("ok");
+      if (tool.write) addToJournal(scope.journal, { tool: name, args, result, run: scope.run });
+      outcome("ok");
       return { text: typeof result === "string" ? result : JSON.stringify(result) };
     } catch (error) {
       if (error instanceof Refusal) {
-        await outcome(`refused: ${error.message}`);
+        outcome(`refused: ${error.message}`);
         return { text: error.message, isError: true };
       }
       const message = masked(String(error instanceof Error ? error.message : error), context.secrets);
-      await outcome(`failed: ${message.split("\n")[0] ?? ""}`);
+      outcome(`failed: ${message.split("\n")[0] ?? ""}`);
       return { text: `${name} failed: ${message}`, isError: true };
     }
   };
 
-  return { name: "asf", version: "1", list: () => listTools(scope), call };
+  const list = (): ToolDefinition[] =>
+    own.map((name) => {
+      const { description, params } = TOOLS[name];
+      const required = Object.entries(params)
+        .filter(([, p]) => !p.optional)
+        .map(([key]) => key);
+      return {
+        name,
+        description,
+        inputSchema: {
+          type: "object",
+          properties: Object.fromEntries(Object.entries(params).map(([key, p]) => [key, schemaOf(p)])),
+          required,
+          additionalProperties: false,
+        },
+      };
+    });
+
+  return { name: "asf", version: "1", list, call };
 }

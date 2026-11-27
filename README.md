@@ -3,8 +3,7 @@
 A demo of ASF: agents that pick up a repository's tickets, open PRs and answer comments,
 while humans approve plans and merge.
 
-It runs on GitHub Actions for `rubenterlingen/portfolio`, and smoke on the sandbox route on Vercel
-(below), where the other tasks follow, one slice each (#80). The long-term goal is an App:
+It runs on GitHub Actions for `rubenterlingen/portfolio`. The long-term goal is an App:
 install it on a repository and the factory runs there.
 
 ## The GitHub App
@@ -83,51 +82,9 @@ Each line of a run's log starts with its time. The tool server adds a line for e
 with its arguments (each string cut to 80 characters, every secret masked), what came of it and
 how long it took.
 
-## The sandbox route
-
-A task on the sandbox route (`sandbox` in `lib/tasks.ts`; smoke, for now) runs in its subject's warm
-session, with no Actions run: a named, persistent Vercel Sandbox per subject (`lib/sandbox.ts`), with
-the target checked out and Copilot CLI installed when it is created, and a Copilot session whose ID
-comes from the subject, which every run there resumes. The router lists the run in Redis, under the
-subject's lock, and hands it its working comment; then, outside the lock, it begins the run, signs its
-pass and starts `copilot -p` as a detached command in the sandbox, beside a wrapper that posts how the
-agent ended to `/api/asf/end` (`lib/sandbox-route.ts`). That end wraps the run up as a run's end on
-Actions does: the working comment, `agent:working`, the retry and the pending input. Each input gives
-a running sandbox 15 more minutes; a new or resumed one has 15 minutes of its own. An idle one stops,
-and its filesystem comes back with the next input. Why:
-[`docs/adr/0003-a-warm-session-per-subject-on-vercel-sandbox.md`](docs/adr/0003-a-warm-session-per-subject-on-vercel-sandbox.md).
-
-The agent's tools there are the asf function's, `/api/asf/mcp`: the same tools and rules as the server
-over stdio, as MCP over HTTP, with each call's own token, which writes Issues and Pull requests and is
-revoked once the call is answered. A call needs the run's pass: signed with `ASF_PASS_KEY`, unexpired
-(45 minutes), and naming a run that is at work and hasn't ended; the end revokes it. The function
-takes the run's scope from the pass alone, and the pass's tools narrow its task's. The sandbox's
-firewall adds the pass to the VM's requests to the function's host, a token that only reads the target
-to its requests to `github.com`, and Copilot's token, in place of a dummy, to its requests to Copilot's
-hosts (`api.github.com` and `api.githubcopilot.com` with each plan's); npm's registry is the only
-other host it reaches. The run log, the journal of writes and the mark of a run a write failed live in
-Upstash Redis, keyed by run; each run log ends with the run's timings since the route: the sandbox,
-the agent's start, the first tool call, the reply and the end.
-
-Actions queues a run behind its group's, and the sandbox route doesn't: a run there that takes over no
-other starts only when its group has no run at work on the subject, and the router ignores the event
-otherwise.
-
-To set it up, in the receiver's Vercel project:
-
-1. `COPILOT_GITHUB_TOKEN` (sensitive, Production): a fine-grained token with Copilot Requests. Only
-   the sandbox's firewall holds it.
-2. `ASF_PASS_KEY` (sensitive): a random key of 32 bytes or more, which signs the passes.
-3. `ASF_COPILOT_MODEL` and `ASF_EFFORT`, as the Actions variables below; unset means `auto` and
-   `medium`.
-4. `ASF_HOST`, the function's host as the sandbox reaches it, only when it isn't the production
-   domain Vercel names in `VERCEL_PROJECT_PRODUCTION_URL`.
-
-The Sandbox SDK signs in with the deployment's OIDC token, so the project needs no Vercel token.
-
 ## Variables
 
-asf-demo's Actions variables choose how every task on Actions runs:
+asf-demo's Actions variables choose how every task runs:
 
 - `ASF_AGENT`: `claude` (the default) or `copilot`, the CLI the agent runs on.
 - `ASF_COPILOT_MODEL`: the Copilot model; unset means `auto`, Copilot's own pick.
@@ -155,8 +112,8 @@ at a time, under a lock in Upstash Redis; an event that finds the lock taken for
 logged and dropped. Each routing decision is one line in Vercel's logs, or in the job's log.
 
 A work task (implement, smoke or a retro) isn't interruptible: input waits for its run with
-`agent:input-pending`. The router finds the runs at work from the runs list, the sandbox route's
-list in Redis, and the working comments, whose tags name their run and task: it asks Actions about a comment's run by ID, because
+`agent:input-pending`. The router finds the runs at work from the runs list and from the working
+comments, whose tags name their run and task: it asks Actions about a comment's run by ID, because
 GitHub lists a run it has just created only after a while, and a young comment no run has claimed
 yet counts as its task starting. `agent:working` shows people a work task is at work: the router
 puts it on, under the lock and before the run starts, and the run's end takes it off, unless its
@@ -169,10 +126,10 @@ To set it up:
    `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
 2. Beside them, the Vercel project needs `GITHUB_WEBHOOK_SECRET`, `ASF_APP_CLIENT_ID`,
    `ASF_APP_PRIVATE_KEY` and `ASF_REPO` (`rubenterlingen/asf-demo`), and `ASF_REF` for the
-   branch the runs start from when it isn't `main`. Each route may run for 300 s
+   branch the runs start from when it isn't `main`. The route may run for 300 s
    (`web/vercel.json`), which needs Fluid compute.
 3. In asf-demo's Actions secrets, add the same two, `KV_REST_API_URL` and
-   `KV_REST_API_TOKEN`, for the runs' end step and the canary.
+   `KV_REST_API_TOKEN`, for the runs' end step.
 4. Give the App Actions: write on asf-demo.
 
 ## Jira
@@ -222,13 +179,11 @@ asf-demo #44 as the App, so GitHub sends the receiver a real signed webhook, and
 - the working comment didn't come within 10 s of the label;
 - the smoke run didn't reply within 3 minutes;
 - a working comment is still on #44 a minute after the reply;
-- the smoke run's end, on the sandbox route, logged no `end ok` in its run log in Redis within 3
-  minutes of the reply. It reads Redis with asf-demo's Actions secrets `KV_REST_API_URL` and
-  `KV_REST_API_TOKEN`.
+- the smoke run's end step logged a Redis error.
 
 It always takes `agent:smoke` off again and deletes the smoke run's comments, so #44 stays empty,
-and writes to the job's summary how long the working comment, the agent's start (by the router's
-clock) and the reply took after the label, by GitHub's clock, and each check's result. Smoke runs don't count for the
+and writes to the job's summary how long the working comment, the smoke run's start and the reply
+took after the label, by GitHub's clock, and each check's result. Smoke runs don't count for the
 chain guard, so the daily runs never pause #44. #44 must stay open, without other labels: another
 label would start another task.
 

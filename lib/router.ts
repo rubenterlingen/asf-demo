@@ -33,7 +33,6 @@ import {
   runsAtWork,
   workingCommentOf,
   type RunAtWork,
-  type TaskRun,
 } from "./runs.ts";
 import { describeSubject, isKey, repoPath, type SubjectRef } from "./subject.ts";
 import {
@@ -41,7 +40,6 @@ import {
   isTask,
   ownerOfBranch,
   guarded,
-  sandboxMinutes,
   takesInput,
   TASKS,
   workingText,
@@ -58,26 +56,6 @@ export type RouterContext = {
   /** The ref of asf-demo that tasks run from. */
   ref: string;
   appLogin: string;
-  /** Where the tasks on the sandbox route start (lib/sandbox-route.ts); without it, they can't. */
-  sandbox?: SandboxRoute;
-};
-
-/** A run the router starts on the sandbox route, with the working comment it hands it. */
-export type SandboxStart = {
-  task: TaskName;
-  subject: SubjectRef;
-  try: number;
-  workingComment: CommentRef;
-  /** The runs of its group it replaces: their agents stop. */
-  replaces: TaskRun[];
-};
-
-export type SandboxRoute = {
-  /**
-   * Lists the run as at work, under the subject's lock. Returns its ID, and its launch: the rest of
-   * its start, which the router runs once the lock is free, and which ends the run itself if it fails.
-   */
-  start: (run: SandboxStart, router: RouterContext) => Promise<{ id: number; launch: () => Promise<void> }>;
 };
 
 /**
@@ -89,8 +67,6 @@ export type Routed = {
   started: boolean;
   /** Whether the run it started takes the subject's input, so it answers the input pending there. */
   answers?: boolean;
-  /** A run on the sandbox route's launch, which routeEvent runs after the subject's lock. */
-  launch?: () => Promise<void>;
 };
 
 const ended = (line: string): Routed => ({ line, started: false });
@@ -154,9 +130,8 @@ export async function routeEvent(
 ): Promise<Routed> {
   console.log(`Routing ${event.event} ${event.action ?? ""} on ${describeSubject(event.subject)}…`);
   for (let i = 0; ; i++) {
-    let routed: Routed;
     try {
-      routed = await underLock(redis, event.subject, (hold) => route(event, router, hold));
+      return await underLock(redis, event.subject, (hold) => route(event, router, hold));
     } catch (error) {
       const delay = retryDelaysMs[i];
       if (error instanceof LockTimeout || delay === undefined) throw error;
@@ -165,11 +140,7 @@ export async function routeEvent(
         error,
       );
       await sleep(delay);
-      continue;
     }
-    // Outside the lock and the tries: a launch never throws, and the next event needn't wait for it.
-    await routed.launch?.();
-    return routed;
   }
 }
 
@@ -195,18 +166,7 @@ export async function route(event: Event, router: RouterContext, hold: Hold = NO
     try: 1,
   };
   const sent = await routeOnce(pending, router, hold, orphan);
-  const launches = [routed.launch, sent.launch].filter((launch) => launch !== undefined);
-  return {
-    line: `${routed.line}\n${sent.line}`,
-    started: routed.started || sent.started,
-    ...(launches.length
-      ? {
-          launch: async () => {
-            for (const launch of launches) await launch();
-          },
-        }
-      : {}),
-  };
+  return { line: `${routed.line}\n${sent.line}`, started: routed.started || sent.started };
 }
 
 /** Handles one event; sets `orphan.pending` when it took off input-pending that no run would send on. */
@@ -380,14 +340,6 @@ async function start(
   const comments = commentsOn(tracker, target, subject);
   const takesOver = TASKS[task].interruptible || event.event === "retry";
   const before = takesOver ? active.filter((r) => groupOf(r.task) === groupOf(task)) : [];
-  // Actions queues a run behind its group's; the sandbox route has no queue, so a run there that
-  // takes nothing over starts only when its group has none at work.
-  const busy = active.find((r) => groupOf(r.task) === groupOf(task));
-  if (sandboxMinutes(task) !== undefined && !takesOver && busy) {
-    return ended(
-      `Ignored: ${busy.task} is at work on ${describeSubject(subject)}, and ${task} waits in no queue.`,
-    );
-  }
   const text = workingText(task);
   const thread = threadFor(task, event, view);
   // The comment it takes over, while that is where this run's input is; a retry's stays where it
@@ -413,27 +365,14 @@ async function start(
   const work = !TASKS[task].interruptible;
   const addedWorking = work && !view.labels.includes(WORKING);
   let started: Awaited<ReturnType<typeof asf.gh.startWorkflow>>;
-  let launch: (() => Promise<void>) | undefined;
   try {
     if (work) await tracker.addLabel(subject, WORKING);
-    if (sandboxMinutes(task) !== undefined) {
-      if (!router.sandbox)
-        throw new Error(`${task} runs on the sandbox route, which this router can't start.`);
-      const replaces = named(before);
-      const onSandbox = await router.sandbox.start(
-        { task, subject, try: event.try, workingComment: ref, replaces },
-        router,
-      );
-      started = { runId: onSandbox.id, at: new Date().toISOString() };
-      launch = onSandbox.launch;
-    } else {
-      started = await asf.gh.startWorkflow(asf.repo, file, router.ref, {
-        repo: repoPath(subject.repo),
-        number: subject.key,
-        try: String(event.try),
-        "working-comment": refText(ref),
-      });
-    }
+    started = await asf.gh.startWorkflow(asf.repo, file, router.ref, {
+      repo: repoPath(subject.repo),
+      number: subject.key,
+      try: String(event.try),
+      "working-comment": refText(ref),
+    });
   } catch (error) {
     if (!keeps) await comments.delete(commentId, place).catch(() => undefined);
     if (addedWorking) await tracker.removeLabel(subject, WORKING).catch(() => undefined);
@@ -466,7 +405,6 @@ async function start(
     line: `Started ${task} on ${describeSubject(event.subject)}${replaces}${why}.`,
     started: true,
     answers: takesInput(task),
-    ...(launch ? { launch } : {}),
   };
 }
 

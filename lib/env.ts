@@ -1,8 +1,7 @@
 // Reads the job's environment, as the composite action sets it. Only the entry points use this.
 import { join, resolve } from "node:path";
-import type { AgentName, Effort } from "./agent-kind.ts";
+import type { AgentName, Effort } from "./agent.ts";
 import { connect, connectAsApp, type Asf, type Permissions } from "./github.ts";
-import { redisFromEnv } from "./lock.ts";
 import type { Run } from "./base.ts";
 import { parseRef } from "./reply.ts";
 import { parseKey, parseRepo } from "./subject.ts";
@@ -40,8 +39,6 @@ export function connectAsf(): Asf {
   return {
     gh: connect({ apiUrl: apiUrl(), token: required("ASF_ACTIONS_TOKEN") }),
     repo: required("GITHUB_REPOSITORY"),
-    // The end step has Redis: it sees the runs on the sandbox route too.
-    ...(process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN ? { redis: redisFromEnv() } : {}),
   };
 }
 

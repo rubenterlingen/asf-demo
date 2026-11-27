@@ -30,14 +30,6 @@ _Avoid_: GH token, installation token (that is the App's full token, which only 
 The verbs a run's agent acts in, and its only route out: reading the conversation, a reply, a hand-off, writing the plan, opening a PR, a review, filing a ticket. A task gets only its own, and their rules hold whatever the agent says.
 _Avoid_: the MCP server, the API, the outbox
 
-**Warm session**:
-The agent's session on a subject, which every run there resumes, with the target checked out beside it: it stays up 15 minutes after each input, and comes back on the next.
-_Avoid_: sandbox (that is where it lives), container
-
-**Pass**:
-What a run's agent shows the ASF tool set: it names the run's target, subject, task and tools, and works only while that run is at work. A capability, not a secret.
-_Avoid_: token, session key
-
 **Hand-off**:
 A run starting the next task on its ticket or PR, as triage starts a plan, or plan, on a go, starts implement: the run's own task label comes off, and the next task's goes on. After it, the run only replies.
 _Avoid_: handover, delegation

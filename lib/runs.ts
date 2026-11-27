@@ -13,8 +13,6 @@ import {
   type History,
   type WorkingComment,
 } from "./reply.ts";
-import { RedisError } from "./lock.ts";
-import { sandboxRunsOn } from "./sandbox-runs.ts";
 import { describeSubject, type SubjectRef } from "./subject.ts";
 import { isTask, TASKS, type TaskName } from "./tasks.ts";
 
@@ -126,27 +124,10 @@ function taskRunOf(
   };
 }
 
-/** The task runs on the subject that the runs list, by status, shows, and those on the sandbox route. */
+/** The task runs on the subject that the runs list, by status, shows. */
 export async function activeRuns(asf: Asf, subject: SubjectRef): Promise<TaskRun[]> {
   const where = describeSubject(subject);
-  // Redis down, the sandbox route's runs go unseen, as the lock does: a rare duplicate beats a lost event.
-  const onSandbox = asf.redis
-    ? await sandboxRunsOn(asf.redis, subject).catch((error: unknown) => {
-        if (!(error instanceof RedisError)) throw error;
-        console.error(`The sandbox runs on ${where} are unknown: ${error.message}`);
-        return [];
-      })
-    : [];
-  return [
-    ...(await asf.gh.activeRuns(asf.repo)).flatMap((run) => taskRunOf(run, where) ?? []),
-    ...onSandbox.map((run) => ({
-      id: run.id,
-      attempt: 1,
-      task: run.task,
-      try: run.try,
-      workingComment: run.workingComment,
-    })),
-  ];
+  return (await asf.gh.activeRuns(asf.repo)).flatMap((run) => taskRunOf(run, where) ?? []);
 }
 
 /**

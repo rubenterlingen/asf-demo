@@ -373,10 +373,7 @@ test("with Redis down, the event is routed without the lock, and the log says wh
     console.error = error;
   }
 
-  assert.deepEqual(errors, [
-    `${REPO}#7 goes on without its lock: Redis SET: 503 Service Unavailable`,
-    `The sandbox runs on ${REPO}#7 are unknown: Redis GET: 503 Service Unavailable`,
-  ]);
+  assert.deepEqual(errors, [`${REPO}#7 goes on without its lock: Redis SET: 503 Service Unavailable`]);
 });
 
 test("a short Redis outage is retried, so the event is routed under its lock", async () => {

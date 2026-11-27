@@ -1,26 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
-  "git": {
-    "deploymentEnabled": {
-      "**": false,
-      "main": true
-    }
-  },
+  "git": { "deploymentEnabled": { "**": false, "main": true } },
   "installCommand": "npm ci",
   "buildCommand": "npm run build",
   "functions": {
-    "app/api/github/route.ts": {
-      "maxDuration": 300
-    },
-    "app/api/jira/route.ts": {
-      "maxDuration": 300
-    },
-    "app/api/asf/mcp/route.ts": {
-      "maxDuration": 300
-    },
-    "app/api/asf/end/route.ts": {
-      "maxDuration": 300
-    }
+    "app/api/github/route.ts": { "maxDuration": 300 },
+    "app/api/jira/route.ts": { "maxDuration": 300 }
   }
 }

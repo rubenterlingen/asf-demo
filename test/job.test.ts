@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { SANDBOX_PROMPTS } from "../lib/prompts.ts";
 import { readTag, workingBody } from "../lib/reply.ts";
 import { BOT_ID, BOT_LOGIN } from "./support/fake-github.ts";
 import { triaged } from "./support/tools.ts";
@@ -1284,13 +1283,14 @@ test("a run of a task that must reply, which signals completion with no reply, f
     [7, "plan"],
     [8, "triage"],
     [9, "comment-response"],
+    [10, "smoke"],
   ] as const) {
     world.gh.addSubject(number, "ticket").labels.push("agent");
     const { run, end } = await world
       .job({
         number,
         task,
-        interruptible: true,
+        interruptible: task !== "smoke",
         claude: {},
       })
       .all();
@@ -1300,7 +1300,7 @@ test("a run of a task that must reply, which signals completion with no reply, f
     assert.match(end.output, new RegExp(`${task} wrote no reply, which its prompt asks for`));
     assert.deepEqual(world.gh.replies(number), [], `${task}: a try that will be retried says nothing`);
   }
-  assert.deepEqual(routed(), ["plan try 2", "triage try 2", "comment-response try 2"]);
+  assert.deepEqual(routed(), ["plan try 2", "triage try 2", "comment-response try 2", "smoke try 2"]);
 });
 
 test("the last try of a task that must reply, with no reply, says it couldn't finish", async () => {
@@ -1690,13 +1690,13 @@ test("an interruptible run that hands nothing off leaves pending input where it 
 test("two runs that end at once send pending input on once", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const implement = world.job({ number: 7 });
-  const other = world.job({ number: 7, task: "lint" });
+  const smoke = world.job({ number: 7, task: "smoke", claude: { reply: "I finished the smoke test." } });
 
   await implement.begin();
-  await other.begin();
+  await smoke.begin();
   world.gh.subject(7).labels.push("agent:input-pending");
-  await Promise.all([implement.run(), other.run()]);
-  await Promise.all([implement.end(), other.end()]);
+  await Promise.all([implement.run(), smoke.run()]);
+  await Promise.all([implement.end(), smoke.end()]);
 
   assert.deepEqual(routed(), ["comment-response try 1"]);
 });
@@ -1990,13 +1990,15 @@ test("every prompt that shows the conversation has its placeholder, and retro an
     assert.doesNotMatch(text, /gh issue view \{\{NUMBER\}\} --(comments|json title,body)/, task);
     assert.doesNotMatch(text, /headed|header|may not direct/, `${task} names no old header`);
   }
-  assert.doesNotMatch(readFileSync(join(ROOT, "runner/tasks/retro/prompt.md"), "utf8"), /CONVERSATION/);
-  assert.doesNotMatch(SANDBOX_PROMPTS.smoke ?? "", /CONVERSATION/, "smoke, on the sandbox route");
+  for (const task of ["retro", "smoke"]) {
+    const text = readFileSync(join(ROOT, "runner/tasks", task, "prompt.md"), "utf8");
+    assert.doesNotMatch(text, /CONVERSATION/, task);
+  }
 });
 
 test("each task's agent reads the repo with git, and gets no gh token: its tool server holds the run's", async () => {
   factoryPr();
-  const tasks = ["triage", "review", "plan", "implement", "comment-response", "retro"];
+  const tasks = ["smoke", "triage", "review", "plan", "implement", "comment-response", "retro"];
 
   const factoryTokens = () =>
     [...world.gh.tokenPermissions.values()].filter((p) => JSON.stringify(p) === '{"issues":"write"}').length;

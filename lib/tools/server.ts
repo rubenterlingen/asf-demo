@@ -8,7 +8,6 @@ import { parseRepo } from "../subject.ts";
 import { connectTrackers } from "../trackers.ts";
 import { serveMcp } from "./mcp.ts";
 import { readScope } from "./scope.ts";
-import { fileStore } from "./store.ts";
 import { asfTools, type Filing } from "./tools.ts";
 import type { TicketTracker } from "../tracker.ts";
 
@@ -53,7 +52,6 @@ await serveMcp(
         }
       : {}),
     secrets,
-    store: fileStore(scope),
   }),
   process.stdin,
   process.stdout,

@@ -1,6 +1,5 @@
 // The tasks the router can start. Each runs as .github/workflows/<name>.yml, whose concurrency
-// group and cancel-in-progress repeat what this table says, but a task on the sandbox route
-// (`sandbox`), which runs in its subject's warm session (lib/sandbox-route.ts). What a task collects for its agent
+// group and cancel-in-progress repeat what this table says. What a task collects for its agent
 // before the agent starts is in lib/prepare.ts.
 import type { GitHub } from "./github.ts";
 import { INPUT_PENDING, RETRO } from "./labels.ts";
@@ -84,11 +83,6 @@ export type TaskInfo = {
   tools: readonly ToolName[];
   /** The label that starts the task: `hand_off` puts it on, and takes the run's own off. */
   label?: string;
-  /**
-   * The task runs on the sandbox route, in its subject's warm session, not on Actions; `minutes`
-   * is its agent's time limit, after which the run ends as timed out.
-   */
-  sandbox?: { minutes: number };
   /** The tasks its `hand_off` may start. */
   handsOffTo?: readonly string[];
 };
@@ -162,7 +156,6 @@ export const TASKS = {
     working: "Thinking…",
     chainGuard: false,
     label: "agent:smoke",
-    sandbox: { minutes: 12 },
     tools: ["find_tickets", "reply"],
   },
   // On a closed PR, where a reply starts nothing: agent:retro tries again.
@@ -233,32 +226,11 @@ export const ownerOfBranch = (branch: string | undefined): TaskName | undefined 
     return prefix !== undefined && branch?.startsWith(prefix) === true;
   });
 
-/**
- * The branch a run works on: the PR's own, or `agent/<key>` for a ticket, as `agent/42` or
- * `agent/POR-1`. A task that looks back on a closed PR works on a branch of its own, from the
- * default branch, as the PR's may be gone.
- */
-export function runBranch(run: {
-  task: string;
-  subject: SubjectRef;
-  kind: "ticket" | "pr";
-  headRef: string | undefined;
-}): string {
-  const own = afterCloseOf(run.task)?.branchPrefix;
-  if (own) return `${own}${run.subject.key}`;
-  if (run.kind === "ticket") return `agent/${run.subject.key}`;
-  if (!run.headRef) throw new Error(`PR #${run.subject.key} has no head branch`);
-  return run.headRef;
-}
-
 /** How End delivers a task's PR, for a task whose commits go in one. */
 export const prOf = (task: string): TaskInfo["pr"] => info(task).pr;
 
 /** The working comment's text; a task without its own says it's thinking. */
 export const workingText = (task: string): string => info(task).working ?? "Thinking…";
-
-/** The agent's time limit of a task on the sandbox route; undefined for a task that runs on Actions. */
-export const sandboxMinutes = (task: string): number | undefined => info(task).sandbox?.minutes;
 
 /** The ASF tools a task's agent may call; a task the table doesn't know gets none. */
 export const toolsOf = (task: string): readonly ToolName[] => info(task).tools ?? [];

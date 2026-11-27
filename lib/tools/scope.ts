@@ -1,7 +1,6 @@
 // What the ASF tool server knows of its run, from a file Begin writes: the run's task, its subject
 // and its tags. The agent never names any of it in a call: no tool takes a repo, project or URL.
 import { readFileSync } from "node:fs";
-import type { Permissions } from "../github.ts";
 import type { SubjectRef } from "../subject.ts";
 
 /** The ASF tools, by name: the reads every task but smoke gets, then the writes. */
@@ -39,39 +38,19 @@ export type ToolScope = {
   branch: string;
   /** A PR's head commit as the run began: the commit its review covers. */
   head?: string;
-  /** The people in the conversation as the run started, the only ones a write may mention; read afresh when absent. */
-  people?: string[];
-  /** The tools the run's pass allows, on the sandbox route: fewer than its task's, never more. */
-  allowed?: readonly string[];
+  /** The run log, where each call gets a line (lib/run-log.ts). */
+  runLog: string;
+  /**
+   * The writes the run has made, one JSON line each: the server reads it on every call, as the
+   * agent's CLI may start it afresh for each of its iterations.
+   */
+  journal: string;
+  /** Written when a write held a secret: the run has failed, and End fails it. */
+  failFile: string;
   /** A retro's: the folder of the logs of the runs on its PR, by run name (lib/retro-inputs.ts). */
   runLogs?: string;
   /** ASF's own repo, owner/name: a retro's factory tickets go in its tracker. */
   factory?: string;
 };
 
-/**
- * Where a run on Actions keeps what its tool server writes (lib/tools/store.ts fileStore): the run
- * log, where each call gets a line (lib/run-log.ts); the journal of its writes, one JSON line each,
- * which the server reads on every call, as the agent's CLI may start it afresh; and the file
- * written when a write held a secret, so End fails the run.
- */
-export type RunFiles = { runLog: string; journal: string; failFile: string };
-
-export const readScope = (file: string): ToolScope & RunFiles =>
-  JSON.parse(readFileSync(file, "utf8")) as ToolScope & RunFiles;
-
-/**
- * The tool server's token on the target repo: Issues and Pull requests write, and the CI results
- * read_checks reads; never Contents write, so it can't push. On Actions the agent can read it in
- * the server's environment (same user, until the sandbox, #74), so it gives no more than the tools;
- * on the sandbox route only the asf function holds it.
- */
-export const TOOLS_TOKEN: Permissions = {
-  issues: "write",
-  pull_requests: "write",
-  checks: "read",
-  statuses: "read",
-};
-
-/** A retro's server's token on ASF's own repo: it files the factory's retro tickets, nothing more. */
-export const FACTORY_TOKEN: Permissions = { issues: "write" };
+export const readScope = (file: string): ToolScope => JSON.parse(readFileSync(file, "utf8")) as ToolScope;

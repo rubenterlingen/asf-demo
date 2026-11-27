@@ -1,9 +1,8 @@
 name: Canary
 
-# Daily, and by hand: proves the factory works end to end with real GitHub, Vercel, Redis and
-# Vercel Sandbox. runner/bin/canary.ts adds agent:smoke to asf-demo#44 as the App, so GitHub signs
-# the webhook itself, waits for the smoke run's reply, reads its log in Redis, and takes the label
-# off again.
+# Daily, and by hand: proves the factory works end to end with real GitHub, Vercel and Redis.
+# runner/bin/canary.ts adds agent:smoke to asf-demo#44 as the App, so GitHub signs the webhook
+# itself, waits for the smoke run's reply, and takes the label off again.
 on:
   workflow_dispatch:
   schedule:
@@ -14,6 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
+  actions: read # the smoke run and its job's log
   contents: read
 
 jobs:
@@ -32,7 +32,5 @@ jobs:
         env:
           ASF_APP_CLIENT_ID: ${{ vars.ASF_APP_CLIENT_ID }}
           ASF_APP_PRIVATE_KEY: ${{ secrets.ASF_APP_PRIVATE_KEY }}
-          # The smoke run's log, which its end on the sandbox route writes there.
-          KV_REST_API_URL: ${{ secrets.KV_REST_API_URL }}
-          KV_REST_API_TOKEN: ${{ secrets.KV_REST_API_TOKEN }}
+          ASF_ACTIONS_TOKEN: ${{ github.token }}
         run: node runner/bin/canary.ts

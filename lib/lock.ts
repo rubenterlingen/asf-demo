@@ -23,8 +23,7 @@ const TIMEOUT_MS = 10_000;
 const RETRIES = 5;
 const backoff = (retry: number): number => Math.exp(retry) * 50;
 
-/** Sends one command, trying again after a request that didn't get through or got a 5xx. */
-export async function command(redis: Redis, ...words: string[]): Promise<unknown> {
+async function command(redis: Redis, ...words: string[]): Promise<unknown> {
   const what = `Redis ${words[0] ?? ""}`;
   for (let retry = 0; ; retry++) {
     let failure: string;

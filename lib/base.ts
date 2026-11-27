@@ -41,8 +41,8 @@ import {
 import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
 import type { SubjectView, TicketTracker } from "./tracker.ts";
 import { namingTicket, trackerConfigOf, type Trackers } from "./trackers.ts";
-import { stagedPr } from "./tools/journal.ts";
-import type { RunStore } from "./tools/store.ts";
+import { readJournal, stagedPr } from "./tools/journal.ts";
+import { pushBranch, type Push } from "./workspace.ts";
 import {
   afterCloseOf,
   guarded,
@@ -117,14 +117,15 @@ export async function writeState(stateFile: string, state: State): Promise<void>
   await writeFile(stateFile, JSON.stringify(state));
 }
 
-/** Starts a run on `view`, the subject as `tracker` read it first; returns the state its later steps need. */
+/** Starts a run on `view`, the subject as `tracker` read it first. */
 export async function begin(
   run: Run,
   tracker: TicketTracker,
   view: SubjectView,
+  stateFile: string,
   asf: Asf,
   branch: string,
-): Promise<State> {
+): Promise<void> {
   const state: State = {
     kind: view.kind,
     branch,
@@ -158,7 +159,7 @@ export async function begin(
       console.error("The working comment failed:", error);
     }
   }
-  return state;
+  await writeState(stateFile, state);
 }
 
 /** The cleanup's reply, for a run that failed or stopped, or ended without one of its own. */
@@ -184,21 +185,16 @@ export type EndOptions = {
   /** How long to wait before each new try of routing that failed; ROUTE_RETRY_DELAYS_MS by default. */
   routeRetryDelaysMs?: number[];
   appLogin: string;
-  /** What begin() handed on; undefined when it never got as far as the labels. */
-  state: State | undefined;
-  /** How the agent ended; undefined when the job stopped before it finished. */
+  stateFile: string;
+  /** How run.ts ended; undefined when the job stopped before it finished. */
   result: Result | undefined;
+  /** The agent's checkout, and how to push from it with the App's full token. */
+  workspace: Omit<Push, "subject" | "branch">;
   /**
-   * Where the git host's pages are, and how to push the run's branch from the agent's checkout
-   * with the App's full token (lib/workspace.ts pushBranch), saying whether it pushed. None on the
-   * sandbox route, which pushes nothing yet, as only smoke runs there.
+   * The run's ASF tool server's journal of writes (lib/tools/), and the file it writes when it
+   * refused a write for a secret: the run has failed then.
    */
-  workspace?: { serverUrl: string; push: (branch: string) => Promise<boolean> };
-  /**
-   * The run's ASF tools' journal of writes (lib/tools/), and why a write failed the run, when the
-   * tools refused one for a secret.
-   */
-  tools: Pick<RunStore, "journal" | "failed">;
+  tools: { journal: string; failed: string };
 };
 
 /**
@@ -208,7 +204,7 @@ export type EndOptions = {
 function prReference(run: Run, options: EndOptions, number: number): string {
   if (trackerConfigOf(run.subject).kind !== "jira") return `#${String(number)}`;
   const path = `${repoPath(run.subject.repo)}#${String(number)}`;
-  return `[${path}](${options.workspace?.serverUrl ?? "https://github.com"}/${repoPath(run.subject.repo)}/pull/${String(number)})`;
+  return `[${path}](${options.workspace.serverUrl}/${repoPath(run.subject.repo)}/pull/${String(number)})`;
 }
 
 /**
@@ -224,12 +220,8 @@ async function deliver(
 ): Promise<void> {
   const { gh } = options;
   const { repo } = run.subject;
+  const pushed = await pushBranch({ ...options.workspace, subject: run.subject, branch: state.branch });
   const pr = prOf(run.task);
-  if (!options.workspace) {
-    if (pr) throw new Error(`${run.task} has no checkout to push from.`);
-    return;
-  }
-  const pushed = await options.workspace.push(state.branch);
   if (!pushed || !pr) return;
   const open = (await gh.pullsFrom(repo, state.branch)).find((p) => p.open);
   let reply: string;
@@ -274,9 +266,11 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
 
   // Without state, begin() never got as far as the labels. A working comment it posted is left to
   // the next run's sweep below.
-  const { state } = options;
+  const state = await readState(options.stateFile);
   if (!state) return errors;
-  const refused = await attempt(() => options.tools.failed());
+  const refused = existsSync(options.tools.failed)
+    ? (await readFile(options.tools.failed, "utf8")).trim()
+    : undefined;
   if (refused) {
     console.error(`The run failed: ${refused}`);
     result = "failed";
@@ -284,15 +278,16 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   // A run that signalled completion without the reply its task must write hasn't done its work:
   // it fails, and tries again, so the cleanup's "I've finished …" never hides it. Then the push,
   // and the PR, so the reply that names the PR is the run's own.
-  const journal = await attempt(() => options.tools.journal());
-  const wroteReply = journal?.some((done) => done.tool === "reply");
+  const wroteReply = await attempt(() =>
+    Promise.resolve(readJournal(options.tools.journal).some((done) => done.tool === "reply")),
+  );
   if (result === "success" && mustReply(run.task) && !wroteReply) {
     errors.push(new Error(`${run.task} wrote no reply, which its prompt asks for.`));
     result = "failed";
   }
   if (result === "success") {
     const delivered = await attempt(async () => {
-      await deliver(run, state, options, stagedPr(journal ?? []));
+      await deliver(run, state, options, stagedPr(options.tools.journal));
       return true;
     }, false);
     if (!delivered) result = "failed";

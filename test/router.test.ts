@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, test } from "node:test";
 import { lockKey } from "../lib/router.ts";
 import { parseRepo } from "../lib/subject.ts";
-import { sandboxMinutes, TASKS, type TaskName } from "../lib/tasks.ts";
+import { TASKS, type TaskName } from "../lib/tasks.ts";
 import type { Scenario } from "./support/fake-claude.ts";
 import { BOT_LOGIN } from "./support/fake-github.ts";
 import { REPO, World, type Job } from "./support/world.ts";
@@ -155,14 +155,14 @@ test("a deleted comment isn't input: it starts nothing and stops nothing", async
 });
 
 test("a run that replied still runs while Actions hasn't completed it, when it may reply again", async () => {
-  ticket();
+  ticket().labels.push("agent:smoke");
   await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Two questions.").id });
   const job = await begin("comment-response");
   world.gh.comment(7, BOT_LOGIN, `One answer.\n\n<!-- asf-reply ${job.runId}-1 ${world.gh.now()} -->`);
 
-  const exit = await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });
+  const exit = await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:smoke" });
 
-  assert.match(exit.output, /Started implement/);
+  assert.match(exit.output, /Started smoke/);
   assert.equal(world.gh.workflowRuns[0]?.conclusion, "cancelled", "the comment response was still at work");
 });
 
@@ -170,8 +170,8 @@ test("an active run past the latest 100 runs still counts as running", async () 
   ticket();
   await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });
   await begin("implement");
-  for (let i = 0; i < 150; i++) world.gh.addRun(8000 + i, "review", 99, { status: "completed" });
-  for (let i = 0; i < 101; i++) world.gh.addRun(9000 + i, "review", 99);
+  for (let i = 0; i < 150; i++) world.gh.addRun(8000 + i, "smoke", 99, { status: "completed" });
+  for (let i = 0; i < 101; i++) world.gh.addRun(9000 + i, "smoke", 99);
 
   const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Wait.").id });
 
@@ -276,8 +276,8 @@ test("the working comment's tag names its task, unclaimed and once its run claim
   assert.deepEqual(tags, [`<!-- asf-working ${String(run?.id)} task=implement -->`]);
 });
 
-test("an implement run that starts unclaimed and unlisted is at work: input waits for it, and agent:working stays", async () => {
-  ticket();
+test("a smoke run that starts unclaimed and unlisted is at work: input waits for it, and agent:working stays", async () => {
+  ticket().labels.push("agent:smoke");
   world.gh.tickMs = 1000;
   world.gh.unlistsQueuedRuns = true;
   world.gh.startsWithoutRunId = true;
@@ -286,19 +286,20 @@ test("an implement run that starts unclaimed and unlisted is at work: input wait
     number: 7,
     event: "issues",
     action: "labeled",
-    label: "agent:implement",
+    label: "agent:smoke",
     actor: BOT_LOGIN,
   });
   const unclaimed = world.gh.subject(7).comments.at(-1)?.body;
 
   const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Wait.").id });
 
-  assert.match(unclaimed ?? "", /<!-- asf-working \(unclaimed\) task=implement -->$/);
-  assert.match(exit.output, /Waiting: implement is running/);
-  assert.deepEqual(started(), [`implement · ${REPO}#7 · queued`]);
+  assert.match(unclaimed ?? "", /<!-- asf-working \(unclaimed\) task=smoke -->$/);
+  assert.match(exit.output, /Waiting: smoke is running/);
+  assert.deepEqual(started(), [`smoke · ${REPO}#7 · queued`]);
   assert.deepEqual(world.gh.subject(7).labels.sort(), [
     "agent:implement",
     "agent:input-pending",
+    "agent:smoke",
     "agent:working",
   ]);
 });
@@ -655,6 +656,36 @@ test("an event the chain guard stops posts no working comment", async () => {
   assert.deepEqual(started(), []);
 });
 
+test("smoke runs the App starts, as the daily canary's, never trip the chain guard nor count for it", async () => {
+  ticket().labels.push("agent:smoke");
+  const smoke = { number: 7, event: "issues", action: "labeled", label: "agent:smoke", actor: BOT_LOGIN };
+  const outputs = [];
+  for (let i = 0; i < 4; i++) {
+    outputs.push((await world.route(smoke)).output);
+    await finish(await begin("smoke"));
+  }
+  const implement = await world.route({ ...smoke, label: "agent:implement" });
+
+  for (const output of outputs) assert.match(output, /Started smoke/);
+  assert.equal(world.gh.subject(7).comments.filter((c) => c.body.startsWith("I've paused")).length, 0);
+  assert.equal(world.gh.subject(7).labels.includes("needs-human"), false);
+  assert.match(implement.output, /Started implement/, "the smoke runs don't count for other tasks");
+});
+
+test("needs-human never holds back a smoke run", async () => {
+  ticket().labels.push("agent:smoke", "needs-human");
+
+  const exit = await world.route({
+    number: 7,
+    event: "issues",
+    action: "labeled",
+    label: "agent:smoke",
+    actor: BOT_LOGIN,
+  });
+
+  assert.match(exit.output, /Started smoke/);
+});
+
 test("input while comment response runs starts it again, and the new run cancels the old one", async () => {
   ticket();
   await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "One.").id });
@@ -683,14 +714,14 @@ test("a run whose job has ended its work no longer counts as running", async () 
 });
 
 test("starting a work task cancels the comment response on the same subject", async () => {
-  world.gh.addSubject(7, "ticket").labels.push("agent:implement");
+  world.gh.addSubject(7, "ticket").labels.push("agent:smoke");
   await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Hello.").id });
   await begin("comment-response");
 
-  const exit = await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });
+  const exit = await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:smoke" });
 
-  assert.match(exit.output, /Started implement/);
-  assert.deepEqual(started(), [`comment-response · ${REPO}#7 · completed`, `implement · ${REPO}#7 · queued`]);
+  assert.match(exit.output, /Started smoke/);
+  assert.deepEqual(started(), [`comment-response · ${REPO}#7 · completed`, `smoke · ${REPO}#7 · queued`]);
 });
 
 test("the chain guard stops a 4th run without human input, until a human writes", async () => {
@@ -890,7 +921,7 @@ test("comment response hands off with a label, and finishes its own run", async 
   ]);
 });
 
-test("each task on Actions starts in the concurrency group its task table says, cancelling as it's interruptible", async () => {
+test("each task starts in the concurrency group its task table says, cancelling as it's interruptible", async () => {
   const labels: Record<TaskName, string> = {
     implement: "agent:implement",
     "comment-response": "agent",
@@ -901,8 +932,7 @@ test("each task on Actions starts in the concurrency group its task table says, 
     retro: "agent:retro",
   };
   world.branch("agent/6");
-  // A task on the sandbox route has no workflow (test/sandbox-route.test.ts).
-  for (const task of (Object.keys(TASKS) as TaskName[]).filter((t) => sandboxMinutes(t) === undefined)) {
+  for (const task of Object.keys(TASKS) as TaskName[]) {
     world.gh.workflowRuns.length = 0;
     // Review works on a PR, retro on a closed one; every other task here on a ticket.
     const kind = task === "review" || task === "retro" ? "pr" : "ticket";
@@ -1243,10 +1273,9 @@ test("after a failed review, comment response restarts it by taking agent:review
   assert.deepEqual(started(), [`comment-response · ${REPO}#8 · in_progress`, `review · ${REPO}#8 · queued`]);
 });
 
-test("a retry starts its task for every task on Actions, also past the chain guard and with needs-human", async () => {
+test("a retry starts its task for every task, also past the chain guard and with needs-human", async () => {
   world.branch("agent/6");
-  const onActions = (Object.keys(TASKS) as TaskName[]).filter((t) => sandboxMinutes(t) === undefined);
-  for (const [i, task] of onActions.entries()) {
+  for (const [i, task] of (Object.keys(TASKS) as TaskName[]).entries()) {
     const number = 20 + i;
     world.gh
       .addSubject(number, task === "review" ? "pr" : "ticket", "agent/6")

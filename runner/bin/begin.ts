@@ -23,8 +23,7 @@ import { runSetup, skipSetup } from "../../lib/setup.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
 import { describeSubject, repoPath } from "../../lib/subject.ts";
 import { handsOff, replyMark, runsSetup, toolsOf } from "../../lib/tasks.ts";
-import { writeToolServer } from "../../lib/tools/config.ts";
-import { FACTORY_TOKEN, TOOLS_TOKEN } from "../../lib/tools/scope.ts";
+import { FACTORY_TOKEN, TOOLS_TOKEN, writeToolServer } from "../../lib/tools/config.ts";
 import { issueRef } from "../../lib/github.ts";
 import { prepare } from "../../lib/workspace.ts";
 
@@ -55,7 +54,7 @@ const { branch } = await prepare({
   asfRoot: ASF_ROOT,
 });
 const asf = connectAsf();
-await writeState(stateFile, await begin(run, tracker, view, asf, branch));
+await begin(run, tracker, view, stateFile, asf, branch);
 await prepareRun(run, { gh, trackers, asf, dir: inputs, view }, stateFile);
 
 // The agent's only route to the ticket tracker: a server of its own, with a token that can't push.

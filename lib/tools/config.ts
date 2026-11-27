@@ -4,7 +4,23 @@
 import { existsSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { RunFiles, ToolScope } from "./scope.ts";
+import type { Permissions } from "../github.ts";
+import type { ToolScope } from "./scope.ts";
+
+/**
+ * The tool server's token on the target repo: Issues and Pull requests write, and the CI results
+ * read_checks reads; never Contents write, so it can't push. The agent can read it in the
+ * server's environment (same user, until the sandbox, #74), so it gives no more than the tools.
+ */
+export const TOOLS_TOKEN: Permissions = {
+  issues: "write",
+  pull_requests: "write",
+  checks: "read",
+  statuses: "read",
+};
+
+/** A retro's server's token on ASF's own repo: it files the factory's retro tickets, nothing more. */
+export const FACTORY_TOKEN: Permissions = { issues: "write" };
 
 const SERVER = join(import.meta.dirname, "server.ts");
 
@@ -25,7 +41,7 @@ export async function writeToolServer({
   secrets,
   env,
 }: {
-  scope: ToolScope & RunFiles;
+  scope: ToolScope;
   scopeFile: string;
   configFile: string;
   token: string;
