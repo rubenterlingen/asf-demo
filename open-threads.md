@@ -107,3 +107,4 @@ What's in flight or waiting, as of 2026-11-23 10:00 UTC. History up to today: [o
 - Waiting on Ruben: portfolio PR #112 (header orange, open), PR #97, #87 needs-human (old).
 - Ruben 2026-11-27: Q171 yes (kit defaults to the customer's CI; cloud later for platform teams after a pilot), Q172 yes (core host-agnostic, ADR). Foundry skipped for now (research kept). Grill open: Q173–Q177 (one run per subject chaining phases, plan auto-go opt-in label, phase checklist comment, phase checkpoints, one review fix round); Q165/Q166 after.
 - Q173–Q192 settled except Q181/Q182/Q184/Q185; see [decision-kit-pivot](decision-kit-pivot.md).
+- Spec #119 filed (platform mode). Builder on the tool token fix. Then rename PR, then #119.
