@@ -15,3 +15,6 @@ Estimates until the spike: warm ~10–20 s per comment; resume adds the VM boot.
 
 ## 2026-11-27: Azure (Q145–Q149), for BBTG, not for a customer
 Vercel first; sandbox seam (getOrCreate, run, extend, stop, readBundle) so ACA dynamic sessions can be a second adapter; model provider per target (Copilot default, BYOK to Foundry). Risks: Claude in Foundry has no EU data zone yet (Global/US only, EU "Coming 2026"); ACA dynamic sessions in preview, pool-level egress on/off only, no filesystem kept found. Filed as a sub-issue of #80.
+
+## 2026-11-27: build now (Q150–Q156, yes)
+No spike (reverted on the branch, 8645f1e). Slice 1 = smoke on the sandbox route. OIDC in the function, so no Vercel token; Ruben adds COPILOT_GITHUB_TOKEN to the receiver's Vercel env once slice 1 is done. The pass: router-signed per run, a capability not a secret (Vercel: firewall header; Azure: session env). asf = one plain HTTP handler (Vercel Function now, Azure Function/Container App later). Journal and run log → Upstash Redis. No git tools: fetch via brokered read-only credential; push only at hand-back from the function; a `push` tool later when a task needs CI mid-run. Orchestrator later: start_worker / hand_back with narrower passes. All in #80's body.
