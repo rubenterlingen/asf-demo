@@ -18,6 +18,7 @@ Memory of the chief-of-staff session for ASF (`rubenterlingen/asf-demo`). Every 
 - [subsystem-receiver](subsystem-receiver.md): the webhook receiver on Vercel.
 
 ## Measurements
+- [decision-kit-pivot](decision-kit-pivot.md): the kit on the customer CI, one run per subject, Jira via workflow_dispatch, rename to factory (2026-11-27).
 - [decision-warm-session](decision-warm-session.md): a warm session per subject, all on Vercel (#80, 2026-11-26).
 - [timings](timings.md): where the time goes from a comment to the working comment and the reply.
 
