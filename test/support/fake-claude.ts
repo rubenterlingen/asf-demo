@@ -38,7 +38,7 @@ export type Scenario = {
    */
   read?: { file: string; out: string };
   /**
-   * Call these ASF tools, in order, through the `asf` server the CLI's MCP config names, and write
+   * Call these factory tools, in order, through the `factory` server the CLI's MCP config names, and write
    * their answers to `out`, as JSON: the server starts as the CLI starts it, with the config's own
    * environment alone.
    */
@@ -96,12 +96,12 @@ function mcpConfig(): string {
   return file;
 }
 
-/** Starts the config's `asf` server and calls each tool, as the CLI does over stdio. */
+/** Starts the config's `factory` server and calls each tool, as the CLI does over stdio. */
 async function callTools(calls: { name: string; args?: Record<string, unknown> }[]): Promise<unknown[]> {
   type Server = { command: string; args: string[]; env: Record<string, string> };
   const config = JSON.parse(readFileSync(mcpConfig(), "utf8")) as { mcpServers: Record<string, Server> };
-  const server = config.mcpServers.asf;
-  if (!server) throw new Error("No asf server in the MCP config.");
+  const server = config.mcpServers.factory;
+  if (!server) throw new Error("No factory server in the MCP config.");
   const child = spawn(server.command, server.args, {
     env: { ...server.env, NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE },
     stdio: ["pipe", "pipe", "inherit"],

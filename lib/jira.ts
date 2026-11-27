@@ -13,7 +13,7 @@ import { readTag, type Reply } from "./reply.ts";
 import type { Entry, LabelChange } from "./retro.ts";
 import type { TicketRef, TicketTracker } from "./tracker.ts";
 
-/** A Jira project in ASF's config (lib/trackers.ts). */
+/** A Jira project in the factory's config (lib/trackers.ts). */
 export type JiraConfig = {
   kind: "jira";
   /** The site, as `rubenterlingen.atlassian.net`. */

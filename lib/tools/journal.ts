@@ -1,4 +1,4 @@
-// The run's journal of the writes its ASF tool server made, one JSON line each: the server reads
+// The run's journal of the writes its factory tool server made, one JSON line each: the server reads
 // it on every call, as the agent's CLI may start it afresh, and End reads what the run did.
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { refText, type CommentRef } from "../reply.ts";

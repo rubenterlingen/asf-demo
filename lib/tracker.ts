@@ -1,4 +1,4 @@
-// The ticket tracker, as the runner talks to it: Begin reads the run's ticket, the run's ASF tool
+// The ticket tracker, as the runner talks to it: Begin reads the run's ticket, the run's factory tool
 // server (lib/tools/) writes the agent's replies, labels and plan, and End its working comment's
 // end. The agent never talks to it itself (docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md). Its implementations are GitHub
 // Issues (lib/github.ts, githubIssues) and Jira (lib/jira.ts); lib/trackers.ts picks a subject's.

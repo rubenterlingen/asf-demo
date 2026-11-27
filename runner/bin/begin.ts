@@ -1,13 +1,13 @@
 // Before the agent runs: the workspace, the state the later steps need, the task's own
-// preparation, and the run's ASF tool server.
+// preparation, and the run's factory tool server.
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   apiUrl,
-  ASF_ROOT,
-  connectAsf,
+  FACTORY_ROOT,
+  connectFactory,
   connectFromEnv,
   mask,
   mintToken,
@@ -32,7 +32,7 @@ const files = stepFiles();
 const { checkout, stateFile, inputs, logFile } = files;
 const repo = repoPath(run.subject.repo);
 // Begin and End work with the App's full token. The agent's git credential only reads the repo;
-// everything else it does goes through the run's ASF tool server.
+// everything else it does goes through the run's factory tool server.
 const { gh, token, login } = await connectFromEnv(run);
 const gitToken = await mintToken(repo, { contents: "read" });
 mask(gitToken);
@@ -51,11 +51,11 @@ const { branch } = await prepare({
   app: { login, id: await gh.userId(login) },
   checkout,
   home: homedir(),
-  asfRoot: ASF_ROOT,
+  factoryRoot: FACTORY_ROOT,
 });
-const asf = connectAsf();
-await begin(run, tracker, view, stateFile, asf, branch);
-await prepareRun(run, { gh, trackers, asf, dir: inputs, view }, stateFile);
+const factory = connectFactory();
+await begin(run, tracker, view, stateFile, factory, branch);
+await prepareRun(run, { gh, trackers, factory, dir: inputs, view }, stateFile);
 
 // The agent's only route to the ticket tracker: a server of its own, with a token that can't push.
 let state = await readState(stateFile);
@@ -65,7 +65,7 @@ if (!state) throw new Error("begin() wrote no state.");
 const carried =
   run.try > 1 && run.workingComment
     ? await downloadJournal(
-        asf,
+        factory,
         journalArtifact(describeSubject(run.subject), run.task, run.workingComment),
       ).catch((error: unknown) => {
         console.error("The earlier try's journal is unknown:", error);
@@ -80,10 +80,10 @@ if (carried) {
 }
 const toolsToken = await mintToken(repo, TOOLS_TOKEN);
 mask(toolsToken);
-// A retro files its factory tickets in ASF's own repo: only its server gets a token there, which
+// A retro files its factory tickets in the factory's own repo: only its server gets a token there, which
 // writes issues and reads nothing the tools offer.
 const filesFactoryTickets = toolsOf(run.task).includes("file_retro_ticket");
-const factoryToken = filesFactoryTickets ? await mintToken(asf.repo, FACTORY_TOKEN) : undefined;
+const factoryToken = filesFactoryTickets ? await mintToken(factory.repo, FACTORY_TOKEN) : undefined;
 if (factoryToken) mask(factoryToken);
 const runLogs = join(inputs, "logs");
 await writeToolServer({
@@ -109,7 +109,7 @@ await writeToolServer({
     journal: files.toolsJournal,
     failFile: files.toolsFailed,
     ...(existsSync(runLogs) ? { runLogs } : {}),
-    ...(factoryToken ? { factory: asf.repo } : {}),
+    ...(factoryToken ? { factory: factory.repo } : {}),
   },
   scopeFile: files.toolsScope,
   configFile: files.mcpConfig,

@@ -1,4 +1,4 @@
-// The only module that talks to GitHub. Its methods are what ASF does, not HTTP verbs.
+// The only module that talks to GitHub. Its methods are what the factory does, not HTTP verbs.
 import { createSign } from "node:crypto";
 import type { ConversationEntry } from "./conversation.ts";
 import type { Input } from "./input.ts";
@@ -169,8 +169,8 @@ export type GitHub = ReturnType<typeof connect>;
 /** An installation token's permissions, as `{ issues: "write" }`. */
 export type Permissions = Record<string, "read" | "write">;
 
-/** ASF's own repo, as owner/name, where the task workflows run, and a client for it. */
-export type Asf = { gh: GitHub; repo: string };
+/** The factory's own repo, as owner/name, where the task workflows run, and a client for it. */
+export type FactoryRepo = { gh: GitHub; repo: string };
 
 /** An issue or PR as GitHub's API names it: by its number. */
 export type IssueRef = { repo: TargetRepo; number: number };
@@ -1242,7 +1242,7 @@ const REVIEWS = `${PAGE} nodes { ${INPUT} state commit { oid } comments(first: 1
 const SUBJECT =
   "id url state title body createdAt author { login } viewerDidAuthor labels(first: 100) { nodes { name } } lastEditedAt editor { login }";
 
-const SUBJECT_QUERY = `query AsfSubject($owner: String!, $name: String!, $number: Int!) {
+const SUBJECT_QUERY = `query FactorySubject($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issueOrPullRequest(number: $number) {
       __typename
@@ -1254,7 +1254,7 @@ const SUBJECT_QUERY = `query AsfSubject($owner: String!, $name: String!, $number
 }`;
 
 /** The last 20 labels added: the canary's label is the newest of them. */
-const LABELED_QUERY = `query AsfLabeled($owner: String!, $name: String!, $number: Int!) {
+const LABELED_QUERY = `query FactoryLabeled($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issueOrPullRequest(number: $number) {
       ... on Issue { timelineItems(last: 20, itemTypes: [LABELED_EVENT]) { nodes { ... on LabeledEvent { createdAt label { name } } } } }
@@ -1263,18 +1263,18 @@ const LABELED_QUERY = `query AsfLabeled($owner: String!, $name: String!, $number
   }
 }`;
 
-const MORE_COMMENTS = `query AsfMoreComments($id: ID!, $after: String!) {
+const MORE_COMMENTS = `query FactoryMoreComments($id: ID!, $after: String!) {
   node(id: $id) {
     ... on Issue { comments(first: 100, after: $after) { ${COMMENTS} } }
     ... on PullRequest { comments(first: 100, after: $after) { ${COMMENTS} } }
   }
 }`;
 
-const MORE_REVIEWS = `query AsfMoreReviews($id: ID!, $after: String!) {
+const MORE_REVIEWS = `query FactoryMoreReviews($id: ID!, $after: String!) {
   node(id: $id) { ... on PullRequest { reviews(first: 100, after: $after) { ${REVIEWS} } } }
 }`;
 
-const MORE_REVIEW_COMMENTS = `query AsfMoreReviewComments($id: ID!, $after: String!) {
+const MORE_REVIEW_COMMENTS = `query FactoryMoreReviewComments($id: ID!, $after: String!) {
   node(id: $id) { ... on PullRequestReview { comments(first: 100, after: $after) { ${PAGE} nodes { ${REVIEW_COMMENT} } } } }
 }`;
 
@@ -1283,7 +1283,7 @@ const ENTRY = "author { login } authorAssociation viewerDidAuthor body createdAt
 const HAS_MORE = "pageInfo { hasNextPage }";
 const LABEL_CHANGE = "createdAt actor { login } label { name }";
 
-const RETRO_QUERY = `query AsfRetroSources($owner: String!, $name: String!, $number: Int!) {
+const RETRO_QUERY = `query FactoryRetroSources($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       id number title body url state createdAt headRefName author { login } authorAssociation
@@ -1302,13 +1302,13 @@ const RETRO_QUERY = `query AsfRetroSources($owner: String!, $name: String!, $num
   }
 }`;
 
-const CLOSING_QUERY = `query AsfClosing($owner: String!, $name: String!, $number: Int!) {
+const CLOSING_QUERY = `query FactoryClosing($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) { title closingIssuesReferences(first: 10) { nodes { number } } }
   }
 }`;
 
-const TICKET_HISTORY_QUERY = `query AsfTicketHistory($owner: String!, $name: String!, $number: Int!) {
+const TICKET_HISTORY_QUERY = `query FactoryTicketHistory($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issue(number: $number) { id title body url lastEditedAt author { login } authorAssociation
       labels(first: 100) { nodes { name } }
@@ -1319,7 +1319,7 @@ const TICKET_HISTORY_QUERY = `query AsfTicketHistory($owner: String!, $name: Str
   }
 }`;
 
-const MORE_RETRO_COMMENTS = `query AsfMoreRetroComments($id: ID!, $after: String!) {
+const MORE_RETRO_COMMENTS = `query FactoryMoreRetroComments($id: ID!, $after: String!) {
   node(id: $id) {
     ... on Issue { comments(first: 100, after: $after) { ${PAGE} nodes { ${ENTRY} } } }
     ... on PullRequest { comments(first: 100, after: $after) { ${PAGE} nodes { ${ENTRY} } } }

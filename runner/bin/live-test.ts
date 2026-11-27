@@ -11,10 +11,10 @@ import { parseRepo } from "../../lib/subject.ts";
 const repo = parseRepo(required("GITHUB_REPOSITORY"));
 // The test account's own token: it acts as a person with Triage, so its labels and comments start
 // the factory as a person's do, and it reads with the same token.
-const gh = connect({ apiUrl: apiUrl(), token: required("ASF_TESTER_TOKEN") });
+const gh = connect({ apiUrl: apiUrl(), token: required("FACTORY_TESTER_TOKEN") });
 // The job's GITHUB_TOKEN makes the label and deletes the branches, which Triage can't, and reads
 // the runs' agent logs.
-const workflow = connect({ apiUrl: apiUrl(), token: required("ASF_ACTIONS_TOKEN") });
+const workflow = connect({ apiUrl: apiUrl(), token: required("FACTORY_ACTIONS_TOKEN") });
 
 // A cancelled job signals the step: the live test stops and closes what it opened.
 const stop = new AbortController();
@@ -29,7 +29,7 @@ const report = await liveTest({
   workflow,
   login: await gh.viewerLogin(),
   repo,
-  pollMs: pollMs("ASF_LIVE_TEST_POLL_MS"),
+  pollMs: pollMs("FACTORY_LIVE_TEST_POLL_MS"),
   signal: stop.signal,
 });
 

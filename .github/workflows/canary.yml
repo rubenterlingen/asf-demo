@@ -9,7 +9,7 @@ on:
     - cron: "47 4 * * *"
 
 concurrency:
-  group: asf-canary
+  group: factory-canary
   cancel-in-progress: false
 
 permissions:
@@ -30,7 +30,7 @@ jobs:
       # Node's own modules only: no install.
       - name: Canary on asf-demo#44
         env:
-          ASF_APP_CLIENT_ID: ${{ vars.ASF_APP_CLIENT_ID }}
-          ASF_APP_PRIVATE_KEY: ${{ secrets.ASF_APP_PRIVATE_KEY }}
-          ASF_ACTIONS_TOKEN: ${{ github.token }}
+          FACTORY_APP_CLIENT_ID: ${{ vars.FACTORY_APP_CLIENT_ID || vars.ASF_APP_CLIENT_ID }}
+          FACTORY_APP_PRIVATE_KEY: ${{ secrets.FACTORY_APP_PRIVATE_KEY || secrets.ASF_APP_PRIVATE_KEY }}
+          FACTORY_ACTIONS_TOKEN: ${{ github.token }}
         run: node runner/bin/canary.ts

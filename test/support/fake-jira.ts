@@ -1,4 +1,4 @@
-// A local HTTP server that answers the Jira Cloud REST API v3 calls ASF makes, from in-memory state,
+// A local HTTP server that answers the Jira Cloud REST API v3 calls the factory makes, from in-memory state,
 // beside the fake GitHub. Tests set up tickets and people on it, run a job or route an event against
 // it, and read the result off it.
 import { createHmac } from "node:crypto";
@@ -9,7 +9,7 @@ import { TAG_PROPERTY } from "../../lib/jira.ts";
 import { readTag } from "../../lib/reply.ts";
 
 export const JIRA_SITE = "rubenterlingen.atlassian.net";
-export const JIRA_EMAIL = "asf@serviceaccount.atlassian.com";
+export const JIRA_EMAIL = "factory@serviceaccount.atlassian.com";
 export const JIRA_TOKEN = "jira-service-token";
 export const JIRA_SECRET = "jira-webhook-secret";
 /** The service account the factory acts as. */
@@ -70,7 +70,7 @@ export class FakeJira {
   });
 
   constructor() {
-    this.addUser({ accountId: SERVICE_ID, displayName: "ASF", accountType: "app" });
+    this.addUser({ accountId: SERVICE_ID, displayName: "Factory", accountType: "app" });
     this.addUser({ accountId: "ruben-id", displayName: "Ruben Terlingen" });
   }
 

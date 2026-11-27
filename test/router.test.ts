@@ -1,5 +1,5 @@
 // The router end to end: one event routed in process under its subject's lock, as the receiver and
-// a run's end do, against the fake GitHub, whose Actions side starts ASF's real workflow files
+// a run's end do, against the fake GitHub, whose Actions side starts the factory's real workflow files
 // with their own run-name and concurrency, and the fake Redis. Task runs begin and end through the
 // real base, as their jobs would, and their ends route their own input-pending and retries.
 import assert from "node:assert/strict";
@@ -955,7 +955,7 @@ test("each task starts in the concurrency group its task table says, cancelling 
     assert.match(exit.output, new RegExp(`Started ${task} `));
     const [run] = world.gh.workflowRuns;
     assert.ok(run);
-    assert.equal(run.group, `asf-${REPO}-7-${TASKS[task].group}`, task);
+    assert.equal(run.group, `factory-${REPO}-7-${TASKS[task].group}`, task);
     assert.equal(run.cancelInProgress, TASKS[task].interruptible, task);
   }
 });

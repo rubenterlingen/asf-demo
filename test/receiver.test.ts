@@ -6,7 +6,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { lockKey } from "../lib/router.ts";
 import { configFromEnv, receive, type ReceiverConfig } from "../lib/receiver.ts";
 import { parseRepo } from "../lib/subject.ts";
-import { ASF_REPO, BOT_LOGIN, CLIENT_ID, INSTALLATION_ID } from "./support/fake-github.ts";
+import { FACTORY_REPO, BOT_LOGIN, CLIENT_ID, INSTALLATION_ID } from "./support/fake-github.ts";
 import { REPO, World } from "./support/world.ts";
 
 const SECRET = "webhook-secret";
@@ -33,7 +33,7 @@ function webhook(event: string, payload: object, secret: string | null = SECRET)
   if (secret !== null) {
     headers["x-hub-signature-256"] = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
   }
-  return new Request("https://asf.example/api/github", { method: "POST", headers, body });
+  return new Request("https://factory.example/api/github", { method: "POST", headers, body });
 }
 
 const sender = (login: string) => ({ sender: { login } });
@@ -177,7 +177,7 @@ test("the routing logs a line as it begins, and one with what it did and its tim
   assert.equal(logged.length, 2);
   assert.equal(logged[0], `Routing issue_comment created on ${REPO}#7…`);
   assert.match(logged[1] ?? "", /^Started comment-response on .*#7\. /);
-  for (const step of ["connect", "connect-asf", "route", "revoke", "total"]) {
+  for (const step of ["connect", "connect-factory", "route", "revoke", "total"]) {
     assert.match(logged[1] ?? "", new RegExp(`(^|, | )${step};dur=\\d+`), step);
   }
 });
@@ -268,7 +268,7 @@ test("what the router ignores gets nothing: no run, no working comment", async (
   world.branch("agent/9");
   const fork = world.gh.addSubject(9, "pr", "agent/9");
   fork.fromFork = true;
-  const note = world.gh.comment(7, BOT_LOGIN, "🤖 ASF finished replying.");
+  const note = world.gh.comment(7, BOT_LOGIN, "🤖 The factory finished replying.");
 
   const results = await Promise.all([
     deliver(webhook("ping", { zen: "Keep it logically awesome." })),
@@ -299,9 +299,9 @@ test("what the router ignores gets nothing: no run, no working comment", async (
 test("the receiver's config comes from Vercel's environment, and names what's missing", () => {
   const env = {
     GITHUB_WEBHOOK_SECRET: SECRET,
-    ASF_APP_CLIENT_ID: CLIENT_ID,
-    ASF_APP_PRIVATE_KEY: "key",
-    ASF_REPO: ASF_REPO,
+    FACTORY_APP_CLIENT_ID: CLIENT_ID,
+    FACTORY_APP_PRIVATE_KEY: "key",
+    FACTORY_REPO: FACTORY_REPO,
     KV_REST_API_URL: "https://redis.example",
     KV_REST_API_TOKEN: "token",
   };
@@ -310,16 +310,68 @@ test("the receiver's config comes from Vercel's environment, and names what's mi
     secret: SECRET,
     clientId: CLIENT_ID,
     privateKey: "key",
-    asfRepo: ASF_REPO,
+    factoryRepo: FACTORY_REPO,
     ref: "main",
     apiUrl: "https://api.github.com",
     redis: { url: "https://redis.example", token: "token" },
     env,
   });
-  assert.equal(configFromEnv({ ...env, ASF_REF: "speed" }).ref, "speed");
+  assert.equal(configFromEnv({ ...env, FACTORY_REF: "speed" }).ref, "speed");
   assert.equal(configFromEnv({ ...env, JIRA_WEBHOOK_SECRET: "jira" }).jiraSecret, "jira");
-  assert.throws(() => configFromEnv({ ...env, ASF_REPO: "" }), /ASF_REPO is not set/);
+  assert.throws(() => configFromEnv({ ...env, FACTORY_REPO: "" }), /FACTORY_REPO is not set/);
   assert.throws(() => configFromEnv({ ...env, KV_REST_API_TOKEN: "" }), /KV_REST_API_TOKEN is not set/);
+});
+
+test("the receiver reads each setting by its FACTORY_ name, and by its old ASF_ name when that's unset", () => {
+  const base = {
+    GITHUB_WEBHOOK_SECRET: SECRET,
+    KV_REST_API_URL: "https://redis.example",
+    KV_REST_API_TOKEN: "token",
+  };
+  const renamed = {
+    ...base,
+    FACTORY_APP_CLIENT_ID: "new-id",
+    FACTORY_APP_PRIVATE_KEY: "new-key",
+    FACTORY_REPO: "rubenterlingen/factory",
+    FACTORY_REF: "next",
+  };
+  const old = {
+    ...base,
+    ASF_APP_CLIENT_ID: "old-id",
+    ASF_APP_PRIVATE_KEY: "old-key",
+    ASF_REPO: "rubenterlingen/asf-demo",
+    ASF_REF: "speed",
+  };
+  const pick = ({ clientId, privateKey, factoryRepo, ref }: ReceiverConfig) => ({
+    clientId,
+    privateKey,
+    factoryRepo,
+    ref,
+  });
+
+  assert.deepEqual(pick(configFromEnv(renamed)), {
+    clientId: "new-id",
+    privateKey: "new-key",
+    factoryRepo: "rubenterlingen/factory",
+    ref: "next",
+  });
+  assert.deepEqual(pick(configFromEnv(old)), {
+    clientId: "old-id",
+    privateKey: "old-key",
+    factoryRepo: "rubenterlingen/asf-demo",
+    ref: "speed",
+  });
+  assert.deepEqual(
+    pick(configFromEnv({ ...old, ...renamed })),
+    pick(configFromEnv(renamed)),
+    "the new name wins",
+  );
+  assert.deepEqual(
+    pick(configFromEnv({ ...old, FACTORY_REPO: "" })).factoryRepo,
+    "rubenterlingen/asf-demo",
+    "an empty one is unset",
+  );
+  assert.throws(() => configFromEnv(base), /FACTORY_APP_CLIENT_ID is not set/);
 });
 
 test("a push to a factory PR with agent:review starts a review, a human's or the App's", async () => {

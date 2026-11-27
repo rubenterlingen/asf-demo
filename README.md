@@ -1,6 +1,6 @@
-# ASF demo
+# Factory demo
 
-A demo of ASF: agents that pick up a repository's tickets, open PRs and answer comments,
+A demo of the factory: agents that pick up a repository's tickets, open PRs and answer comments,
 while humans approve plans and merge.
 
 It runs on GitHub Actions for `rubenterlingen/portfolio`. The long-term goal is an App:
@@ -19,10 +19,10 @@ The App's repository permissions, on the target repo and on asf-demo:
 Begin and end work with the App's full token. A run's agent gets a git credential that only reads
 the target repo (Contents: read), so it can't push, and no other token: no `GH_TOKEN`.
 
-The agent's only route out is the run's ASF tool set, `asf` (`lib/tools/`): an MCP server over
-stdio that Begin sets up, which Claude Code gets with `--mcp-config` and Copilot CLI with
+The agent's only route out is the run's factory tools (`lib/tools/`): an MCP server named `factory`
+over stdio that Begin sets up, which Claude Code gets with `--mcp-config` and Copilot CLI with
 `--additional-mcp-config`, with Copilot's own built-in servers off (`--disable-builtin-mcps`). The
-target repo's own MCP servers still load; one it names `asf` loses to ASF's. The server gets a token
+target repo's own MCP servers still load; one it names `factory` loses to the factory's own. The server gets a token
 of its own, with Issues and Pull requests write, the CI results read and Contents read (GraphQL
 shows a commit only with it), never Contents write; a
 retro's server also gets one that only files issues in asf-demo. Each task's tools are a row in
@@ -87,20 +87,26 @@ how long it took.
 
 asf-demo's Actions variables choose how every task runs:
 
-- `ASF_AGENT`: `claude` (the default) or `copilot`, the CLI the agent runs on.
-- `ASF_COPILOT_MODEL`: the Copilot model; unset means `auto`, Copilot's own pick.
-- `ASF_EFFORT`: how hard the agent thinks, on either CLI: `low`, `medium` or `high`. Unset,
+- `FACTORY_AGENT`: `claude` (the default) or `copilot`, the CLI the agent runs on.
+- `FACTORY_COPILOT_MODEL`: the Copilot model; unset means `auto`, Copilot's own pick.
+- `FACTORY_EFFORT`: how hard the agent thinks, on either CLI: `low`, `medium` or `high`. Unset,
   empty or anything else means `medium`.
 
+These, the App's variable `FACTORY_APP_CLIENT_ID` and secret `FACTORY_APP_PRIVATE_KEY`, the live
+test's secret `FACTORY_TESTER_TOKEN` and the Vercel project's `FACTORY_*` settings were named `ASF_*`
+before the factory was renamed. Each is read by its `ASF_*` name when the `FACTORY_*` one is unset,
+so a setup from before keeps working.
+
 The runner enables corepack, so a target repo whose `package.json` names its `packageManager`
-(pnpm, yarn) has it on PATH. A target repo sets itself up for the agent with an `asf:setup` script
+(pnpm, yarn) has it on PATH. A target repo sets itself up for the agent with a `factory:setup` script
 in its `package.json`, such as
-`"asf:setup": "pnpm install && pnpm exec playwright install --with-deps chromium"`: Begin runs it
-in the target checkout before the agent, with that package manager (`pnpm run asf:setup`; npm
-without one), and skips it when there is none. It runs only for the tasks that may change code and
+`"factory:setup": "pnpm install && pnpm exec playwright install --with-deps chromium"`: Begin runs it
+in the target checkout before the agent, with that package manager (`pnpm run factory:setup`; npm
+without one), and skips it when there is none. A target repo with an `asf:setup` script from before the rename
+renames it to `factory:setup`: Begin runs no other. It runs only for the tasks that may change code and
 run the repo's checks: implement, comment response and retro (`setup` in `lib/tasks.ts`). Triage,
 plan, review and smoke skip it, as a setup can take minutes. It runs with the job's environment
-without ASF's secrets (`lib/setup.ts`): no App key or token, no Jira or Redis credentials, no
+without the factory's secrets (`lib/setup.ts`): no App key or token, no Jira or Redis credentials, no
 Actions file that sets a later step's environment. Its output goes in the job's log and the run log; a setup that
 fails fails the run before the agent starts. Without one, the agent installs what it needs itself.
 
@@ -125,8 +131,8 @@ To set it up:
 
 1. Add Upstash Redis to the Vercel project from the Vercel Marketplace. It sets
    `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
-2. Beside them, the Vercel project needs `GITHUB_WEBHOOK_SECRET`, `ASF_APP_CLIENT_ID`,
-   `ASF_APP_PRIVATE_KEY` and `ASF_REPO` (`rubenterlingen/asf-demo`), and `ASF_REF` for the
+2. Beside them, the Vercel project needs `GITHUB_WEBHOOK_SECRET`, `FACTORY_APP_CLIENT_ID`,
+   `FACTORY_APP_PRIVATE_KEY` and `FACTORY_REPO` (`rubenterlingen/asf-demo`), and `FACTORY_REF` for the
    branch the runs start from when it isn't `main`. The route may run for 300 s
    (`web/vercel.json`), which needs Fluid compute.
 3. In asf-demo's Actions secrets, add the same two, `KV_REST_API_URL` and
@@ -137,7 +143,7 @@ To set it up:
 
 A target repo's ticket trackers are in `lib/trackers.ts` (`TARGETS`), its default first:
 `rubenterlingen/portfolio` has its GitHub Issues, then Jira project `POR` on
-`rubenterlingen.atlassian.net`. ASF acts on the events of each. A ticket's key says where it lives:
+`rubenterlingen.atlassian.net`. The factory acts on the events of each. A ticket's key says where it lives:
 `42` is a GitHub issue, `POR-1` a ticket of `POR`, worked on `agent/POR-1`. A ticket the factory
 files that follows no other, as a retro's ticket about the repo, goes in the default ticket tracker.
 PRs stay on GitHub: a PR names its GitHub ticket with `Closes #42` in its body, and its Jira ticket
@@ -146,14 +152,14 @@ Implement's end puts the key there; review and retro read every ticket a PR name
 
 On Jira the factory sets the same labels, and never a ticket's status. Begin shows the agent Jira's
 rich text as Markdown, a mention as `@Display Name`, and the tool server posts the agent's Markdown
-as Jira's (`lib/adf.ts`). A comment's hidden tag is a comment property, `asf`, which people don't see. A
+as Jira's (`lib/adf.ts`). A comment's hidden tag is a comment property, `asf` (its name from before the rename, which existing comments carry), which people don't see. A
 person directs the factory on a Jira ticket when they wrote on it (its body, a comment, a label
 or an edit) with a person's account (type `atlassian`, not `app` or `customer`). Jira lets only
 those with access to the project write there, so **whoever may comment on a paired project may
 direct the factory there**: the project's permission scheme is the gate. The service account needs
 no admin role for this.
 
-ASF calls Jira's REST API v3 as an Atlassian service account, through Atlassian's API gateway
+The factory calls Jira's REST API v3 as an Atlassian service account, through Atlassian's API gateway
 (`https://api.atlassian.com/ex/jira/<cloud ID>`; the cloud ID comes from the site's
 `/_edge/tenant_info`): with Basic auth when `JIRA_EMAIL` is set, else with the token as a Bearer
 token. Its token needs the scopes `read:jira-work`, `write:jira-work` and `read:jira-user`: the last
@@ -223,7 +229,7 @@ To set it up:
 
 1. Create the GitHub account `asf-tester`, and give it Triage on asf-demo.
 2. Make a classic personal access token for it with the `public_repo` scope (`repo` while
-   asf-demo is private), and add it to asf-demo's Actions secrets as `ASF_TESTER_TOKEN`: a
+   asf-demo is private), and add it to asf-demo's Actions secrets as `FACTORY_TESTER_TOKEN`: a
    fine-grained token can't reach a repo another person owns. The account opens, labels, comments
    and closes with it, and reads with it; the job's own token makes the `live-test` label and
    deletes the PRs' branches, which Triage can't.

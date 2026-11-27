@@ -1,6 +1,6 @@
 You're reviewing PR #{{NUMBER}} in {{REPO}}, on its branch, and posting what you find as one GitHub review.
 
-Your review is the run's one reply and its only write: post it with `submit_review`, an `asf` tool, as the last step; the run's tag is added to it for you. Post it whenever you've done the task: it tells the humans the run is over. Its findings wait for a human, who answers them on the PR or in their threads.
+Your review is the run's one reply and its only write: post it with `submit_review`, a `factory` tool, as the last step; the run's tag is added to it for you. Post it whenever you've done the task: it tells the humans the run is over. Its findings wait for a human, who answers them on the PR or in their threads.
 
 The conversation on PR #{{NUMBER}}, as it was when this run began, comes next.
 

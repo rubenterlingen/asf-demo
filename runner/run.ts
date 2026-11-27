@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { runTask } from "../lib/agent.ts";
-import { ASF_ROOT, readAgent, readRun, required, stepFiles } from "../lib/env.ts";
+import { FACTORY_ROOT, readAgent, readRun, required, stepFiles } from "../lib/env.ts";
 import { renderChanges } from "../lib/input.ts";
 import { readState } from "../lib/base.ts";
 import { repoPath, subjectName } from "../lib/subject.ts";
@@ -29,9 +29,9 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 // The agent's own time limit, counted from the job's start, inside the job's timeout: a run that
 // runs out of it is retried, unlike a job cancelled by hand or at the job's timeout. A slow setup
 // leaves the agent less of it, not the job's timeout first.
-const minutes = Number(process.env.ASF_AGENT_MINUTES) || 0;
+const minutes = Number(process.env.FACTORY_AGENT_MINUTES) || 0;
 if (minutes > 0) {
-  const jobStarted = Number(process.env.ASF_JOB_STARTED) || Date.now();
+  const jobStarted = Number(process.env.FACTORY_JOB_STARTED) || Date.now();
   setTimeout(
     () => {
       writeFileSync(resultFile, "timeout");
@@ -48,7 +48,7 @@ if (minutes > 0) {
  */
 async function withEarlier(promptFile: string, earlier: string | undefined): Promise<string> {
   if (!earlier) return promptFile;
-  const file = join(dirname(stateFile), "asf-prompt.md");
+  const file = join(dirname(stateFile), "factory-prompt.md");
   await writeFile(file, `${earlier}\n\n${await readFile(promptFile, "utf8")}`);
   return file;
 }
@@ -57,9 +57,9 @@ const { agent, model, effort } = readAgent();
 const { result, message } = await runTask({
   agent,
   name: run.task,
-  promptFile: await withEarlier(resolve(ASF_ROOT, required("ASF_PROMPT_FILE")), state.earlier),
+  promptFile: await withEarlier(resolve(FACTORY_ROOT, required("FACTORY_PROMPT_FILE")), state.earlier),
   promptArgs: {
-    ...(JSON.parse(process.env.ASF_PROMPT_ARGS ?? "{}") as Record<string, string>),
+    ...(JSON.parse(process.env.FACTORY_PROMPT_ARGS ?? "{}") as Record<string, string>),
     REPO: repoPath(run.subject.repo),
     NUMBER: run.subject.key,
     SUBJECT: subjectName(run.subject.key),
@@ -84,7 +84,7 @@ const { result, message } = await runTask({
   },
   model,
   effort,
-  maxIterations: Number(required("ASF_MAX_ITERATIONS")),
+  maxIterations: Number(required("FACTORY_MAX_ITERATIONS")),
   checkout,
   logFile,
   mcpConfig,

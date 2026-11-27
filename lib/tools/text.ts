@@ -1,4 +1,4 @@
-// What the ASF tool set does to the text of a write before it goes out: the mentions, and the
+// What the factory tools do to the text of a write before it goes out: the mentions, and the
 // sections of a body it may change. Local string work, no call.
 
 /** Code, where a mention notifies no one and an `@` is code's own: a fence or an inline span. */

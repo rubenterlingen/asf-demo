@@ -24,7 +24,7 @@ export type Task = {
   checkout: string;
   /** The run log: Sandcastle's lines and the tool server's, each with its time (lib/run-log.ts). */
   logFile: string;
-  /** The MCP config that starts the run's ASF tool server (lib/tools/config.ts). */
+  /** The MCP config that starts the run's factory tool server (lib/tools/config.ts). */
   mcpConfig: string;
   signal: AbortSignal;
 };
@@ -55,12 +55,12 @@ function withFlags<T extends { buildPrintCommand: (options: never) => { command:
 }
 
 /**
- * Copilot CLI with the run's ASF tool server, and `--allow-all-paths`: Sandcastle passes only
+ * Copilot CLI with the run's factory tool server, and `--allow-all-paths`: Sandcastle passes only
  * `--allow-all-tools`, which covers MCP tools, so a non-interactive Copilot is denied every file
  * outside the checkout, as the retro's inputs and the skills in its home folder. The runner is
  * exposed until the sandbox (#74): docs/adr/0001. `--disable-builtin-mcps` keeps Copilot's own
  * GitHub servers, which carry its login, off; the target repo's own servers still load, as
- * `--strict-mcp-config` isn't passed. A server of the target's named `asf` loses to ours: Copilot
+ * `--strict-mcp-config` isn't passed. A server of the target's named `factory` loses to ours: Copilot
  * takes `--additional-mcp-config` over the user's and the workspace's config.
  */
 const copilotWithTools = (model: string, effort: Effort, mcpConfig: string) =>
@@ -70,8 +70,8 @@ const copilotWithTools = (model: string, effort: Effort, mcpConfig: string) =>
   );
 
 /**
- * Claude Code with the run's ASF tool server, beside the target repo's own servers. A server of
- * the target's named `asf` loses to ours: Claude Code takes `--mcp-config` over a project's
+ * Claude Code with the run's factory tool server, beside the target repo's own servers. A server of
+ * the target's named `factory` loses to ours: Claude Code takes `--mcp-config` over a project's
  * `.mcp.json`.
  */
 const claudeWithTools = (model: string, effort: Effort, mcpConfig: string) =>

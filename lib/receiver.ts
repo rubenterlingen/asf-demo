@@ -16,7 +16,7 @@ export type ReceiverConfig = {
   clientId: string;
   privateKey: string;
   /** Where the task workflows run, as owner/name. */
-  asfRepo: string;
+  factoryRepo: string;
   /** The ref of asf-demo the task workflows run from. */
   ref: string;
   apiUrl: string;
@@ -28,18 +28,26 @@ export type ReceiverConfig = {
   env?: NodeJS.ProcessEnv;
 };
 
+/**
+ * A setting `FACTORY_<name>` from `env`, or by its old name `ASF_<name>` when that's unset, so a
+ * project set up before the rename keeps working; undefined when neither is set.
+ */
+function setting(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const set = (value: string | undefined) => (value === "" ? undefined : value);
+  return set(env[`FACTORY_${name}`]) ?? set(env[`ASF_${name}`]);
+}
+
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ReceiverConfig {
-  const required = (name: string): string => {
-    const value = env[name];
+  const required = (name: string, value = env[name]): string => {
     if (!value) throw new Error(`${name} is not set.`);
     return value;
   };
   return {
     secret: required("GITHUB_WEBHOOK_SECRET"),
-    clientId: required("ASF_APP_CLIENT_ID"),
-    privateKey: required("ASF_APP_PRIVATE_KEY"),
-    asfRepo: required("ASF_REPO"),
-    ref: env.ASF_REF ?? "main",
+    clientId: required("FACTORY_APP_CLIENT_ID", setting(env, "APP_CLIENT_ID")),
+    privateKey: required("FACTORY_APP_PRIVATE_KEY", setting(env, "APP_PRIVATE_KEY")),
+    factoryRepo: required("FACTORY_REPO", setting(env, "REPO")),
+    ref: setting(env, "REF") ?? "main",
     apiUrl: env.GITHUB_API_URL ?? "https://api.github.com",
     redis: redisFromEnv(env),
     ...(env.JIRA_WEBHOOK_SECRET ? { jiraSecret: env.JIRA_WEBHOOK_SECRET } : {}),
@@ -110,7 +118,7 @@ export async function receive(request: Request, config: ReceiverConfig): Promise
 /**
  * Handles one delivery of Jira's admin webhook: issue created and updated, and comment created
  * and updated. It is signed as GitHub's is, in `X-Hub-Signature`. A ticket of a Jira project that
- * ASF's config doesn't pair with a target repo (lib/trackers.ts) is ignored; each label change,
+ * The factory's config doesn't pair with a target repo (lib/trackers.ts) is ignored; each label change,
  * edit or comment of the rest is an event for the router, routed in turn.
  */
 export async function receiveJira(request: Request, config: ReceiverConfig): Promise<Delivery> {
@@ -131,7 +139,9 @@ export async function receiveJira(request: Request, config: ReceiverConfig): Pro
   if (!found) return { response: reply(200, `Ignored: ${name} isn't about a ticket.`) };
   const repo = repoOfJiraProject(found.project, found.site);
   if (!repo)
-    return { response: reply(200, `Ignored: ASF has no target repo for Jira project ${found.project}.`) };
+    return {
+      response: reply(200, `Ignored: The factory has no target repo for Jira project ${found.project}.`),
+    };
   const events = found.events.map((event) => parseEvent(JSON.stringify({ ...event, repo: repoPath(repo) })));
   const what = `${name} on ${describeSubject({ repo, key: found.key })}`;
   if (!events.length) return { response: reply(200, `Ignored: ${what} changes nothing the factory reads.`) };
@@ -160,17 +170,17 @@ async function routeDelivery(
   const inTarget = timer.time("connect", () =>
     connectAsApp({ ...credentials, repo: event.subject.repo, installationId }),
   );
-  const inAsf = timer.time("connect-asf", () =>
-    connectAsApp({ ...credentials, repo: parseRepo(config.asfRepo) }),
+  const inFactory = timer.time("connect-factory", () =>
+    connectAsApp({ ...credentials, repo: parseRepo(config.factoryRepo) }),
   );
   let line: string;
   try {
-    const [target, asf] = await Promise.all([inTarget, inAsf]);
+    const [target, factory] = await Promise.all([inTarget, inFactory]);
     const trackers = connectTrackers(target.gh, config.env);
     const router = {
       target: target.gh,
       trackers,
-      asf: { gh: asf.gh, repo: config.asfRepo },
+      factory: { gh: factory.gh, repo: config.factoryRepo },
       ref: config.ref,
       appLogin: target.login,
     };
@@ -192,7 +202,9 @@ async function routeDelivery(
         : `Failed: ${what}: ${String(error)}`;
   } finally {
     await timer.time("revoke", () =>
-      Promise.allSettled([inTarget, inAsf].map(async (connection) => (await connection).gh.revokeToken())),
+      Promise.allSettled(
+        [inTarget, inFactory].map(async (connection) => (await connection).gh.revokeToken()),
+      ),
     );
   }
   console.log(`${line} ${timer.total()}`);

@@ -1,4 +1,4 @@
-name: ASF cleanup
+name: Factory cleanup
 description: >
   Runs runner/bin/end.ts as a post step: at the end of the job, also after a failure or a cancellation,
   where an `if: always()` step inside a composite action doesn't reliably run.

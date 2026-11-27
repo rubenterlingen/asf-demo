@@ -75,7 +75,7 @@ export class FakeRedis {
       case "GET":
         return this.get(args[0] ?? "");
       case "EVAL": {
-        // The scripts ASF sends: when ARGV[1] holds KEYS[1], delete it, or renew it for ARGV[2] ms.
+        // The scripts the factory sends: when ARGV[1] holds KEYS[1], delete it, or renew it for ARGV[2] ms.
         const [script = "", , key = "", owner = "", ms = ""] = args;
         if (!script.includes('redis.call("get", KEYS[1]) == ARGV[1]')) throw new Error("Unknown script");
         if (this.get(key) !== owner) return 0;

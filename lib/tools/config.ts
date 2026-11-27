@@ -1,4 +1,4 @@
-// How the agent's CLI starts the run's ASF tool server: Begin writes the server's scope and an MCP
+// How the agent's CLI starts the run's factory tool server: Begin writes the server's scope and an MCP
 // config, which run.ts hands to Claude Code (`--mcp-config`) or Copilot CLI
 // (`--additional-mcp-config`). Both read the same stdio form.
 import { existsSync, readFileSync } from "node:fs";
@@ -21,7 +21,7 @@ export const TOOLS_TOKEN: Permissions = {
   contents: "read",
 };
 
-/** A retro's server's token on ASF's own repo: it files the factory's retro tickets, nothing more. */
+/** A retro's server's token on the factory's own repo: it files the factory's retro tickets, nothing more. */
 export const FACTORY_TOKEN: Permissions = { issues: "write" };
 
 const SERVER = join(import.meta.dirname, "server.ts");
@@ -31,7 +31,7 @@ const JIRA_VARIABLES = ["JIRA_API_TOKEN", "JIRA_EMAIL", "JIRA_API_URL"];
 
 /**
  * Writes the server's scope to `scopeFile`, and to `configFile` the MCP config that starts it as
- * `asf`, with `token`, Jira's credentials from `env`, and the run's `secrets`, which no write may
+ * `factory`, with `token`, Jira's credentials from `env`, and the run's `secrets`, which no write may
  * hold, in its environment alone.
  */
 export async function writeToolServer({
@@ -47,25 +47,25 @@ export async function writeToolServer({
   scopeFile: string;
   configFile: string;
   token: string;
-  /** A retro's: Issues write on ASF's own repo alone, for its factory tickets. */
+  /** A retro's: Issues write on the factory's own repo alone, for its factory tickets. */
   factoryToken?: string;
   secrets: string[];
   env: NodeJS.ProcessEnv;
 }): Promise<void> {
   await writeFile(scopeFile, JSON.stringify(scope), { mode: 0o600 });
   const jira = Object.fromEntries(JIRA_VARIABLES.flatMap((name) => (env[name] ? [[name, env[name]]] : [])));
-  const asf = {
+  const factory = {
     type: "stdio",
     command: process.execPath,
     args: [SERVER, scopeFile],
     env: {
       ...jira,
-      ASF_TOOLS_TOKEN: token,
-      ...(factoryToken ? { ASF_TOOLS_FACTORY_TOKEN: factoryToken } : {}),
-      ASF_TOOLS_SECRETS: JSON.stringify(secrets),
+      FACTORY_TOOLS_TOKEN: token,
+      ...(factoryToken ? { FACTORY_TOOLS_FACTORY_TOKEN: factoryToken } : {}),
+      FACTORY_TOOLS_SECRETS: JSON.stringify(secrets),
     },
   };
-  await writeFile(configFile, JSON.stringify({ mcpServers: { asf } }), { mode: 0o600 });
+  await writeFile(configFile, JSON.stringify({ mcpServers: { factory } }), { mode: 0o600 });
 }
 
 /**
@@ -76,12 +76,12 @@ export function toolSecrets(configFile: string): string[] {
   if (!existsSync(configFile)) return [];
   // The agent could have changed the file: one End can't read leaves the token shapes to the scan.
   try {
-    type Config = { mcpServers: { asf?: { env?: Record<string, string> } } };
-    const env = (JSON.parse(readFileSync(configFile, "utf8")) as Config).mcpServers.asf?.env ?? {};
-    const secrets = JSON.parse(env.ASF_TOOLS_SECRETS ?? "[]") as unknown;
+    type Config = { mcpServers: { factory?: { env?: Record<string, string> } } };
+    const env = (JSON.parse(readFileSync(configFile, "utf8")) as Config).mcpServers.factory?.env ?? {};
+    const secrets = JSON.parse(env.FACTORY_TOOLS_SECRETS ?? "[]") as unknown;
     return [
-      env.ASF_TOOLS_TOKEN ?? "",
-      env.ASF_TOOLS_FACTORY_TOKEN ?? "",
+      env.FACTORY_TOOLS_TOKEN ?? "",
+      env.FACTORY_TOOLS_FACTORY_TOKEN ?? "",
       ...(Array.isArray(secrets) ? secrets.map(String) : []),
     ];
   } catch {

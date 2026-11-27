@@ -1,4 +1,4 @@
-// The ASF tool set: the agent's only route out, in the glossary's verbs, built on the ticket
+// The factory tools: the agent's only route out, in the glossary's verbs, built on the ticket
 // tracker (lib/tracker.ts) and the git host. The rules live here, in code, not in the prompts:
 // a task gets only its own tools (lib/tasks.ts `tools`), scope comes from the run (scope.ts),
 // every call goes in the run log, and every write is scanned for the run's secrets, checked
@@ -25,8 +25,8 @@ export type ToolContext = {
   gh: GitHub;
   trackers: Trackers;
   /**
-   * ASF's own ticket tracker, for a retro's factory tickets; none when the run may not file there.
-   * It only files: no tool reads ASF's own repo.
+   * The factory's own ticket tracker, for a retro's factory tickets; none when the run may not file there.
+   * It only files: no tool reads the factory's own repo.
    */
   factory?: Filing;
   /** The run's secret values, which no write may hold. */
@@ -601,8 +601,8 @@ function fits(param: Param, value: unknown): boolean {
 
 const isTool = (name: string): name is ToolName => Object.hasOwn(TOOLS, name);
 
-/** The ASF tool server for one run: the task's own tools, under its rules. */
-export function asfTools(context: ToolContext): ToolServer {
+/** The factory tool server for one run: the task's own tools, under its rules. */
+export function factoryTools(context: ToolContext): ToolServer {
   const { scope } = context;
   const own = toolsOf(scope.task);
   const subject = scope.subject;
@@ -625,7 +625,7 @@ export function asfTools(context: ToolContext): ToolServer {
     const started = Date.now();
     const args = rawArgs;
     const outcome = (what: string) => {
-      log(`asf ${name} ${what} ${String(Date.now() - started)}ms ${shown(args, context.secrets)}`);
+      log(`factory ${name} ${what} ${String(Date.now() - started)}ms ${shown(args, context.secrets)}`);
     };
     try {
       if (!isTool(name) || !own.includes(name)) return refuse(`${name} isn't one of ${scope.task}'s tools.`);
@@ -707,5 +707,5 @@ export function asfTools(context: ToolContext): ToolServer {
       };
     });
 
-  return { name: "asf", version: "1", list, call };
+  return { name: "factory", version: "1", list, call };
 }

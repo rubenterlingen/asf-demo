@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This repo is the demo of ASF, the factory that works on other repos' tickets. Its language is in [`GLOSSARY.md`](GLOSSARY.md).
+This repo is the demo of the factory, which works on other repos' tickets. Its language is in [`GLOSSARY.md`](GLOSSARY.md).
 
 ## Layout
 

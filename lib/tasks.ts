@@ -25,7 +25,7 @@ export type TaskInfo = {
   /** Triage: its reply can hand the input on to a comment response, which its end then starts. */
   handsOff?: true;
   /**
-   * The prompt asks the agent for a reply, through the ASF tools' `reply`: a run that
+   * The prompt asks the agent for a reply, through the factory tools' `reply`: a run that
    * signals completion without one hasn't done its work, and fails, so the cleanup's "I've
    * finished …" never hides it. Implement's reply is optional, as End posts its PR line, and
    * review's reply is its review, through `submit_review`.
@@ -33,7 +33,7 @@ export type TaskInfo = {
   mustReply?: true;
   /** Its open_pr needs the code review's result: a PR without it is refused, and the run fails. */
   mustReview?: true;
-  /** Begin runs the target's `asf:setup` (lib/setup.ts) first, as the task may change code and run the repo's checks. */
+  /** Begin runs the target's `factory:setup` (lib/setup.ts) first, as the task may change code and run the repo's checks. */
   setup?: true;
   /**
    * Triage: its `hand_off` starts no task while one of these is on the subject, as one put on
@@ -77,7 +77,7 @@ export type TaskInfo = {
    */
   pr?: { reply: boolean };
   /**
-   * The ASF tools its agent may call (lib/tools/): the server offers no other, and refuses any
+   * The factory tools its agent may call (lib/tools/): the server offers no other, and refuses any
    * other by name. What isn't here, the task can't do.
    */
   tools: readonly ToolName[];
@@ -203,7 +203,7 @@ export const mustReply = (task: string): boolean => info(task).mustReply ?? fals
 /** Whether the task's open_pr needs the code review's result. */
 export const mustReview = (task: string): boolean => info(task).mustReview ?? false;
 
-/** Whether Begin runs the target's `asf:setup` for a task; a task the table doesn't know, it doesn't. */
+/** Whether Begin runs the target's `factory:setup` for a task; a task the table doesn't know, it doesn't. */
 export const runsSetup = (task: string): boolean => info(task).setup ?? false;
 
 /** The mark a successful run's replies carry: a task that takes no input answers none. */
@@ -232,7 +232,7 @@ export const prOf = (task: string): TaskInfo["pr"] => info(task).pr;
 /** The working comment's text; a task without its own says it's thinking. */
 export const workingText = (task: string): string => info(task).working ?? "Thinking…";
 
-/** The ASF tools a task's agent may call; a task the table doesn't know gets none. */
+/** The factory tools a task's agent may call; a task the table doesn't know gets none. */
 export const toolsOf = (task: string): readonly ToolName[] => info(task).tools ?? [];
 
 /** The label that starts a task, which a hand-off to it puts on; none for triage, which `agent` starts. */

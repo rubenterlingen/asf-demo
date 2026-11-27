@@ -10,7 +10,7 @@ import { replyTag, workingBody } from "../lib/reply.ts";
 import {
   ACTIONS_TOKEN,
   APP_KEYS,
-  ASF_REPO,
+  FACTORY_REPO,
   BOT_LOGIN,
   CLIENT_ID,
   FakeGitHub,
@@ -26,12 +26,12 @@ let gh: FakeGitHub;
 let dir: string;
 beforeEach(async () => {
   // asf-demo is the target repo here: the canary's ticket is asf-demo's own.
-  gh = new FakeGitHub(ASF_REPO);
+  gh = new FakeGitHub(FACTORY_REPO);
   // A second per timestamp, so the canary's few calls a poll keep within its windows.
   gh.tickMs = 1000;
   await gh.start();
   gh.addSubject(TICKET, "ticket");
-  dir = mkdtempSync(join(tmpdir(), "asf-canary-"));
+  dir = mkdtempSync(join(tmpdir(), "factory-canary-"));
 });
 afterEach(async () => {
   await gh.stop();
@@ -108,7 +108,8 @@ function factory(steps: Factory): void {
     if ((when = due("start"))) {
       run = gh.addRun(7001, "smoke", TICKET);
       run.title =
-        steps.title ?? `smoke · ${ASF_REPO}#${String(TICKET)} · try 1 · comment ${String(working?.id ?? "")}`;
+        steps.title ??
+        `smoke · ${FACTORY_REPO}#${String(TICKET)} · try 1 · comment ${String(working?.id ?? "")}`;
       run.startedAt = when;
     }
     if ((when = due("reply")) && run) {
@@ -138,11 +139,11 @@ function canary(onSpawn?: (child: ChildProcess) => void): Promise<BinResult> {
     "canary.ts",
     {
       GITHUB_API_URL: gh.url,
-      GITHUB_REPOSITORY: ASF_REPO,
-      ASF_APP_CLIENT_ID: CLIENT_ID,
-      ASF_APP_PRIVATE_KEY: APP_KEYS.privateKey,
-      ASF_ACTIONS_TOKEN: ACTIONS_TOKEN,
-      ASF_CANARY_POLL_MS: "1",
+      GITHUB_REPOSITORY: FACTORY_REPO,
+      FACTORY_APP_CLIENT_ID: CLIENT_ID,
+      FACTORY_APP_PRIVATE_KEY: APP_KEYS.privateKey,
+      FACTORY_ACTIONS_TOKEN: ACTIONS_TOKEN,
+      FACTORY_CANARY_POLL_MS: "1",
     },
     join(dir, "summary.md"),
     onSpawn,

@@ -27,7 +27,7 @@ afterEach(async () => {
 /** Delivers a Jira webhook, signed, and waits for its routing: the answer, and the lines it logged. */
 async function deliver(payload: object, secret?: string): Promise<{ answer: string; line: string }> {
   const { body, headers } = world.jira.delivery(payload, secret);
-  const request = new Request("https://asf.example/api/jira", { method: "POST", headers, body });
+  const request = new Request("https://factory.example/api/jira", { method: "POST", headers, body });
   const { response, routing } = await receiveJira(request, world.receiverConfig("github-secret"));
   return { answer: `${String(response.status)} ${await response.text()}`, line: (await routing) ?? "" };
 }
@@ -88,7 +88,7 @@ async function finish(job: Job): Promise<void> {
   if (run) run.status = "completed";
 }
 
-test("the receiver takes Jira's webhook only with a good signature, and only for a project ASF's config has", async () => {
+test("the receiver takes Jira's webhook only with a good signature, and only for a project the factory's config has", async () => {
   world.jira.addIssue(KEY);
   world.jira.addIssue("OTHER-1");
   const labelled = (key: string) => ({
@@ -103,7 +103,7 @@ test("the receiver takes Jira's webhook only with a good signature, and only for
     line: "",
   });
   const unsigned = await receiveJira(
-    new Request("https://asf.example/api/jira", { method: "POST", body: JSON.stringify(labelled(KEY)) }),
+    new Request("https://factory.example/api/jira", { method: "POST", body: JSON.stringify(labelled(KEY)) }),
     world.receiverConfig("github-secret"),
   );
   assert.equal(unsigned.response.status, 401);
@@ -111,7 +111,7 @@ test("the receiver takes Jira's webhook only with a good signature, and only for
   const withoutSecret = { ...world.receiverConfig("github-secret") };
   delete withoutSecret.jiraSecret;
   const unconfigured = await receiveJira(
-    new Request("https://asf.example/api/jira", { method: "POST", body: JSON.stringify(labelled(KEY)) }),
+    new Request("https://factory.example/api/jira", { method: "POST", body: JSON.stringify(labelled(KEY)) }),
     withoutSecret,
   );
   assert.equal(unconfigured.response.status, 401);
@@ -120,7 +120,7 @@ test("the receiver takes Jira's webhook only with a good signature, and only for
     "Refused: the receiver has no Jira webhook secret (JIRA_WEBHOOK_SECRET).",
   );
   assert.deepEqual(await deliver(labelled("OTHER-1")), {
-    answer: "200 Ignored: ASF has no target repo for Jira project OTHER.",
+    answer: "200 Ignored: The factory has no target repo for Jira project OTHER.",
     line: "",
   });
   assert.deepEqual(world.gh.workflowRuns, [], "neither starts a run");

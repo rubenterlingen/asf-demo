@@ -2,7 +2,7 @@
 // webhook receiver calls it for GitHub's events, and a run's end step for its own input-pending
 // and retry, each in process and under the subject's lock.
 import { isInputEvent, type Event } from "./event.ts";
-import { issueRef, type Asf, type GitHub } from "./github.ts";
+import { issueRef, type FactoryRepo, type GitHub } from "./github.ts";
 import type { SubjectView, TicketTracker } from "./tracker.ts";
 import type { Trackers } from "./trackers.ts";
 import { INPUT_PENDING, NEEDS_HUMAN, WORKING } from "./labels.ts";
@@ -52,7 +52,7 @@ export type RouterContext = {
   /** The target repo's ticket trackers: the router reads a subject from its own, and writes it through it. */
   trackers: Trackers;
   /** asf-demo, with a client that may start, cancel and list its runs. */
-  asf: Asf;
+  factory: FactoryRepo;
   /** The ref of asf-demo that tasks run from. */
   ref: string;
   appLogin: string;
@@ -192,7 +192,7 @@ async function routeOnce(
   const waitsForHuman = asRead.labels.includes(NEEDS_HUMAN) && !human;
   if (human && asRead.labels.includes(NEEDS_HUMAN)) await tracker.removeLabel(event.subject, NEEDS_HUMAN);
 
-  const active = await runsAtWork(router.asf, event.subject, asRead);
+  const active = await runsAtWork(router.factory, event.subject, asRead);
   // The run that sends input-pending or a retry is still finishing, so it would count as running.
   const finishing = event.event === "input-pending" || event.event === "retry";
   // agent:working tells people a work task is at work; the router finds that run itself, in the
@@ -294,11 +294,11 @@ async function routeOnce(
  * on, and the log says so.
  */
 async function cancel(router: RouterContext, run: RunAtWork, known: Set<number>): Promise<void> {
-  const { asf } = router;
-  if (!isStarting(run)) return asf.gh.cancelRun(asf.repo, run.id);
+  const { factory } = router;
+  if (!isStarting(run)) return factory.gh.cancelRun(factory.repo, run.id);
   // One look, under the subject's lock: the lock waits for it, and it's bounded.
   const id = await findRun(router, `${run.task}.yml`, run.workingComment, run.since, known, [0]);
-  if (id !== undefined) return asf.gh.cancelRun(asf.repo, id);
+  if (id !== undefined) return factory.gh.cancelRun(factory.repo, id);
   console.error(
     `The starting ${run.task} run with working comment ${refText(run.workingComment)} wasn't found to cancel: it runs on.`,
   );
@@ -334,7 +334,7 @@ async function start(
   { view, active, running, hold }: AtWork,
   why = "",
 ): Promise<Routed> {
-  const { target, asf } = router;
+  const { target, factory } = router;
   const { subject } = event;
   const tracker = router.trackers.of(subject);
   const comments = commentsOn(tracker, target, subject);
@@ -364,10 +364,10 @@ async function start(
   // the router finds by the runs list and the working comments, not by the label.
   const work = !TASKS[task].interruptible;
   const addedWorking = work && !view.labels.includes(WORKING);
-  let started: Awaited<ReturnType<typeof asf.gh.startWorkflow>>;
+  let started: Awaited<ReturnType<typeof factory.gh.startWorkflow>>;
   try {
     if (work) await tracker.addLabel(subject, WORKING);
-    started = await asf.gh.startWorkflow(asf.repo, file, router.ref, {
+    started = await factory.gh.startWorkflow(factory.repo, file, router.ref, {
       repo: repoPath(subject.repo),
       number: subject.key,
       try: String(event.try),
@@ -441,7 +441,7 @@ async function findRun(
     await sleep(delay);
     let runs: { id: number; title: string }[];
     try {
-      runs = await router.asf.gh.runsSince(router.asf.repo, file, since);
+      runs = await router.factory.gh.runsSince(router.factory.repo, file, since);
     } catch (error) {
       console.error(`Listing the runs of ${file} failed:`, error);
       return undefined;

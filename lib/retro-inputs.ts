@@ -5,7 +5,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { downloadLog } from "./artifacts.ts";
 import { readTag } from "./reply.ts";
-import type { Asf, GitHub } from "./github.ts";
+import type { FactoryRepo, GitHub } from "./github.ts";
 import type { Preparation } from "./prepare.ts";
 import {
   factoryRuns,
@@ -173,13 +173,13 @@ const leftAny = ({ left, textLeftOut }: Sift): boolean =>
 export async function gatherInputs(
   gh: GitHub,
   trackers: Trackers,
-  asf: Asf,
+  factory: FactoryRepo,
   subject: SubjectRef,
   dir: string,
 ): Promise<void> {
   const sources = await readRetro(gh, trackers, subject);
   await mkdir(join(dir, "logs"), { recursive: true });
-  // A target run never reads ASF's own tickets: it only files them, and a person prunes them.
+  // A target run never reads the factory's own tickets: it only files them, and a person prunes them.
   const openTickets = (await trackers.default(subject.repo).openTickets(subject.repo, RETRO_TICKET)).map(
     (ticket) => ({ tracker: "target", ticket }),
   );
@@ -197,7 +197,7 @@ export async function gatherInputs(
   const missing: string[] = [];
   for (const run of factoryRuns(sources)) {
     const line = `- ${run.run}: ${run.task ?? "a task"} on ${subjectName(run.on)}`;
-    if (await downloadLog(asf, run.run, join(dir, "logs", run.run)))
+    if (await downloadLog(factory, run.run, join(dir, "logs", run.run)))
       logs.push(`${line}: \`logs/${run.run}/\``);
     else missing.push(`${line}: no log: Actions keeps them 30 days, and a run that stopped early has none`);
   }
@@ -236,12 +236,12 @@ export async function gatherInputs(
 }
 
 /** The retro's preparation: the inputs, which hold the open retro work of both ticket trackers. */
-export const prepareRetro: Preparation = async ({ gh, trackers, asf, subject, dir }) => {
-  await gatherInputs(gh, trackers, asf, subject, dir);
+export const prepareRetro: Preparation = async ({ gh, trackers, factory, subject, dir }) => {
+  await gatherInputs(gh, trackers, factory, subject, dir);
   return {
     promptArgs: {
       INPUTS: dir,
-      ASF_REPO: asf.repo,
+      FACTORY_REPO: factory.repo,
       BRANCH: `${RETRO_BRANCH}${subject.key}`,
     },
   };

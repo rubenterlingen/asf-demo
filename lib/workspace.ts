@@ -28,7 +28,7 @@ export type Workspace = {
   checkout: string;
   home: string;
   /** The asf-demo checkout: skills, docs and the CLAUDE.md template. */
-  asfRoot: string;
+  factoryRoot: string;
 };
 
 /**
@@ -92,10 +92,10 @@ export async function prepare(workspace: Workspace): Promise<{ branch: string }>
   await git(workspace.checkout, "checkout", "-q", ...(remote.stdout.trim() ? [branch] : ["-b", branch]));
 
   // The same skills and instructions where each agent looks: Claude Code, then Copilot CLI.
-  const skills = join(workspace.asfRoot, ".agents/skills");
+  const skills = join(workspace.factoryRoot, ".agents/skills");
   const instructions = (
-    await readFile(join(workspace.asfRoot, "runner/action/agent-skills.md"), "utf8")
-  ).replaceAll("{{ASF}}", workspace.asfRoot);
+    await readFile(join(workspace.factoryRoot, "runner/action/agent-skills.md"), "utf8")
+  ).replaceAll("{{FACTORY}}", workspace.factoryRoot);
   for (const [dir, file] of [
     [".claude", "CLAUDE.md"],
     [".copilot", "copilot-instructions.md"],
@@ -150,7 +150,7 @@ export async function pushBranch(push: Push): Promise<boolean> {
     .map((line) => line.replace(/^\+/, ""))
     .join("\n");
   const secret = findSecret(added, push.secrets);
-  if (secret) throw new Error(`ASF refused the push of ${push.branch}: its commits hold ${secret}.`);
+  if (secret) throw new Error(`The factory refused the push of ${push.branch}: its commits hold ${secret}.`);
   await git("push", "--no-verify", "-q", cloneUrl(push.serverUrl, push.subject), `${ref}:${ref}`);
   return true;
 }

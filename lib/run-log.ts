@@ -1,4 +1,4 @@
-// The run log: Sandcastle's own log with a timestamp on every line, beside the line the ASF tool
+// The run log: Sandcastle's own log with a timestamp on every line, beside the line the factory tool
 // server writes for each tool call (lib/tools/). Sandcastle has no option to stamp its lines,
 // so it logs to a file of its own, which this copies into the run log as it grows. A run log's
 // permission denials are read here too, for the live test.
@@ -27,7 +27,7 @@ export type RunLog = {
 
 export function openRunLog(logFile: string): RunLog {
   mkdirSync(dirname(logFile), { recursive: true });
-  const dir = mkdtempSync(join(tmpdir(), "asf-run-log-"));
+  const dir = mkdtempSync(join(tmpdir(), "factory-run-log-"));
   const sandcastleLog = join(dir, "sandcastle.log");
   const copy = copier(sandcastleLog, logFile);
   const timer = setInterval(copy.drain, COPY_MS);
