@@ -1,14 +1,30 @@
 // The webhook receiver: GitHub sends the App's events to /api/github, and Jira its admin
 // webhook's to /api/jira (web/app/api/). It checks they come from GitHub or Jira, answers, and then routes
-// the events in process: the routing goes on after the answer.
+// the events in process: the routing goes on after the answer. Beside it, the asf function of the
+// runs on the sandbox route: their tools at /api/asf/mcp, and their end at /api/asf/end.
 import { createHmac, timingSafeEqual } from "node:crypto";
+import type { Effort } from "./agent.ts";
+import type { Result } from "./base.ts";
 import { parseEvent, type Event } from "./event.ts";
-import { connectAsApp } from "./github.ts";
+import { connect, connectAsApp } from "./github.ts";
+import { passOf } from "./pass.ts";
+import {
+  activeRun,
+  finishRun,
+  sandboxRoute,
+  storeOf,
+  type SandboxConfig,
+  type SandboxDeps,
+} from "./sandbox-route.ts";
+import type { Sandboxes } from "./sandbox.ts";
+import { TOOLS_TOKEN } from "./tools/scope.ts";
+import { serveMcpHttp } from "./tools/http.ts";
+import { asfTools } from "./tools/tools.ts";
 import { jiraEvents, type JiraWebhook } from "./jira-webhook.ts";
 import { connectTrackers, repoOfJiraProject, trackerConfigOf } from "./trackers.ts";
-import { LockTimeout, redisFromEnv, type Redis } from "./lock.ts";
-import { routeEvent } from "./router.ts";
-import { describeSubject, parseRepo, repoPath } from "./subject.ts";
+import { LockTimeout, redisFromEnv, withLock, type Redis } from "./lock.ts";
+import { routeEvent, type RouterContext } from "./router.ts";
+import { describeSubject, parseRepo, repoPath, type TargetRepo } from "./subject.ts";
 
 export type ReceiverConfig = {
   /** The App's webhook secret. */
@@ -26,9 +42,36 @@ export type ReceiverConfig = {
   jiraSecret?: string;
   /** Where Jira's credentials are (lib/jira.ts jiraCredentialsFromEnv). */
   env?: NodeJS.ProcessEnv;
+  /** Where the git host's web pages are, as in GITHUB_SERVER_URL. */
+  serverUrl?: string;
+  /** The sandbox route's; without it, a task on that route can't start. */
+  sandbox?: SandboxConfig;
 };
 
-export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ReceiverConfig {
+const isEffort = (level: string | undefined): level is Effort =>
+  level === "low" || level === "medium" || level === "high";
+
+/**
+ * The sandbox route's config, when the environment has it all: the pass's key (ASF_PASS_KEY),
+ * Copilot's token (COPILOT_GITHUB_TOKEN), the asf function's host (ASF_HOST, else the production
+ * domain Vercel names in VERCEL_PROJECT_PRODUCTION_URL) and `sandboxes`, which web/ passes in.
+ */
+function sandboxFromEnv(env: NodeJS.ProcessEnv, sandboxes?: Sandboxes): SandboxConfig | undefined {
+  const host = env.ASF_HOST ?? env.VERCEL_PROJECT_PRODUCTION_URL;
+  const passKey = env.ASF_PASS_KEY;
+  const copilotToken = env.COPILOT_GITHUB_TOKEN;
+  if (!sandboxes || !host || !passKey || !copilotToken) return undefined;
+  return {
+    sandboxes,
+    passKey,
+    host,
+    copilotToken,
+    model: env.ASF_COPILOT_MODEL?.trim() ? env.ASF_COPILOT_MODEL : "auto",
+    effort: isEffort(env.ASF_EFFORT) ? env.ASF_EFFORT : "medium",
+  };
+}
+
+export function configFromEnv(env: NodeJS.ProcessEnv = process.env, sandboxes?: Sandboxes): ReceiverConfig {
   const required = (name: string): string => {
     const value = env[name];
     if (!value) throw new Error(`${name} is not set.`);
@@ -44,6 +87,11 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ReceiverCon
     redis: redisFromEnv(env),
     ...(env.JIRA_WEBHOOK_SECRET ? { jiraSecret: env.JIRA_WEBHOOK_SECRET } : {}),
     env,
+    ...(env.GITHUB_SERVER_URL ? { serverUrl: env.GITHUB_SERVER_URL } : {}),
+    ...(() => {
+      const sandbox = sandboxFromEnv(env, sandboxes);
+      return sandbox ? { sandbox } : {};
+    })(),
   };
 }
 
@@ -155,30 +203,15 @@ async function routeDelivery(
   const [event] = events;
   if (!event) return "";
   const timer = stopwatch();
-  const credentials = { apiUrl: config.apiUrl, clientId: config.clientId, privateKey: config.privateKey };
-  // Both tokens at once: an ignored event pays for minting and revoking asf-demo's.
-  const inTarget = timer.time("connect", () =>
-    connectAsApp({ ...credentials, repo: event.subject.repo, installationId }),
-  );
-  const inAsf = timer.time("connect-asf", () =>
-    connectAsApp({ ...credentials, repo: parseRepo(config.asfRepo) }),
-  );
+  const connection = connectRouter(config, event.subject.repo, installationId, timer);
   let line: string;
   try {
-    const [target, asf] = await Promise.all([inTarget, inAsf]);
-    const trackers = connectTrackers(target.gh, config.env);
-    const router = {
-      target: target.gh,
-      trackers,
-      asf: { gh: asf.gh, repo: config.asfRepo },
-      ref: config.ref,
-      appLogin: target.login,
-    };
+    const { router, trackers } = await connection.router;
     const lines: string[] = [];
     for (const each of events) {
       const tracker = trackerConfigOf(each.subject);
       const own = tracker.kind === "jira" && each.actor === (await trackers.jira(tracker).accountId());
-      const routed = own ? { ...each, actor: target.login } : each;
+      const routed = own ? { ...each, actor: router.appLogin } : each;
       lines.push(
         (await timer.time("route", () => routeEvent(routed, router, config.redis, ROUTE_RETRY_DELAYS_MS)))
           .line,
@@ -191,12 +224,173 @@ async function routeDelivery(
         ? `Dropped: ${what}, as ${error.message}.`
         : `Failed: ${what}: ${String(error)}`;
   } finally {
-    await timer.time("revoke", () =>
-      Promise.allSettled([inTarget, inAsf].map(async (connection) => (await connection).gh.revokeToken())),
-    );
+    await timer.time("revoke", connection.revoke);
   }
   console.log(`${line} ${timer.total()}`);
   return line;
+}
+
+/** The sandbox route's dependencies, from the receiver's config. */
+function sandboxDeps(config: ReceiverConfig, sandbox: SandboxConfig): SandboxDeps {
+  return {
+    ...sandbox,
+    redis: config.redis,
+    apiUrl: config.apiUrl,
+    serverUrl: config.serverUrl ?? "https://github.com",
+    mint: async (repo, permissions) =>
+      (
+        await connectAsApp({
+          apiUrl: config.apiUrl,
+          clientId: config.clientId,
+          privateKey: config.privateKey,
+          repo,
+          permissions,
+        })
+      ).token,
+  };
+}
+
+/**
+ * The router for events on `repo`, as the App: its token for the target, and asf-demo's, both at
+ * once, as an ignored event pays for minting and revoking asf-demo's too. `revoke` revokes both.
+ */
+function connectRouter(
+  config: ReceiverConfig,
+  repo: TargetRepo,
+  installationId?: number,
+  timer = stopwatch(),
+) {
+  const credentials = { apiUrl: config.apiUrl, clientId: config.clientId, privateKey: config.privateKey };
+  const inTarget = timer.time("connect", () => connectAsApp({ ...credentials, repo, installationId }));
+  const inAsf = timer.time("connect-asf", () =>
+    connectAsApp({ ...credentials, repo: parseRepo(config.asfRepo) }),
+  );
+  const router = Promise.all([inTarget, inAsf]).then(([target, asf]) => {
+    const trackers = connectTrackers(target.gh, config.env);
+    const context: RouterContext = {
+      target: target.gh,
+      trackers,
+      asf: { gh: asf.gh, repo: config.asfRepo, redis: config.redis },
+      ref: config.ref,
+      appLogin: target.login,
+      ...(config.sandbox ? { sandbox: sandboxRoute(sandboxDeps(config, config.sandbox)) } : {}),
+    };
+    return { router: context, trackers };
+  });
+  router.catch(() => undefined);
+  const revoke = () =>
+    Promise.allSettled([inTarget, inAsf].map(async (connection) => (await connection).gh.revokeToken()));
+  return { router, revoke };
+}
+
+/** The environment variables whose values the asf function holds: no write may carry one. */
+const FUNCTION_SECRETS = [
+  "ASF_PASS_KEY",
+  "ASF_APP_PRIVATE_KEY",
+  "GITHUB_WEBHOOK_SECRET",
+  "JIRA_API_TOKEN",
+  "JIRA_WEBHOOK_SECRET",
+  "KV_REST_API_TOKEN",
+  "COPILOT_GITHUB_TOKEN",
+];
+
+const functionSecrets = (config: ReceiverConfig): string[] =>
+  FUNCTION_SECRETS.map((name) => config.env?.[name] ?? "").filter(Boolean);
+
+/**
+ * The asf function's tools, for the agent of a run on the sandbox route: MCP over HTTP, scoped by
+ * the run's pass alone. The pass names the run; the run's record, which its launch wrote, holds the
+ * rest of its scope, and it must agree with the pass. A call gets a token of its own, which the
+ * function revokes once the call is answered.
+ */
+export async function receiveTools(request: Request, config: ReceiverConfig): Promise<Response> {
+  const { sandbox } = config;
+  if (!sandbox) return reply(503, "Refused: the sandbox route isn't set up here.");
+  const pass = passOf(request, sandbox.passKey);
+  if (typeof pass === "string") return reply(401, `Refused: ${pass}.`);
+  const record = await activeRun(config.redis, pass);
+  if (typeof record === "string") return reply(401, `Refused: ${record}.`);
+  if (!record.scope) return reply(401, `Refused: run ${pass.run} hasn't begun.`);
+  const scope = { ...record.scope, allowed: pass.tools };
+  const { subject } = record;
+  const token = request.headers.get("authorization")?.slice("Bearer ".length) ?? "";
+  let minted: string | undefined;
+  try {
+    return await serveMcpHttp(request, async (calls) => {
+      if (calls) minted = await sandboxDeps(config, sandbox).mint(subject.repo, TOOLS_TOKEN);
+      // Without a call, nothing reaches the git host: tools/list needs no token.
+      const gh = connect({ apiUrl: config.apiUrl, token: minted ?? "" });
+      const server = asfTools({
+        scope,
+        gh,
+        trackers: connectTrackers(gh, config.env),
+        secrets: [minted ?? "", token, ...functionSecrets(config)].filter(Boolean),
+        store: storeOf(config.redis, record),
+      });
+      // A run's writes go one at a time, as over stdio: the journal's checks see each other's.
+      return {
+        ...server,
+        call: (name, args) => withLock(config.redis, `asf-tools-${pass.run}`, () => server.call(name, args)),
+      };
+    });
+  } finally {
+    if (minted)
+      await connect({ apiUrl: config.apiUrl, token: minted })
+        .revokeToken()
+        .catch(() => undefined);
+  }
+}
+
+const RESULTS: readonly Result[] = ["success", "failed", "timeout", "cancelled"];
+
+/**
+ * The end of a run on the sandbox route, which its wrapper in the VM posts once its agent has
+ * ended, with the run's pass. It answers at once, and ends the run after, as routing does. A pass
+ * whose run isn't the one the body names is an earlier run's wrapper, on a sandbox whose firewall
+ * already holds a newer run's pass: it is ignored.
+ */
+export async function receiveEnd(request: Request, config: ReceiverConfig): Promise<Delivery> {
+  const { sandbox } = config;
+  if (!sandbox) return { response: reply(503, "Refused: the sandbox route isn't set up here.") };
+  const pass = passOf(request, sandbox.passKey);
+  if (typeof pass === "string") return { response: reply(401, `Refused: ${pass}.`) };
+  const record = await activeRun(config.redis, pass);
+  if (typeof record === "string") return { response: reply(401, `Refused: ${record}.`) };
+  const body = JSON.parse(await request.text()) as {
+    run?: string;
+    result?: string;
+    exitCode?: number;
+    output?: string;
+  };
+  if (body.run !== pass.run)
+    return { response: reply(409, `Ignored: the pass is ${pass.run}'s, not ${String(body.run)}'s.`) };
+  const result = RESULTS.find((r) => r === body.result) ?? "failed";
+  const ending = {
+    result,
+    ...(typeof body.exitCode === "number" ? { exitCode: body.exitCode } : {}),
+    ...(typeof body.output === "string" ? { output: body.output } : {}),
+  };
+  const connection = connectRouter(config, parseRepo(pass.target));
+  const ended = (async () => {
+    let line: string;
+    try {
+      const { router } = await connection.router;
+      line = await finishRun(
+        sandboxDeps(config, sandbox),
+        router,
+        record.id,
+        ending,
+        functionSecrets(config),
+      );
+    } catch (error) {
+      line = `Failed: the end of ${pass.run}: ${String(error)}`;
+    } finally {
+      await connection.revoke();
+    }
+    console.log(line);
+    return line;
+  })();
+  return { response: reply(202, `Accepted: the end of ${pass.run}.`), routing: ended };
 }
 
 /** How long each step of a delivery took, in Server-Timing's format, for the log on Vercel. */

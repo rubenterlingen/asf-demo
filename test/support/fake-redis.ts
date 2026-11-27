@@ -1,5 +1,5 @@
 // A local HTTP server that answers Upstash's Redis REST API from memory: a command is a JSON array
-// POSTed to the root with `Authorization: Bearer <token>`. It knows the commands lib/lock.ts sends.
+// POSTed to the root with `Authorization: Bearer <token>`. It knows the commands ASF sends: lib/lock.ts's, and the lists of lib/tools/store.ts.
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -61,6 +61,12 @@ export class FakeRedis {
     return entry.value;
   }
 
+  /** A list's values, as RPUSH keeps it; empty when there is none. */
+  list(key: string): string[] {
+    const value = this.get(key);
+    return value === null ? [] : (JSON.parse(value) as string[]);
+  }
+
   private run([name = "", ...args]: string[]): unknown {
     switch (name.toUpperCase()) {
       case "SET": {
@@ -74,6 +80,31 @@ export class FakeRedis {
       }
       case "GET":
         return this.get(args[0] ?? "");
+      case "DEL":
+        return args.filter((key) => this.keys.delete(key)).length;
+      case "PEXPIRE": {
+        const [key = "", ms = ""] = args;
+        const entry = this.keys.get(key);
+        if (!entry || this.get(key) === null) return 0;
+        entry.expiresAt = Date.now() + Number(ms);
+        return 1;
+      }
+      case "RPUSH": {
+        const [key = "", ...values] = args;
+        const list = this.list(key);
+        list.push(...values);
+        const expiresAt = this.keys.get(key)?.expiresAt ?? Infinity;
+        this.keys.set(key, {
+          value: JSON.stringify(list),
+          expiresAt: this.get(key) === null ? Infinity : expiresAt,
+        });
+        return list.length;
+      }
+      case "LRANGE": {
+        const [key = "", start = "0", stop = "-1"] = args;
+        const list = this.list(key);
+        return list.slice(Number(start), Number(stop) === -1 ? undefined : Number(stop) + 1);
+      }
       case "EVAL": {
         // The scripts ASF sends: when ARGV[1] holds KEYS[1], delete it, or renew it for ARGV[2] ms.
         const [script = "", , key = "", owner = "", ms = ""] = args;

@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { connectAsApp } from "../../lib/github.ts";
 import { parseRepo } from "../../lib/subject.ts";
-import type { ToolScope } from "../../lib/tools/scope.ts";
+import type { RunFiles, ToolScope } from "../../lib/tools/scope.ts";
 import { APP_KEYS, CLIENT_ID } from "./fake-github.ts";
 import { REPO, type World } from "./world.ts";
 
@@ -37,10 +37,10 @@ export class Tools {
   private readonly child: ChildProcessWithoutNullStreams;
   private readonly waiting = new Map<number, (message: Record<string, unknown>) => void>();
   private next = 1;
-  readonly scope: ToolScope;
+  readonly scope: ToolScope & RunFiles;
   stderr = "";
 
-  private constructor(child: ChildProcessWithoutNullStreams, scope: ToolScope) {
+  private constructor(child: ChildProcessWithoutNullStreams, scope: ToolScope & RunFiles) {
     this.child = child;
     this.scope = scope;
     child.stderr.on("data", (chunk: Buffer) => (this.stderr += chunk.toString()));
@@ -68,7 +68,7 @@ export class Tools {
       repo: parseRepo(REPO),
     });
     const { key, ...rest } = scope;
-    const full: ToolScope = {
+    const full: ToolScope & RunFiles = {
       run: "9001-1",
       subject: { repo: parseRepo(REPO), key },
       apiUrl: world.gh.url,

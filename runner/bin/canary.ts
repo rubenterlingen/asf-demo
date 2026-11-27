@@ -2,13 +2,13 @@
 // factory does there (lib/canary.ts), and writes the timings and checks to the job's summary.
 import { appendFile } from "node:fs/promises";
 import { canary, CANARY_TICKET, passed, summary } from "../../lib/canary.ts";
-import { apiUrl, connectAsf, pollMs, required } from "../../lib/env.ts";
+import { apiUrl, pollMs, required } from "../../lib/env.ts";
 import { connectAsApp } from "../../lib/github.ts";
+import { redisFromEnv } from "../../lib/lock.ts";
 import { parseRepo } from "../../lib/subject.ts";
 
-// GITHUB_TOKEN, with actions: read: the smoke run and its log. The canary's ticket is in the same repo.
-const asf = connectAsf();
-const subject = { repo: parseRepo(asf.repo), number: CANARY_TICKET };
+// The canary's ticket is in asf-demo, where the workflow runs.
+const subject = { repo: parseRepo(required("GITHUB_REPOSITORY")), number: CANARY_TICKET };
 
 // The App labels the ticket, so GitHub signs the webhook itself; its token only needs issues.
 const { gh, login } = await connectAsApp({
@@ -30,7 +30,8 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 const report = await canary({
   gh,
   appLogin: login,
-  asf,
+  // The smoke run's log, which its end writes on the sandbox route.
+  redis: redisFromEnv(),
   subject,
   pollMs: pollMs("ASF_CANARY_POLL_MS"),
   signal: stop.signal,

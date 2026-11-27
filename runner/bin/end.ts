@@ -9,6 +9,8 @@ import { connectTrackers } from "../../lib/trackers.ts";
 import { redisFromEnv } from "../../lib/lock.ts";
 import { toolSecrets } from "../../lib/tools/config.ts";
 import { journalArtifact } from "../../lib/tools/journal.ts";
+import { fileStore } from "../../lib/tools/store.ts";
+import { pushBranch } from "../../lib/workspace.ts";
 import { describeSubject } from "../../lib/subject.ts";
 
 /** The secrets End holds beside the App's token, which no commit it pushes may hold. */
@@ -47,17 +49,23 @@ try {
       redis: redisFromEnv(),
       routeRetryDelaysMs: routeRetryDelays(),
       appLogin: login,
-      stateFile,
+      state: await readState(stateFile),
       result: existsSync(resultFile) ? (readFileSync(resultFile, "utf8") as Result) : undefined,
       // The full token pushes what the agent committed, unless the commits hold a secret.
       workspace: {
-        checkout,
         serverUrl: required("GITHUB_SERVER_URL"),
-        token,
-        home: homedir(),
-        secrets: [token, ...endSecrets(process.env), ...toolSecrets(mcpConfig)],
+        push: (branch) =>
+          pushBranch({
+            checkout,
+            subject: run.subject,
+            branch,
+            serverUrl: required("GITHUB_SERVER_URL"),
+            token,
+            home: homedir(),
+            secrets: [token, ...endSecrets(process.env), ...toolSecrets(mcpConfig)],
+          }),
       },
-      tools: { journal: toolsJournal, failed: toolsFailed },
+      tools: fileStore({ runLog: logFile, journal: toolsJournal, failFile: toolsFailed }),
     })),
   );
   await gh.revokeToken();

@@ -1,12 +1,15 @@
-// The canary: proves the factory works end to end with real GitHub, Vercel and Redis. It adds
-// agent:smoke to asf-demo's ticket #44 as the App, so GitHub sends its own signed webhook to the
-// receiver, which starts a smoke run; it times what follows by GitHub's clock, and then leaves #44
-// as it found it: no label, and none of the run's comments.
+// The canary: proves the factory works end to end with real GitHub, Vercel, Redis and Vercel
+// Sandbox. It adds agent:smoke to asf-demo's ticket #44 as the App, so GitHub sends its own signed
+// webhook to the receiver, which starts a smoke run on the sandbox route; it times what follows by
+// GitHub's clock, reads the run's log in Redis, and then leaves #44 as it found it: no label, and
+// none of the run's comments.
 import { addCheck as check, cell, errorLines, pause, resultCell, seconds, type Checked } from "./checks.ts";
-import { subjectOf, type Asf, type CommentEntry, type GitHub, type IssueRef } from "./github.ts";
+import { subjectOf, type CommentEntry, type GitHub, type IssueRef } from "./github.ts";
+import type { Redis } from "./lock.ts";
 import { readTag } from "./reply.ts";
 import { ownerRunId } from "./runs.ts";
 import { describeSubject } from "./subject.ts";
+import { readRunLog } from "./tools/store.ts";
 
 /** The canary's ticket in asf-demo: open, and with no label but the one the canary adds. */
 export const CANARY_TICKET = 44;
@@ -17,8 +20,13 @@ const WORKING_WITHIN_S = 10;
 const REPLY_WITHIN_S = 180;
 /** How long after the reply the run's end may take to delete its working comment. */
 const CLEANUP_GRACE_S = 60;
-/** How long after the reply the smoke run may take to complete, so its log can be read. */
+/** How long after the reply the smoke run's end may take to log how it went. */
 const RUN_DONE_WITHIN_S = 180;
+/**
+ * How far the router's clock, which names a run on the sandbox route by its start in ms, may be
+ * behind GitHub's: a run named earlier than this before the label is an older one.
+ */
+const CLOCKS_MS = 60_000;
 /** How many reads the label may take to show in the ticket's timeline. */
 const LABEL_READS = 10;
 /** The wait between two reads. A smoke run's working comment lives 20 s or more: a read each second sees it. */
@@ -28,28 +36,21 @@ export const CHECKS = {
   working: `Working comment within ${String(WORKING_WITHIN_S)} s of the label`,
   reply: `Reply within ${String(REPLY_WITHIN_S / 60)} minutes of the label`,
   cleanup: "No working comment left after the reply",
-  redis: "No Redis error in the smoke run's log",
+  end: "The smoke run's end logged no error",
 } as const;
-
-/**
- * What the end step logs when Redis fails (lib/lock.ts, lib/router.ts). Only the end step uses
- * Redis in a smoke job, so the whole job's log is searched.
- */
-const REDIS_ERROR =
-  /goes on without its lock|(?:Renewing|Releasing) \S+ failed|is no longer this route's lock|RedisError/;
 
 /** `errors` are what stopped the canary, or failed as it tidied #44. */
 export type CanaryReport = Checked & {
-  /** Seconds from the label, by GitHub's clock; undefined for what never came. */
-  timings: { working?: number; runStart?: number; reply?: number };
+  /** Seconds from the label, by GitHub's clock; the agent's start by the router's. Undefined for what never came. */
+  timings: { working?: number; agentStart?: number; reply?: number };
 };
 
 export type CanaryOptions = {
   /** The App's client for asf-demo, which labels the ticket and reads and deletes its comments. */
   gh: GitHub;
   appLogin: string;
-  /** asf-demo, with a client that reads its runs and their logs. */
-  asf: Asf;
+  /** Where the smoke run's log is. */
+  redis: Redis;
   /** The canary's ticket. */
   subject: IssueRef;
   /** The wait between two reads, in ms; POLL_MS by default. */
@@ -70,7 +71,8 @@ export async function canary(options: CanaryOptions): Promise<CanaryReport> {
   try {
     found.labelAt = await addLabel(options);
     const replied = await waitForReply(options, found.labelAt, report, found);
-    if (replied) await checkLog(options, replied, report);
+    if (found.runId !== undefined) await readTimings(options, found.labelAt, found.runId, report);
+    if (replied) await checkEnd(options, replied, report);
   } catch (error) {
     report.errors.push(error);
   } finally {
@@ -108,12 +110,18 @@ async function addLabel(options: CanaryOptions): Promise<string> {
   return labelAt;
 }
 
-/** The smoke runs on the ticket created since the label, newest first, by their run-name. */
-async function smokeRuns({ asf, subject }: CanaryOptions, labelAt: string) {
-  return (await asf.gh.runsSince(asf.repo, "smoke.yml", labelAt)).filter((run) =>
-    run.title.startsWith(`smoke · ${describeSubject(subjectOf(subject))} · `),
-  );
+/** The run a smoke run's reply or working comment names, when the label started it. */
+function labelsRun(owner: string | undefined, labelAt: string): number | undefined {
+  const id = owner === undefined ? undefined : ownerRunId(owner);
+  return id !== undefined && id >= Date.parse(labelAt) - CLOCKS_MS ? id : undefined;
 }
+
+/** The run log's lines of the run, each as its time and its text. */
+const logOf = async (redis: Redis, runId: number) =>
+  (await readRunLog(redis, `${String(runId)}-1`)).map((line) => {
+    const space = line.indexOf(" ");
+    return { at: line.slice(0, space), text: line.slice(space + 1) };
+  });
 
 /**
  * Waits for the reply of the smoke run the label started, and checks the working comment before
@@ -125,9 +133,9 @@ async function waitForReply(
   report: CanaryReport,
   found: Found,
 ): Promise<{ runId: number; replyAt: string } | undefined> {
-  const { gh, appLogin, asf, subject } = options;
-  let runs: { id: number }[] = [];
+  const { gh, appLogin, subject } = options;
   let workingAt: string | undefined;
+  let workingRun: number | undefined;
   const read = async () => {
     const { comments, readAt } = await gh.commentsSince(subject, labelAt);
     const own = comments.filter(
@@ -136,17 +144,20 @@ async function waitForReply(
     const working = own.filter((c) => readTag(c.body).kind === "working");
     for (const c of working) {
       if (!workingAt || Date.parse(c.createdAt) < Date.parse(workingAt)) workingAt = c.createdAt;
+      const ending = readTag(c.body);
+      workingRun ??= ending.kind === "working" ? labelsRun(ending.run, labelAt) : undefined;
     }
     // Only the reply of a run the label started: an older run's can land in the window too.
-    const replies = own.flatMap((comment) => {
-      const ending = readTag(comment.body);
-      const runId =
-        ending.kind === "reply" && ending.tag.task === "smoke" ? ownerRunId(ending.tag.run) : undefined;
-      return runId === undefined ? [] : [{ comment, runId }];
-    });
-    if (replies.some((r) => !runs.some((run) => run.id === r.runId)))
-      runs = await smokeRuns(options, labelAt);
-    const reply = replies.find((r) => runs.some((run) => run.id === r.runId));
+    const reply = own
+      .flatMap((comment) => {
+        const ending = readTag(comment.body);
+        const runId =
+          ending.kind === "reply" && ending.tag.task === "smoke"
+            ? labelsRun(ending.tag.run, labelAt)
+            : undefined;
+        return runId === undefined ? [] : [{ comment, runId }];
+      })
+      .at(0);
     return { readAt, working, reply };
   };
 
@@ -171,24 +182,11 @@ async function waitForReply(
     reply ? undefined : "none came",
   );
 
-  // Without a reply, the run the label started is the first since it.
-  if (!reply) runs = await smokeRuns(options, labelAt);
-  found.runId = reply?.runId ?? runs.at(-1)?.id;
-  if (found.runId !== undefined) {
-    report.timings.runStart = seconds(labelAt, (await asf.gh.workflowRun(asf.repo, found.runId)).startedAt);
-  }
+  // Without a reply, the run the label started is the one that claimed its working comment.
+  found.runId = reply?.runId ?? workingRun;
   if (!reply) {
     check(report, CHECKS.cleanup, undefined, "no reply");
-    if (found.runId === undefined) {
-      check(
-        report,
-        CHECKS.redis,
-        false,
-        `no smoke run of ${describeSubject(subjectOf(subject))} by its run-name since the label`,
-      );
-    } else {
-      check(report, CHECKS.redis, undefined, "no reply");
-    }
+    check(report, CHECKS.end, undefined, "no reply");
     return undefined;
   }
 
@@ -208,25 +206,41 @@ async function waitForReply(
   return { runId: reply.runId, replyAt };
 }
 
-/** Waits for the smoke run to complete, and checks its log for Redis errors. */
-async function checkLog(
+/** When the run's agent started, by the router's clock, from the run's log. */
+async function readTimings(options: CanaryOptions, labelAt: string, runId: number, report: CanaryReport) {
+  try {
+    const started = (await logOf(options.redis, runId)).find((line) => line.text.startsWith("agent started"));
+    if (started) report.timings.agentStart = seconds(labelAt, started.at);
+  } catch (error) {
+    report.errors.push(error);
+  }
+}
+
+/** Waits for the smoke run's end to log how it went, and checks that it went without an error. */
+async function checkEnd(
   options: CanaryOptions,
   { runId, replyAt }: { runId: number; replyAt: string },
   report: CanaryReport,
 ): Promise<void> {
-  const { asf } = options;
-  let run = await asf.gh.workflowRun(asf.repo, runId);
-  while (run.status !== "completed" && seconds(replyAt, run.readAt) <= RUN_DONE_WITHIN_S) {
-    await waitFor(options);
-    run = await asf.gh.workflowRun(asf.repo, runId);
-  }
-  if (run.status !== "completed") {
-    const within = `${String(RUN_DONE_WITHIN_S / 60)} minutes`;
-    check(report, CHECKS.redis, false, `run ${String(runId)} didn't complete within ${within} of the reply`);
+  const ended = async () =>
+    (await logOf(options.redis, runId)).find((line) => /^end (ok|failed)/.test(line.text))?.text;
+  let line: string | undefined;
+  let readAt = replyAt;
+  try {
+    while ((line = await ended()) === undefined && seconds(replyAt, readAt) <= RUN_DONE_WITHIN_S) {
+      await waitFor(options);
+      readAt = (await options.gh.commentsSince(options.subject, replyAt)).readAt;
+    }
+  } catch (error) {
+    check(report, CHECKS.end, false, `run ${String(runId)}'s log can't be read: ${cell(String(error))}`);
     return;
   }
-  const errors = (await asf.gh.runLog(asf.repo, runId)).split("\n").filter((line) => REDIS_ERROR.test(line));
-  check(report, CHECKS.redis, !errors.length, errors.length ? errors.map(cell).join("<br>") : undefined);
+  if (line === undefined) {
+    const within = `${String(RUN_DONE_WITHIN_S / 60)} minutes`;
+    check(report, CHECKS.end, false, `run ${String(runId)}'s end didn't log within ${within} of the reply`);
+    return;
+  }
+  check(report, CHECKS.end, line === "end ok", line === "end ok" ? undefined : cell(line));
 }
 
 /** Deletes the smoke run's reply and its working comments, so the ticket stays empty. */
@@ -253,7 +267,7 @@ export function summary(report: CanaryReport, subject: IssueRef): string {
     "| From the label to | By GitHub's clock |",
     "| --- | --- |",
     `| the working comment | ${time(report.timings.working)} |`,
-    `| the smoke run's start | ${time(report.timings.runStart)} |`,
+    `| the agent's start | ${time(report.timings.agentStart)} |`,
     `| the reply | ${time(report.timings.reply)} |`,
     "",
     "| Check | Result |",

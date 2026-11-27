@@ -2,6 +2,7 @@
 import { createSign } from "node:crypto";
 import type { ConversationEntry } from "./conversation.ts";
 import type { Input } from "./input.ts";
+import type { Redis } from "./lock.ts";
 import type { Entry, PrSources } from "./retro.ts";
 import { GITHUB_KEY, repoPath, type SubjectRef, type TargetRepo } from "./subject.ts";
 import type { SubjectView, TicketHistory, TicketQuery, TicketTracker } from "./tracker.ts";
@@ -170,7 +171,12 @@ export type GitHub = ReturnType<typeof connect>;
 export type Permissions = Record<string, "read" | "write">;
 
 /** ASF's own repo, as owner/name, where the task workflows run, and a client for it. */
-export type Asf = { gh: GitHub; repo: string };
+export type Asf = {
+  gh: GitHub;
+  repo: string;
+  /** Where the runs on the sandbox route are listed (lib/sandbox-runs.ts); without it, only Actions' runs count. */
+  redis?: Redis;
+};
 
 /** An issue or PR as GitHub's API names it: by its number. */
 export type IssueRef = { repo: TargetRepo; number: number };

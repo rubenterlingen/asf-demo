@@ -24,8 +24,8 @@ export function addToJournal(file: string, done: Done): void {
 }
 
 /** The PR the run staged with open_pr: its last one, which End opens or puts on the open one. */
-export function stagedPr(file: string): { title: string; body: string } | undefined {
-  const done = readJournal(file).findLast((d) => d.tool === "open_pr");
+export function stagedPr(journal: Done[]): { title: string; body: string } | undefined {
+  const done = journal.findLast((d) => d.tool === "open_pr");
   return (done?.result as { staged?: { title: string; body: string } } | undefined)?.staged;
 }
 
