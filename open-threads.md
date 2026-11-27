@@ -109,3 +109,4 @@ What's in flight or waiting, as of 2026-11-23 10:00 UTC. History up to today: [o
 - Q173–Q192 settled except Q181/Q182/Q184/Q185; see [decision-kit-pivot](decision-kit-pivot.md).
 - Spec #119 filed (platform mode). Builder on the tool token fix. Then rename PR, then #119.
 - Token fix: PR asf-demo#120 (400398f): review's `commit { oid }` in the subject query needs Contents: read; TOOLS_TOKEN gains contents: read; fake GitHub now enforces token permissions. 340 tests. Watching CI; merge needs Ruben's OK.
+- 2026-11-27 21:33: #120 merged (5d96e08): tool token reads Contents; comment response on reviewed PRs works again. MCP tools stay central in #119 (per-phase tool lists, hand_off, reply tags, token holder, tracker adapter). Open: Q198 scope holds allowed repos, tools take `repo` from it; Q199 runner owns per-run state across phases, servers stateless. Next: rename PR.
