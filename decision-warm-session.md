@@ -12,3 +12,6 @@ Grilled with Ruben, Q135–Q144. Written into asf-demo #80's body (2026-11-26). 
 Grounding: Copilot CLI 1.0.114 `--help` (`--session-id`, `-p`, `--acp`, COPILOT_HOME); GitHub Docs (chronicle, session persistence); Vercel Sandbox skill (persistent named sandboxes, extendTimeout, Hobby 45 min / Pro 24 h sessions, Hobby 10 concurrent, snapshots expire 30 days after last use, credential brokering via transform).
 
 Estimates until the spike: warm ~10–20 s per comment; resume adds the VM boot.
+
+## 2026-11-27: Azure (Q145–Q149), for BBTG, not for a customer
+Vercel first; sandbox seam (getOrCreate, run, extend, stop, readBundle) so ACA dynamic sessions can be a second adapter; model provider per target (Copilot default, BYOK to Foundry). Risks: Claude in Foundry has no EU data zone yet (Global/US only, EU "Coming 2026"); ACA dynamic sessions in preview, pool-level egress on/off only, no filesystem kept found. Filed as a sub-issue of #80.
