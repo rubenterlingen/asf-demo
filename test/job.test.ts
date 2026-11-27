@@ -2056,7 +2056,7 @@ test("the agent writes through the run's asf tools, on Claude Code and on Copilo
     };
     assert.deepEqual(
       world.gh.tokenPermissions.get(config.mcpServers.asf.env.ASF_TOOLS_TOKEN ?? ""),
-      { issues: "write", pull_requests: "write", checks: "read", statuses: "read" },
+      { issues: "write", pull_requests: "write", checks: "read", statuses: "read", contents: "read" },
       "Issues and Pull requests, never Contents: write",
     );
     assert.match(job.uploadedLog() ?? "", /asf reply ok/, "the call is in the run log");
