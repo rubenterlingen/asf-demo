@@ -10,7 +10,7 @@ A target repo's tickets may live in GitHub Issues or in Jira (#87), so the facto
 ## Consequences
 
 - A tool acts when it is called: a reply stands also when the run fails after it, and a retro's ticket is filed before its PR names it. The push stays at hand-back: the agent commits, and End pushes the run's branch and opens the PR the agent staged.
-- On Actions the server runs as the agent's user, so the agent can read the server's tokens in `/proc`, Jira's among them, until the sandbox (#74). The server's GitHub token has Issues and Pull requests write and never Contents write, and every write, and End's push, is scanned for the run's secrets.
+- On Actions the server runs as the agent's user, so the agent can read the server's tokens in `/proc`, Jira's among them, until the sandbox (#74). The server's GitHub token has Issues and Pull requests write, the CI results and Contents read, and never Contents write, and every write, and End's push, is scanned for the run's secrets.
 - The task's tool list in `lib/tasks.ts` is its permission: what isn't there, the server neither offers nor does.
 - A retry's Begin carries its earlier tries' journal of writes on, so the tools refuse an exact repeat, and its prompt says what was done.
 - On GitHub a PR's comments and labels are its issue's, so a reply on a PR goes through the GitHub Issues tracker too, and one in a review thread through the git host.

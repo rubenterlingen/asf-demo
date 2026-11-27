@@ -110,6 +110,19 @@ export type Subject = {
 /** The fake's answer to one call: JSON, or `raw` bytes such as an artifact's zip. */
 type Answer = { status: number; body?: unknown; raw?: Buffer; contentType?: string };
 
+/** GitHub's answer to a token without the permission a call needs, in REST and in GraphQL. */
+const FORBIDDEN = "Resource not accessible by integration";
+const forbidden: Answer = { status: 403, body: { message: FORBIDDEN } };
+
+/**
+ * The permission a REST read of the target repo needs, by its path under the repo, as GitHub's
+ * "Permissions required for GitHub Apps" lists it: those the tools make.
+ */
+const READ_PERMISSIONS: [RegExp, string][] = [
+  [/^\/pulls(\/|$)/, "pull_requests"],
+  [/^\/issues(\/|$)/, "issues"],
+];
+
 /** A run of one of ASF's workflows, started with workflow_dispatch. */
 export type WorkflowRun = {
   id: number;
@@ -569,6 +582,15 @@ export class FakeGitHub {
     return { status: 404, body: { message: `No fake for ${method} ${path} as the App` } };
   }
 
+  /**
+   * Whether `token` may read what `permission` covers: one limited to fewer permissions than the
+   * App's needs it, at read or write; any other token may.
+   */
+  private mayRead(token: string, permission: string): boolean {
+    const granted = this.tokenPermissions.get(token);
+    return !granted || granted[permission] === "read" || granted[permission] === "write";
+  }
+
   private route(
     method: string,
     rawPath: string,
@@ -583,7 +605,16 @@ export class FakeGitHub {
     const repo = `/repos/${this.repo}`;
     let match: RegExpExecArray | null;
 
-    if (method === "POST" && path === "/graphql") return { status: 200, body: this.graphql(body, viewer) };
+    if (method === "POST" && path === "/graphql") {
+      return {
+        status: 200,
+        body: this.graphql(body, viewer, (permission) => this.mayRead(token, permission)),
+      };
+    }
+    if (method === "GET" && path.startsWith(repo)) {
+      const needs = READ_PERMISSIONS.find(([pattern]) => pattern.test(path.slice(repo.length)))?.[1];
+      if (needs && !this.mayRead(token, needs)) return forbidden;
+    }
     // asf-demo's own tickets, where a retro files the factory's: a fake of their own.
     if (
       this.repo !== ASF_REPO &&
@@ -598,9 +629,7 @@ export class FakeGitHub {
     }
 
     if (method === "GET" && path === "/user") {
-      return token === TESTER_TOKEN
-        ? { status: 200, body: { login: TESTER_LOGIN } }
-        : { status: 403, body: { message: "Resource not accessible by integration" } };
+      return token === TESTER_TOKEN ? { status: 200, body: { login: TESTER_LOGIN } } : forbidden;
     }
     const people = this.people(method, path, viewer, body, query);
     if (people) return people;
@@ -620,7 +649,7 @@ export class FakeGitHub {
         token === ACTIONS_TOKEN || this.tokenRepos.get(token)?.includes(ASF_REPO.split("/")[1] ?? "");
       return asfToken
         ? this.actions(method, path.slice(`/repos/${ASF_REPO}/actions`.length), body, query, version)
-        : { status: 403, body: { message: "Resource not accessible by integration" } };
+        : forbidden;
     }
     if ((match = new RegExp(`^${repo}/issues/comments/(\\d+)$`).exec(path))) {
       const comment = this.findComment(Number(match[1]));
@@ -1112,17 +1141,29 @@ export class FakeGitHub {
     run.conclusion = "cancelled";
   }
 
-  private graphql(body: unknown, viewer: string): unknown {
+  /**
+   * A query's answer as GitHub gives it to a token that may read what `mayRead` says: a field it
+   * may not read is null, with an error for it beside the data.
+   */
+  private graphql(body: unknown, viewer: string, mayRead: (permission: string) => boolean): unknown {
+    const view = new GraphView(viewer, this.associations, mayRead);
+    const answer = this.query(body, view) as Record<string, unknown>;
+    return view.errors.length ? { ...answer, errors: [...view.errors] } : answer;
+  }
+
+  private query(body: unknown, view: GraphView): unknown {
     const { query, variables } = body as { query: string; variables: Record<string, unknown> };
     const operation = /(?:query|mutation) (\w+)/.exec(query)?.[1];
     const after = variables.after as string | undefined;
-    const view = new GraphView(viewer, this.associations);
 
     switch (operation) {
       case "AsfSubject": {
         this.firedRead = this.afterRead;
         this.afterRead = undefined;
         const subject = this.subjects.get(variables.number as number);
+        if (subject && !view.may(subject.kind === "pr" ? "pull_requests" : "issues")) {
+          return { data: { repository: { issueOrPullRequest: null } } };
+        }
         return { data: { repository: { issueOrPullRequest: subject ? view.subject(subject) : null } } };
       }
       case "AsfLabeled": {
@@ -1201,10 +1242,26 @@ class GraphView {
   static readonly PAGE = 100;
   private readonly viewer: string;
   private readonly associations: Map<string, string>;
+  private readonly mayRead: (permission: string) => boolean;
+  /** The fields the token may not read, as GitHub reports each beside the data. */
+  readonly errors: { type: "FORBIDDEN"; message: string }[] = [];
 
-  constructor(viewer: string, associations: Map<string, string>) {
+  constructor(viewer: string, associations: Map<string, string>, mayRead: (permission: string) => boolean) {
     this.viewer = viewer;
     this.associations = associations;
+    this.mayRead = mayRead;
+  }
+
+  /** Whether the token may read what `permission` covers; when not, the error GitHub gives. */
+  may(permission: string): boolean {
+    if (this.mayRead(permission)) return true;
+    this.errors.push({ type: "FORBIDDEN", message: FORBIDDEN });
+    return false;
+  }
+
+  /** A Commit, which is the repo's contents: null without Contents read. */
+  commit<T>(fields: T): T | null {
+    return this.may("contents") ? fields : null;
   }
 
   page<T>(items: T[], after: string | undefined, render: (item: T) => unknown) {
@@ -1245,7 +1302,7 @@ class GraphView {
   review = (r: Review) => ({
     ...this.input(r),
     state: r.state ?? "COMMENTED",
-    commit: r.commit ? { oid: r.commit } : null,
+    commit: r.commit ? this.commit({ oid: r.commit }) : null,
     comments: this.page(r.comments, undefined, this.reviewComment),
   });
 
@@ -1280,7 +1337,7 @@ class GraphView {
         pr.reviews.map((r) => ({
           ...this.entry(r),
           state: r.state ?? "COMMENTED",
-          commit: r.commit ? { oid: r.commit } : null,
+          commit: r.commit ? this.commit({ oid: r.commit }) : null,
           comments: { totalCount: r.comments.length },
         })),
       ),
@@ -1303,7 +1360,7 @@ class GraphView {
       commits: {
         pageInfo: { hasPreviousPage: pr.commits.length > newest.length },
         nodes: newest.map((c) => ({
-          commit: {
+          commit: this.commit({
             oid: c.oid,
             messageHeadline: c.message,
             committedDate: c.committedAt,
@@ -1321,7 +1378,7 @@ class GraphView {
                   ),
                 }
               : null,
-          },
+          }),
         })),
       },
       closingIssuesReferences: nodes(tickets.map((t) => ({ number: t.number }))),

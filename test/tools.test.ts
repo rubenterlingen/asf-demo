@@ -141,6 +141,44 @@ test("plan writes only the plan section, and hands off to implement only on a pe
   assert.deepEqual(world.gh.subject(7).labels, ["agent:implement"]);
 });
 
+test("a PR reviewed at a commit reads with the tools' token, as its review's commit needs Contents read", async () => {
+  world.gh.addSubject(8, "pr", "agent/7");
+  world.gh.review(8, BOT_LOGIN, "No findings.").commit = "head8";
+  tools = await Tools.start(world, { task: "comment-response", key: "8" });
+
+  const read = await tools.call("read_conversation");
+  const checks = await tools.call("read_checks");
+
+  assert.equal(read.isError, false, read.text);
+  assert.deepEqual(
+    (JSON.parse(read.text) as { entries: { kind: string; commit?: string }[] }).entries.map((e) => [
+      e.kind,
+      e.commit,
+    ]),
+    [
+      ["PR body", undefined],
+      ["review", "head8"],
+    ],
+  );
+  assert.equal(checks.isError, false, checks.text);
+});
+
+test("a read outside the token's permissions fails as GitHub fails it, in GraphQL and in REST", async () => {
+  world.gh.addSubject(7, "ticket");
+  world.gh.addSubject(8, "pr", "agent/7");
+  // Issues alone: the PR's GraphQL read, and the ticket's REST read of its branch's PRs, need Pull requests.
+  tools = await Tools.start(world, { task: "triage", key: "8" }, {}, { issues: "write" });
+  const pr = await tools.call("read_conversation");
+  await tools.stop();
+  tools = await Tools.start(world, { task: "triage", key: "7" }, {}, { issues: "write" });
+  const ticket = await tools.call("read_conversation");
+
+  assert.equal(pr.isError, true);
+  assert.match(pr.text, /failed: Resource not accessible by integration$/);
+  assert.equal(ticket.isError, true);
+  assert.match(ticket.text, /GET \/repos\/\S+\/pulls\?\S+: 403 .*Resource not accessible by integration/);
+});
+
 test("a review is a comment, and on GitHub's 422 its findings move into the summary", async () => {
   world.gh.addSubject(8, "pr", "agent/7");
   world.gh.rejectsInlineComments = true;

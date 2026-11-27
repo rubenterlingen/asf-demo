@@ -23,7 +23,8 @@ The agent's only route out is the run's ASF tool set, `asf` (`lib/tools/`): an M
 stdio that Begin sets up, which Claude Code gets with `--mcp-config` and Copilot CLI with
 `--additional-mcp-config`, with Copilot's own built-in servers off (`--disable-builtin-mcps`). The
 target repo's own MCP servers still load; one it names `asf` loses to ASF's. The server gets a token
-of its own, with Issues and Pull requests write and the CI results read, never Contents write; a
+of its own, with Issues and Pull requests write, the CI results read and Contents read (GraphQL
+shows a commit only with it), never Contents write; a
 retro's server also gets one that only files issues in asf-demo. Each task's tools are a row in
 `lib/tasks.ts` (`tools`), and the rules live in the server's code: every call goes in the run log;
 a write that holds one of the run's secrets or a token's shape is refused and fails the run; an

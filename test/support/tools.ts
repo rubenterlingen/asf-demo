@@ -4,8 +4,9 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { connectAsApp } from "../../lib/github.ts";
+import { connectAsApp, type Permissions } from "../../lib/github.ts";
 import { parseRepo } from "../../lib/subject.ts";
+import { TOOLS_TOKEN } from "../../lib/tools/config.ts";
 import type { ToolScope } from "../../lib/tools/scope.ts";
 import { APP_KEYS, CLIENT_ID } from "./fake-github.ts";
 import { REPO, type World } from "./world.ts";
@@ -54,18 +55,21 @@ export class Tools {
 
   /**
    * Starts the server for a run of `scope.task` on ticket or PR `scope.key` of the target repo, with
-   * an installation token of the App's, and says hello as an MCP client does.
+   * an installation token of the App's limited to `permissions`, Begin's by default, and says hello
+   * as an MCP client does.
    */
   static async start(
     world: World,
     scope: Partial<ToolScope> & { task: string; key: string },
     env: Record<string, string> = {},
+    permissions: Permissions = TOOLS_TOKEN,
   ): Promise<Tools> {
     const { token } = await connectAsApp({
       apiUrl: world.gh.url,
       clientId: CLIENT_ID,
       privateKey: APP_KEYS.privateKey,
       repo: parseRepo(REPO),
+      permissions,
     });
     const { key, ...rest } = scope;
     const full: ToolScope = {
