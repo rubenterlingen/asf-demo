@@ -1,6 +1,6 @@
 // Reads the job's environment, as the composite action sets it. Only the entry points use this.
 import { join, resolve } from "node:path";
-import type { AgentName, Effort } from "./agent.ts";
+import type { AgentName, Effort } from "./agent-kind.ts";
 import { connect, connectAsApp, type Asf, type Permissions } from "./github.ts";
 import { redisFromEnv } from "./lock.ts";
 import type { Run } from "./base.ts";

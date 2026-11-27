@@ -3,7 +3,7 @@
 // the events in process: the routing goes on after the answer. Beside it, the asf function of the
 // runs on the sandbox route: their tools at /api/asf/mcp, and their end at /api/asf/end.
 import { createHmac, timingSafeEqual } from "node:crypto";
-import type { Effort } from "./agent.ts";
+import type { Effort } from "./agent-kind.ts";
 import type { Result } from "./base.ts";
 import { parseEvent, type Event } from "./event.ts";
 import { connect, connectAsApp } from "./github.ts";

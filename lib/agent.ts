@@ -5,11 +5,9 @@ import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import type { Result } from "./base.ts";
 import { openRunLog } from "./run-log.ts";
 
-/** The CLI a task runs on: Claude Code, or GitHub Copilot CLI. */
-export type AgentName = "claude" | "copilot";
+import type { AgentName, Effort } from "./agent-kind.ts";
 
-/** How hard the agent thinks: a level both CLIs take. */
-export type Effort = "low" | "medium" | "high";
+export type { AgentName, Effort };
 
 export type Task = {
   agent: AgentName;

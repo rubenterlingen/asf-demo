@@ -6,7 +6,7 @@
 // (/api/asf/mcp), reached with the pass the sandbox's firewall adds. Why:
 // docs/adr/0003-a-warm-session-per-subject-on-vercel-sandbox.md.
 import { createHash } from "node:crypto";
-import type { Effort } from "./agent.ts";
+import type { Effort } from "./agent-kind.ts";
 import { begin, end, runName, runTag, type Result, type Run } from "./base.ts";
 import { issueRef, type Permissions } from "./github.ts";
 import { command, type Redis } from "./lock.ts";
