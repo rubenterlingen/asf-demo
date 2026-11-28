@@ -114,3 +114,8 @@ What's in flight or waiting, as of 2026-11-23 10:00 UTC. History up to today: [o
 - Rename: PR asf-demo#121 (bc99bff, 343 tests). Fallback FACTORY_X || ASF_X in workflows and receiver (setting()). Kept: hidden tags asf-*, Jira `asf` property, asf-route-/asf-journal-, asf-demo, asf-tester. After merge: portfolio's asf:setup → factory:setup (ticket for the factory, if Ruben agrees). New FACTORY_* names listed in the PR.
 - 2026-11-28: Ruben: hidden tags say factory too, no back-compat (no real users). 29858e8 on #121: factory-reply/-working/-paused/-status, Jira property `factory`, factory-route-, factory-journal-. 343 tests. Fallback only for settings (FACTORY_X || ASF_X). Waiting: Ruben's OK to merge #121, and portfolio's asf:setup rename (ticket for the factory or by hand).
 - 2026-11-28 09:39: #121 merged (squash 1451ca0): rename to factory incl. hidden tags. Filed portfolio#113 (agent:implement): asf:setup → factory:setup, done by the factory itself. NEXT: #119 (platform mode) build; watch portfolio#113's implement run (first run after the rename).
+
+## 2026-11-28 daily check
+- All green in 24 h: portfolio#113 implement → PR portfolio#114 (asf:setup → factory:setup, one-line diff, correct) → review (0 findings, tag `factory-reply`: new tags work); canary + smoke #44 after the rename; retro on #120. No failed or cancelled runs.
+- Waiting on Ruben: portfolio PR #114 (merge it so code tasks get setup again), #112, #97, #87 (needs-human).
+- Waiting on Ruben's go: build #119.
