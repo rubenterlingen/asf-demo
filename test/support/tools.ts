@@ -14,7 +14,7 @@ import { REPO, type World } from "./world.ts";
 const ROOT = resolve(import.meta.dirname, "../..");
 
 /** The run's reply tag in the scope the tests start the server with. */
-export const REPLY_TAG = "<!-- asf-reply 9001-1 2026-01-01T00:00:00.000Z task=test -->";
+export const REPLY_TAG = "<!-- factory-reply 9001-1 2026-01-01T00:00:00.000Z task=test -->";
 
 /**
  * Triage's run through its factory tools: the reply, then a hand-off to each task. A reply that hands

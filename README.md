@@ -152,7 +152,7 @@ Implement's end puts the key there; review and retro read every ticket a PR name
 
 On Jira the factory sets the same labels, and never a ticket's status. Begin shows the agent Jira's
 rich text as Markdown, a mention as `@Display Name`, and the tool server posts the agent's Markdown
-as Jira's (`lib/adf.ts`). A comment's hidden tag is a comment property, `asf` (its name from before the rename, which existing comments carry), which people don't see. A
+as Jira's (`lib/adf.ts`). A comment's hidden tag is a comment property, `factory`, which people don't see. A
 person directs the factory on a Jira ticket when they wrote on it (its body, a comment, a label
 or an edit) with a person's account (type `atlassian`, not `app` or `customer`). Jira lets only
 those with access to the project write there, so **whoever may comment on a paired project may

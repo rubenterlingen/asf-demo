@@ -35,7 +35,7 @@ export function stagedPr(file: string): { title: string; body: string } | undefi
  * each try hands to the next, as its run-name says (`comment <ref>`).
  */
 export const journalArtifact = (subject: string, task: string, comment: CommentRef): string =>
-  `asf-journal-${subject.replace(/[^\w-]/g, "-")}-${task}-${refText(comment)}`;
+  `factory-journal-${subject.replace(/[^\w-]/g, "-")}-${task}-${refText(comment)}`;
 
 /** What earlier tries did, by run tag, for a retry's prompt; undefined when they did nothing. */
 export function earlierWrites(done: Done[]): string | undefined {

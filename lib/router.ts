@@ -94,7 +94,8 @@ export function commentsOn(tracker: TicketTracker, gh: GitHub, subject: SubjectR
 }
 
 /** The lock that lets one event at a time route on a subject. */
-export const lockKey = (subject: SubjectRef): string => `asf-route-${repoPath(subject.repo)}-${subject.key}`;
+export const lockKey = (subject: SubjectRef): string =>
+  `factory-route-${repoPath(subject.repo)}-${subject.key}`;
 
 /**
  * Runs `work` while holding the subject's lock, so the router and a run's end take turns on it.

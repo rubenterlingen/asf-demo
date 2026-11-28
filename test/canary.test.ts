@@ -155,7 +155,9 @@ function assertTidy(): void {
   assert.deepEqual(
     gh
       .subject(TICKET)
-      .comments.filter((c) => c.author === BOT_LOGIN && !c.body.includes(`asf-reply ${String(OLD_RUN)}-`)),
+      .comments.filter(
+        (c) => c.author === BOT_LOGIN && !c.body.includes(`factory-reply ${String(OLD_RUN)}-`),
+      ),
     [],
     "#44 is empty again",
   );
@@ -234,7 +236,8 @@ test("a working comment still on #44 after the reply's grace fails the canary", 
 });
 
 test("a Redis error in the smoke run's end step fails the canary, and the summary names it", async () => {
-  const error = "Releasing asf-route-rubenterlingen/asf-demo-44 failed: RedisError: Redis EVAL: 503 `a | b`";
+  const error =
+    "Releasing factory-route-rubenterlingen/asf-demo-44 failed: RedisError: Redis EVAL: 503 `a | b`";
   factory({ ...WORKS, log: jobLog([error]) });
 
   const { code, summary } = await canary();
@@ -243,7 +246,7 @@ test("a Redis error in the smoke run's end step fails the canary, and the summar
   assertTidy();
   assert.equal(
     row(summary, "No Redis error in the smoke run's log"),
-    "fail: 2026-11-20T10:01:41.0000000Z Releasing asf-route-rubenterlingen/asf-demo-44 failed: RedisError: Redis EVAL: 503 \\`a \\| b\\`",
+    "fail: 2026-11-20T10:01:41.0000000Z Releasing factory-route-rubenterlingen/asf-demo-44 failed: RedisError: Redis EVAL: 503 \\`a \\| b\\`",
     "the line, with what Markdown would read as table or code escaped",
   );
 });

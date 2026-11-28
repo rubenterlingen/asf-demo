@@ -210,7 +210,7 @@ test("a plan round on a Jira ticket: agent:plan starts plan on agent/POR-1, whic
 
   const reply = world.jira.issue(KEY).comments.at(-1);
   assert.ok(reply);
-  assert.doesNotMatch(JSON.stringify(reply.body), /asf-reply/, "people never see the tag");
+  assert.doesNotMatch(JSON.stringify(reply.body), /factory-reply/, "people never see the tag");
   const tag = readTag(world.jira.tagOf(reply) ?? "");
   assert.equal(tag.kind === "reply" && tag.tag.task, "plan", "the tag is the comment's property");
   assert.equal(tag.kind === "reply" && tag.tag.run, `${job.runId}-1`);

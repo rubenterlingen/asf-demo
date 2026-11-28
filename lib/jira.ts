@@ -55,7 +55,7 @@ export class JiraError extends Error {
 }
 
 /** The comment property that holds a comment's hidden tag. */
-export const TAG_PROPERTY = "asf";
+export const TAG_PROPERTY = "factory";
 
 /** How long one call may take. */
 const TIMEOUT_MS = 10_000;

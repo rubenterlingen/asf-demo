@@ -158,7 +158,7 @@ test("a run that replied still runs while Actions hasn't completed it, when it m
   ticket().labels.push("agent:smoke");
   await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Two questions.").id });
   const job = await begin("comment-response");
-  world.gh.comment(7, BOT_LOGIN, `One answer.\n\n<!-- asf-reply ${job.runId}-1 ${world.gh.now()} -->`);
+  world.gh.comment(7, BOT_LOGIN, `One answer.\n\n<!-- factory-reply ${job.runId}-1 ${world.gh.now()} -->`);
 
   const exit = await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:smoke" });
 
@@ -245,7 +245,7 @@ test("input right after a comment response starts restarts it, while the runs li
 test("a young working comment no run has claimed yet counts as the task its tag names, starting", async () => {
   ticket();
   world.gh.tickMs = 1000;
-  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working (unclaimed) task=implement -->");
+  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- factory-working (unclaimed) task=implement -->");
 
   const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Wait.").id });
 
@@ -257,9 +257,12 @@ test("a young working comment no run has claimed yet counts as the task its tag 
 test("an unclaimed working comment that's old, or whose tag names no task, counts for nothing", async () => {
   ticket();
   world.gh.tickMs = 1000;
-  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working (unclaimed) task=implement -->").createdAt =
-    "2026-01-01T00:00:00Z";
-  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working (unclaimed) -->");
+  world.gh.comment(
+    7,
+    BOT_LOGIN,
+    "Building…\n\n<!-- factory-working (unclaimed) task=implement -->",
+  ).createdAt = "2026-01-01T00:00:00Z";
+  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- factory-working (unclaimed) -->");
 
   const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Go.").id });
 
@@ -272,8 +275,8 @@ test("the working comment's tag names its task, unclaimed and once its run claim
   await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });
 
   const [run] = world.gh.workflowRuns;
-  const tags = world.gh.subject(7).comments.map((c) => /<!-- asf-working .* -->$/.exec(c.body)?.[0]);
-  assert.deepEqual(tags, [`<!-- asf-working ${String(run?.id)} task=implement -->`]);
+  const tags = world.gh.subject(7).comments.map((c) => /<!-- factory-working .* -->$/.exec(c.body)?.[0]);
+  assert.deepEqual(tags, [`<!-- factory-working ${String(run?.id)} task=implement -->`]);
 });
 
 test("a smoke run that starts unclaimed and unlisted is at work: input waits for it, and agent:working stays", async () => {
@@ -293,7 +296,7 @@ test("a smoke run that starts unclaimed and unlisted is at work: input waits for
 
   const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Wait.").id });
 
-  assert.match(unclaimed ?? "", /<!-- asf-working \(unclaimed\) task=smoke -->$/);
+  assert.match(unclaimed ?? "", /<!-- factory-working \(unclaimed\) task=smoke -->$/);
   assert.match(exit.output, /Waiting: smoke is running/);
   assert.deepEqual(started(), [`smoke · ${REPO}#7 · queued`]);
   assert.deepEqual(world.gh.subject(7).labels.sort(), [
@@ -310,7 +313,7 @@ test("a retro that is starting, unclaimed and unlisted, keeps a second agent:ret
   subject.labels.push("agent:retro", "agent:working");
   subject.state = "MERGED";
   world.gh.tickMs = 1000;
-  world.gh.comment(8, BOT_LOGIN, "Thinking…\n\n<!-- asf-working (unclaimed) task=retro -->");
+  world.gh.comment(8, BOT_LOGIN, "Thinking…\n\n<!-- factory-working (unclaimed) task=retro -->");
 
   const exit = await world.route({
     number: 8,
@@ -327,7 +330,7 @@ test("a retro that is starting, unclaimed and unlisted, keeps a second agent:ret
 test("a working comment's run that Actions can't read counts as at work, with a line in the log", async (t) => {
   ticket();
   world.gh.failRunReads = true;
-  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working 8001 task=implement -->");
+  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- factory-working 8001 task=implement -->");
   const log = t.mock.method(console, "error", () => undefined);
 
   const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Wait.").id });
@@ -339,7 +342,7 @@ test("a working comment's run that Actions can't read counts as at work, with a 
 test("a working comment whose run works on another subject doesn't count here", async () => {
   ticket();
   world.gh.addRun(8001, "implement", 99, { status: "queued" });
-  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working 8001 -->");
+  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- factory-working 8001 -->");
   world.gh.unlistsQueuedRuns = true;
 
   const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Go.").id });
@@ -370,7 +373,7 @@ test("a human's work task cancels a comment response that is still starting, fou
   const comment = world.gh.comment(
     7,
     BOT_LOGIN,
-    "Thinking…\n\n<!-- asf-working (unclaimed) task=comment-response -->",
+    "Thinking…\n\n<!-- factory-working (unclaimed) task=comment-response -->",
   );
   world.gh.addRun(8001, "comment-response", 7, { status: "queued" }).title +=
     ` · comment ${String(comment.id)}`;
@@ -385,7 +388,7 @@ test("a human's work task cancels a comment response that is still starting, fou
 test("a comment response still starting that can't be found yet runs on beside the work task, and the log says so", async (t) => {
   ticket();
   world.gh.tickMs = 1000;
-  world.gh.comment(7, BOT_LOGIN, "Thinking…\n\n<!-- asf-working (unclaimed) task=comment-response -->");
+  world.gh.comment(7, BOT_LOGIN, "Thinking…\n\n<!-- factory-working (unclaimed) task=comment-response -->");
   const log = t.mock.method(console, "error", () => undefined);
 
   const exit = await world.route({ number: 7, event: "issues", action: "labeled", label: "agent:implement" });
@@ -401,8 +404,11 @@ test("a comment response still starting that can't be found yet runs on beside t
 test("input pending with no run at work, as behind an orphaned working comment, is routed on, with a line in the log", async (t) => {
   ticket().labels.push("agent:input-pending");
   world.gh.comment(7, "ruben", "Still there?");
-  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working (unclaimed) task=implement -->").createdAt =
-    "2026-01-01T00:00:00Z";
+  world.gh.comment(
+    7,
+    BOT_LOGIN,
+    "Building…\n\n<!-- factory-working (unclaimed) task=implement -->",
+  ).createdAt = "2026-01-01T00:00:00Z";
   const log = t.mock.method(console, "log", () => undefined);
 
   const exit = await world.route({ number: 7, event: "issues", action: "labeled", label: "bug" });
@@ -434,11 +440,11 @@ test("input pending with no run at work goes with new input: one comment respons
 test("a run Actions can't read that a re-run of it has replied for no longer holds input", async () => {
   ticket();
   world.gh.failRunReads = true;
-  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working 8001 task=implement -->");
+  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- factory-working 8001 task=implement -->");
   world.gh.comment(
     7,
     BOT_LOGIN,
-    `I opened #9.\n\n<!-- asf-reply 8001-2 ${world.gh.now()} task=implement -->`,
+    `I opened #9.\n\n<!-- factory-reply 8001-2 ${world.gh.now()} task=implement -->`,
   );
 
   const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Thanks!").id });
@@ -555,7 +561,7 @@ test("an interruptible run never takes agent:working off: a comment response tha
 test("a stale agent:working, with no work task at work, comes off with a line in the log, and the event routes without it", async (t) => {
   ticket().labels.push("agent:working");
   world.gh.addRun(8001, "implement", 7, { status: "completed" });
-  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working 8001 -->");
+  world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- factory-working 8001 -->");
   const log = t.mock.method(console, "log", () => undefined);
 
   const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Hello?").id });
@@ -641,7 +647,7 @@ test("new input on an interruptible run keeps its working comment: the new run t
 test("an event the chain guard stops posts no working comment", async () => {
   ticket();
   for (const run of [1, 2, 3])
-    world.gh.comment(7, BOT_LOGIN, `Done.\n\n<!-- asf-reply ${String(run)}-1 ${world.gh.now()} -->`);
+    world.gh.comment(7, BOT_LOGIN, `Done.\n\n<!-- factory-reply ${String(run)}-1 ${world.gh.now()} -->`);
 
   const exit = await world.route({
     number: 7,
@@ -760,7 +766,7 @@ test("the chain guard stops a 4th run without human input, until a human writes"
 
   assert.match(stopped.output, /Stopped: implement on .*#7 after 3 runs without human input/);
   assert.deepEqual(paused, [
-    [BOT_LOGIN, "I've paused after 3 runs without your input. Reply to continue.\n\n<!-- asf-paused -->"],
+    [BOT_LOGIN, "I've paused after 3 runs without your input. Reply to continue.\n\n<!-- factory-paused -->"],
   ]);
   assert.equal(replies().length, 1, "paused once, not again for the events it holds back");
   assert.match(blocked.output, /Ignored: .*#7 waits for a human \(needs-human\)/);
@@ -1016,7 +1022,7 @@ test("a malformed event fails the run, naming what's wrong", async () => {
 
 /** A reply of the App's, tagged as run `runId` that started at `startedAt`. */
 const reply = (number: number, runId: number, startedAt: string) =>
-  world.gh.comment(number, BOT_LOGIN, `🤖 A reply.\n\n<!-- asf-reply ${String(runId)} ${startedAt} -->`);
+  world.gh.comment(number, BOT_LOGIN, `🤖 A reply.\n\n<!-- factory-reply ${String(runId)} ${startedAt} -->`);
 
 test("input older than three runs' replies, as a redelivered comment, still trips the chain guard", async () => {
   ticket().labels.push("needs-human");
@@ -1068,7 +1074,7 @@ test("working comments don't count for the chain guard", async () => {
   ticket();
   world.gh.comment(7, "ruben", "Go on.");
   for (const run of [1, 2, 3])
-    world.gh.comment(7, BOT_LOGIN, `Thinking…\n\n<!-- asf-working ${String(run)}-1 -->`);
+    world.gh.comment(7, BOT_LOGIN, `Thinking…\n\n<!-- factory-working ${String(run)}-1 -->`);
 
   const exit = await world.route({
     number: 7,
@@ -1281,7 +1287,11 @@ test("a retry starts its task for every task, also past the chain guard and with
       .addSubject(number, task === "review" ? "pr" : "ticket", "agent/6")
       .labels.push("agent", "needs-human");
     for (const run of [1, 2, 3])
-      world.gh.comment(number, BOT_LOGIN, `Done.\n\n<!-- asf-reply ${String(run)}-1 ${world.gh.now()} -->`);
+      world.gh.comment(
+        number,
+        BOT_LOGIN,
+        `Done.\n\n<!-- factory-reply ${String(run)}-1 ${world.gh.now()} -->`,
+      );
 
     const exit = await world.route({ number, event: "retry", action: null, task, try: 2, actor: BOT_LOGIN });
 
@@ -1293,7 +1303,7 @@ test("a retry starts its task for every task, also past the chain guard and with
 test("the quiet tries count for the chain guard: those still at work, and those before a reply", async () => {
   ticket();
   world.gh.comment(7, "ruben", "Go on.");
-  world.gh.comment(7, BOT_LOGIN, `Done.\n\n<!-- asf-reply 1-1 ${world.gh.now()} -->`);
+  world.gh.comment(7, BOT_LOGIN, `Done.\n\n<!-- factory-reply 1-1 ${world.gh.now()} -->`);
   world.gh.addRun(8001, "comment-response", 7, { try: 3 });
   const app = { number: 7, event: "issues", action: "labeled", label: "agent:implement", actor: BOT_LOGIN };
 
@@ -1303,7 +1313,7 @@ test("the quiet tries count for the chain guard: those still at work, and those 
   world.gh.comment(
     7,
     BOT_LOGIN,
-    `Gave up.\n\n<!-- asf-reply 2-1 ${world.gh.now()} failed task=implement tries=3 -->`,
+    `Gave up.\n\n<!-- factory-reply 2-1 ${world.gh.now()} failed task=implement tries=3 -->`,
   );
   const replied = await world.route(app);
 
@@ -1361,7 +1371,7 @@ test("pending input is answered past the chain guard: it is a human's, waiting f
   world.gh.comment(
     7,
     BOT_LOGIN,
-    `Gave up.\n\n<!-- asf-reply 1-1 ${world.gh.now()} failed task=implement tries=3 -->`,
+    `Gave up.\n\n<!-- factory-reply 1-1 ${world.gh.now()} failed task=implement tries=3 -->`,
   );
 
   const exit = await world.route({ number: 7, event: "input-pending", action: null, actor: BOT_LOGIN });
@@ -1382,10 +1392,10 @@ test("a run's end waits for the router's takeover of its working comment, and th
   const state = { ended: false };
   const end = first.end().finally(() => (state.ended = true));
   while (tries() < 2 && !state.ended) await new Promise((resolve) => setTimeout(resolve, 10));
-  const [comment] = world.gh.subject(7).comments.filter((c) => c.body.includes("asf-working"));
+  const [comment] = world.gh.subject(7).comments.filter((c) => c.body.includes("factory-working"));
   assert.ok(comment, "the end waited before it deleted anything");
   world.gh.addRun(8001, "comment-response", 7, { status: "queued" });
-  comment.body = "Thinking…\n\n<!-- asf-working 8001 -->";
+  comment.body = "Thinking…\n\n<!-- factory-working 8001 -->";
   world.redis.keys.delete(key);
 
   assert.equal((await end).code, 0);
@@ -1399,14 +1409,14 @@ test("a working comment that's gone by the takeover gets a new one for the new r
   await begin("comment-response");
   const subject = world.gh.subject(7);
   world.gh.afterNextRead(() => {
-    subject.comments = subject.comments.filter((c) => !c.body.includes("asf-working"));
+    subject.comments = subject.comments.filter((c) => !c.body.includes("factory-working"));
   });
 
   const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Two.").id });
 
   assert.match(exit.output, /Started comment-response/);
   const [, run] = world.gh.workflowRuns;
-  const [working] = subject.comments.filter((c) => c.body.includes("asf-working"));
+  const [working] = subject.comments.filter((c) => c.body.includes("factory-working"));
   assert.ok(run && working);
   assert.equal(run.inputs["working-comment"], String(working.id));
   assert.deepEqual(world.gh.working(7), [`${String(run.id)} Thinking…`]);
@@ -1418,7 +1428,7 @@ test("input waiting for a run whose working comment is gone still waits", async 
   await begin("implement");
   const subject = world.gh.subject(7);
   world.gh.afterNextRead(() => {
-    subject.comments = subject.comments.filter((c) => !c.body.includes("asf-working"));
+    subject.comments = subject.comments.filter((c) => !c.body.includes("factory-working"));
   });
 
   const exit = await world.route({ number: 7, comment_id: world.gh.comment(7, "ruben", "Wait.").id });
@@ -1479,8 +1489,8 @@ test("a retry that starts nothing leaves the working comment the router handed o
   // the ticket closes, so the retry starts nothing.
   world.gh.afterNextRead(() => {
     world.gh.afterNextRead(() => {
-      const [comment] = subject.comments.filter((c) => c.body.includes("asf-working"));
-      if (comment) comment.body = "Thinking…\n\n<!-- asf-working 8001 -->";
+      const [comment] = subject.comments.filter((c) => c.body.includes("factory-working"));
+      if (comment) comment.body = "Thinking…\n\n<!-- factory-working 8001 -->";
       world.gh.addRun(8001, "comment-response", 7, { status: "queued" });
     });
   });
@@ -1493,19 +1503,19 @@ test("a retry that starts nothing leaves the working comment the router handed o
 
 test("a working comment no run claimed is swept once it's old and no run at work was handed it", async () => {
   ticket();
-  const old = world.gh.comment(7, BOT_LOGIN, "Thinking…\n\n<!-- asf-working (unclaimed) -->");
+  const old = world.gh.comment(7, BOT_LOGIN, "Thinking…\n\n<!-- factory-working (unclaimed) -->");
   old.createdAt = "2026-01-01T00:00:00Z";
-  const handed = world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working (unclaimed) -->");
+  const handed = world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- factory-working (unclaimed) -->");
   handed.createdAt = "2026-01-01T00:00:00Z";
   world.gh.addRun(8001, "implement", 7).title += ` · comment ${String(handed.id)}`;
   const job = world.job({ number: 7, task: "plan", interruptible: true, claude: { reply: "Planned." } });
   await job.begin();
   // Posted moments before the end reads the subject: a run's start may still claim it.
-  const young = world.gh.comment(7, BOT_LOGIN, "Thinking…\n\n<!-- asf-working (unclaimed) -->");
+  const young = world.gh.comment(7, BOT_LOGIN, "Thinking…\n\n<!-- factory-working (unclaimed) -->");
   await job.run();
   await job.end();
 
-  const left = world.gh.subject(7).comments.filter((c) => c.body.includes("asf-working"));
+  const left = world.gh.subject(7).comments.filter((c) => c.body.includes("factory-working"));
   assert.deepEqual(
     left.map((c) => c.id),
     [handed.id, young.id],
@@ -1613,7 +1623,7 @@ test("a run's end sweeps a working comment left over in a thread, as on the PR",
   const left = world.gh.reviewComment(
     8,
     BOT_LOGIN,
-    "Thinking…\n\n<!-- asf-working 8001 task=comment-response -->",
+    "Thinking…\n\n<!-- factory-working 8001 task=comment-response -->",
     {
       replyTo: finding.id,
     },
@@ -1687,7 +1697,7 @@ test("a PR comment and a review comment that share an ID are told apart by their
   const [, , working] = world.gh.subject(8).reviews.flatMap((r) => r.comments);
   assert.ok(working);
   // The review's working comment on the PR, whose ID GitHub's other sequence also gave the thread's.
-  world.gh.comment(8, BOT_LOGIN, "Reviewing…\n\n<!-- asf-working 8001 task=review -->").id = working.id;
+  world.gh.comment(8, BOT_LOGIN, "Reviewing…\n\n<!-- factory-working 8001 task=review -->").id = working.id;
 
   const job = await begin("comment-response", 8, { threadReply: { to: finding.id, body: "It says what." } });
   await finish(job);

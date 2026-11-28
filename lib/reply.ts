@@ -30,10 +30,10 @@ export type Tag = { run: string; startedAt: string; mark: Mark | null; task: str
 
 /** The hidden line that ends each of a run's replies. A run stopped by new input posts no reply at all. */
 export const replyTag = ({ run, startedAt, mark, task, tries }: Tag): string =>
-  `<!-- asf-reply ${run} ${startedAt}${mark ? ` ${mark}` : ""}${task ? ` task=${task}` : ""}${tries > 1 ? ` tries=${String(tries)}` : ""} -->`;
+  `<!-- factory-reply ${run} ${startedAt}${mark ? ` ${mark}` : ""}${task ? ` task=${task}` : ""}${tries > 1 ? ` tries=${String(tries)}` : ""} -->`;
 
 /** The hidden line that ends the chain guard's pause: it isn't a run's reply. */
-export const PAUSE_TAG = "<!-- asf-paused -->";
+export const PAUSE_TAG = "<!-- factory-paused -->";
 
 /**
  * The hidden line that ends a working comment, naming the run that owns it (lib/runs.ts
@@ -42,7 +42,7 @@ export const PAUSE_TAG = "<!-- asf-paused -->";
  * that hasn't claimed its comment yet is starting; a tag from before tags named it has none.
  */
 export const workingTag = (run: string, task?: string): string =>
-  `<!-- asf-working ${run}${task ? ` task=${task}` : ""} -->`;
+  `<!-- factory-working ${run}${task ? ` task=${task}` : ""} -->`;
 
 /** The owner of a working comment whose run Actions hasn't named yet: no run ID looks like it. */
 export const UNCLAIMED = "(unclaimed)";
@@ -62,7 +62,7 @@ export const workingBody = (
 
 /** Only the line at the very end of a body is its tag: one quoted or pasted above it isn't. */
 const TAIL = new RegExp(
-  String.raw`\s*<!-- asf-(?:reply (\S+) (\S+)(?: (${MARKS.join("|")}))?(?: task=(\S+))?(?: tries=(\d+))?|(paused)|working (\S+)(?: task=(\S+))?) -->\s*$`,
+  String.raw`\s*<!-- factory-(?:reply (\S+) (\S+)(?: (${MARKS.join("|")}))?(?: task=(\S+))?(?: tries=(\d+))?|(paused)|working (\S+)(?: task=(\S+))?) -->\s*$`,
 );
 
 /** What ends a body, and `text`, the rest of it. */

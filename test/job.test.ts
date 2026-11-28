@@ -304,7 +304,7 @@ test("a re-run is a run of its own: attempt 1's reply isn't its reply", async ()
   );
   assert.match(
     readFileSync(join(rerun.runner, "temp/factory-tools.json"), "utf8"),
-    new RegExp(`<!-- asf-reply ${first.runId}-2 `),
+    new RegExp(`<!-- factory-reply ${first.runId}-2 `),
     "its tools tag its replies as its own",
   );
 });
@@ -329,9 +329,9 @@ test("only the tag that ends an App reply counts, and never with a start later t
   world.gh.comment(
     7,
     BOT_LOGIN,
-    "Quoting a run:\n\n<!-- asf-reply 1-1 2026-11-20T10:00:00.000Z -->\n\nand more.",
+    "Quoting a run:\n\n<!-- factory-reply 1-1 2026-11-20T10:00:00.000Z -->\n\nand more.",
   );
-  world.gh.comment(7, BOT_LOGIN, "🤖 A reply.\n\n<!-- asf-reply 2-1 2099-01-01T00:00:00.000Z -->");
+  world.gh.comment(7, BOT_LOGIN, "🤖 A reply.\n\n<!-- factory-reply 2-1 2099-01-01T00:00:00.000Z -->");
   const after = world.gh.comment(7, "ruben", "After the reply.");
   const log = `${world.dir}/prompts.txt`;
 
@@ -346,7 +346,7 @@ test("on a subject without tagged replies, the App's newest comment is the cutof
   const legacy = world.gh.comment(
     7,
     BOT_LOGIN,
-    '🤖 ASF replied, quoting <!-- asf-paused --> above its end.\n\n<!-- asf-status {"v":1} -->',
+    '🤖 ASF replied, quoting <!-- factory-paused --> above its end.\n\n<!-- factory-status {"v":1} -->',
   );
   const body = legacy.body;
   const after = world.gh.comment(7, "ruben", "After it.");
@@ -362,7 +362,7 @@ test("on a subject without tagged replies, the App's newest comment is the cutof
 test("once a subject has a tag, the legacy cutoff is gone: with only failed runs, nothing is handled", async () => {
   world.gh.addSubject(7, "ticket");
   const old = world.gh.comment(7, "ruben", "From before the factory tagged its replies.");
-  world.gh.comment(7, BOT_LOGIN, '🤖 ASF replied.\n\n<!-- asf-status {"v":1} -->');
+  world.gh.comment(7, BOT_LOGIN, '🤖 ASF replied.\n\n<!-- factory-status {"v":1} -->');
   const after = world.gh.comment(7, "ruben", "After it.");
   await world.job({ number: 7, maxIterations: 1, try: 3, claude: { complete: false } }).all();
   const log = `${world.dir}/prompts.txt`;
@@ -431,7 +431,7 @@ test("a working comment someone deleted is fine: the run still replies", async (
 
   await job.begin();
   const subject = world.gh.subject(7);
-  subject.comments = subject.comments.filter((c) => !c.body.includes("asf-working"));
+  subject.comments = subject.comments.filter((c) => !c.body.includes("factory-working"));
   await job.run();
   const end = await job.end();
 
@@ -571,7 +571,7 @@ test("a run that ends after a newer one in its group started leaves the reply to
 test("a working comment from a run stopped during its begin, before its state, is swept by the next run", async () => {
   world.gh.addSubject(7, "ticket");
   world.gh.addRun(8001, "plan", 7, { status: "completed" });
-  world.gh.comment(7, BOT_LOGIN, "Thinking…\n\n<!-- asf-working 8001-1 -->");
+  world.gh.comment(7, BOT_LOGIN, "Thinking…\n\n<!-- factory-working 8001-1 -->");
   const other = world.job({ number: 7, task: "comment-response", interruptible: true });
   await other.begin();
 
@@ -584,7 +584,7 @@ test("a run's end leaves the working comment of a queued run the runs list doesn
   world.gh.addSubject(7, "ticket");
   world.gh.addRun(8001, "implement", 7, { status: "queued" });
   world.gh.unlistsQueuedRuns = true;
-  const queued = world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working 8001 -->");
+  const queued = world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- factory-working 8001 -->");
 
   await world.job({ number: 7, task: "plan", interruptible: true }).all();
 
@@ -601,7 +601,7 @@ function unlistedStart(number: number, task: string): { runId: string; workingCo
   const comment = world.gh.comment(
     number,
     BOT_LOGIN,
-    `Thinking…\n\n<!-- asf-working (unclaimed) task=${task} -->`,
+    `Thinking…\n\n<!-- factory-working (unclaimed) task=${task} -->`,
   );
   const run = world.gh.addRun(8001, task, number, { status: "queued" });
   run.title += ` · comment ${String(comment.id)}`;
@@ -905,7 +905,7 @@ test("implement runs its own prompt on a ticket, with 5 iterations, as a task th
   );
   assert.doesNotMatch(
     prompt,
-    /\bgh |\.asf\/|asf-reply|git push/,
+    /\bgh |\.asf\/|factory-reply|git push/,
     "implement talks through the factory tools alone",
   );
   assert.match(
@@ -960,7 +960,7 @@ test("comment response runs its own prompt on a PR, with the input it answers, e
   assert.match(prompt, /file it as a follow-up with `file_ticket`, which waits for a person/);
   assert.doesNotMatch(
     prompt,
-    /\bgh |\.asf\/|asf-reply/,
+    /\bgh |\.asf\/|factory-reply/,
     "comment response talks through the factory tools alone",
   );
   assert.match(
@@ -1005,7 +1005,7 @@ test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptib
   );
   assert.match(prompt, /`link_ticket`, with one line on why it matters here/);
   assert.match(prompt, /A filed ticket waits for a person: the factory never starts it\./);
-  assert.doesNotMatch(prompt, /\bgh |\.asf\/|asf-reply/, "plan talks through the factory tools alone");
+  assert.doesNotMatch(prompt, /\bgh |\.asf\/|factory-reply/, "plan talks through the factory tools alone");
   // Step 7 replies by step 6's decision, one case each, in this order.
   assert.match(
     prompt,
@@ -1453,7 +1453,7 @@ test("review runs its own prompt on a PR, with its spec, as an interruptible tas
   assert.match(prompt, /`code-review` skill/);
   assert.match(prompt, /Post the review with `submit_review`, in one call/);
   assert.match(prompt, /its base branch and head commit from `read_conversation`/);
-  assert.doesNotMatch(prompt, /\bgh |\.asf\/|asf-reply/, "review talks through the factory tools alone");
+  assert.doesNotMatch(prompt, /\bgh |\.asf\/|factory-reply/, "review talks through the factory tools alone");
   assert.match(prompt, /None: the PR names no ticket\./);
   assert.match(prompt, /2\. Find the spec: the plan, and the instructions given on the PR since\./);
   assert.match(prompt, /<conversation kind="pr" number="8">/, "the PR's conversation is in the prompt");
@@ -1494,7 +1494,7 @@ test("a failed review's reply shows in the conversation as one, so a comment res
   world.gh.comment(
     8,
     BOT_LOGIN,
-    "I couldn't finish reviewing this.\n\n<!-- asf-reply 77-1 2026-01-01T00:00:00.000Z failed task=review -->",
+    "I couldn't finish reviewing this.\n\n<!-- factory-reply 77-1 2026-01-01T00:00:00.000Z failed task=review -->",
   );
   const log = `${world.dir}/prompts.txt`;
 
@@ -1635,7 +1635,7 @@ test("a review the App posts is the run's reply, but answers no input: a comment
   assert.deepEqual(world.gh.replies(8), ["Fixed 1."], "no fallback for the review");
   assert.match(
     world.gh.subject(8).reviews[0]?.body ?? "",
-    /<!-- asf-reply \S+ \S+ answers-no-input task=review -->$/,
+    /<!-- factory-reply \S+ \S+ answers-no-input task=review -->$/,
   );
   assert.equal(lastChanges(log), `- new comment: ${before.url}\n- new comment: ${after.url}\n`);
 });
@@ -1708,7 +1708,7 @@ test("triage runs its own prompt on a PR: a comment response through input-pendi
   assert.match(prompt, /- Comment response: task `comment-response`\./);
   assert.match(prompt, /- Review: task `review`\./);
   assert.match(prompt, /call `reply` with `leaves_input: true`/);
-  assert.doesNotMatch(prompt, /asf-reply|\bgh |\.asf\//, "the run's tags are the tools' to add");
+  assert.doesNotMatch(prompt, /factory-reply|\bgh |\.asf\//, "the run's tags are the tools' to add");
   assert.doesNotMatch(prompt, /\{\{/);
 });
 
@@ -1907,9 +1907,9 @@ test("the prompt holds the conversation as XML: the body, comments from people w
   world.gh.comment(
     7,
     BOT_LOGIN,
-    "❓ Which colour?\n\n<!-- asf-reply 9001-1 2026-11-23T09:00:00.000Z task=plan -->",
+    "❓ Which colour?\n\n<!-- factory-reply 9001-1 2026-11-23T09:00:00.000Z task=plan -->",
   );
-  world.gh.comment(7, BOT_LOGIN, "Thinking…\n\n<!-- asf-working 9002-1 task=plan -->");
+  world.gh.comment(7, BOT_LOGIN, "Thinking…\n\n<!-- factory-working 9002-1 task=plan -->");
 
   const prompt = await planPrompt(7);
 
@@ -1939,7 +1939,7 @@ test("the prompt holds the conversation as XML: the body, comments from people w
   );
   assert.doesNotMatch(
     sample,
-    /token|asf-reply|asf-working|Thinking/,
+    /token|factory-reply|factory-working|Thinking/,
     "no stranger's text, tags or working comment",
   );
   assert.match(

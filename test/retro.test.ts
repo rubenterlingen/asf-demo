@@ -681,7 +681,7 @@ test("retro runs its own prompt on the closed PR, under a working comment, and i
   assert.match(prompt, /Stage the PR with `open_pr`: its title is `Retro of #20: /);
   assert.doesNotMatch(
     prompt,
-    /\bgh |\.asf\/|asf-reply|git push/,
+    /\bgh |\.asf\/|factory-reply|git push/,
     "the retro talks through the factory tools alone",
   );
   assert.match(prompt, /open-retro-work\.md/);
@@ -826,7 +826,7 @@ test("the inputs are XML: a body that fakes entries stays escaped, and a reply's
   world.gh.comment(
     7,
     BOT_LOGIN,
-    "Done.\n\n<!-- asf-reply 77-1 2026-11-20T10:00:00.000Z failed task=plan -->",
+    "Done.\n\n<!-- factory-reply 77-1 2026-11-20T10:00:00.000Z failed task=plan -->",
   );
   const pr = humanPr();
   pr.closes.push(7);

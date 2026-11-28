@@ -92,7 +92,7 @@ test("triage's reply hands the input on to a comment response, then it starts th
   tools = await Tools.start(world, {
     task: "triage",
     key: "8",
-    handoffTag: "<!-- asf-reply 9001-1 2026-01-01T00:00:00.000Z handoff task=triage -->",
+    handoffTag: "<!-- factory-reply 9001-1 2026-01-01T00:00:00.000Z handoff task=triage -->",
   });
 
   const task = await tools.call("set_labels", { add: ["agent:review"], remove: [] });
