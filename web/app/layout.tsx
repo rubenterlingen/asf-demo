@@ -1,4 +1,4 @@
-export const metadata = { title: "ASF" };
+export const metadata = { title: "Factory" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

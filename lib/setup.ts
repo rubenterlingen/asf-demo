@@ -1,34 +1,34 @@
-// The target repo's own setup: its package.json script `asf:setup`, which Begin runs in the target
+// The target repo's own setup: its package.json script `factory:setup`, which Begin runs in the target
 // checkout before the agent of a task that may change code and run the repo's checks (`setup` in
 // lib/tasks.ts), so the agent finds the repo's tools in place, such as its browsers for e2e tests.
-// The other tasks skip it, as a setup can take minutes. ASF knows no repo's tools: the repo names
+// The other tasks skip it, as a setup can take minutes. The factory knows no repo's tools: the repo names
 // them. The script is target code, run on the runner before the sandbox (#74), like the agent
-// (docs/adr/0001), so it gets the run's environment without ASF's secrets.
+// (docs/adr/0001), so it gets the run's environment without the factory's secrets.
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 /** The package.json script a target repo sets itself up with. */
-export const SETUP_SCRIPT = "asf:setup";
+export const SETUP_SCRIPT = "factory:setup";
 
 /** The package managers corepack puts on PATH (runner/action/action.yml), by `packageManager`'s name. */
 const MANAGERS = ["npm", "pnpm", "yarn"];
 
 /**
- * The environment without ASF's secrets: the App's key and the tokens Begin holds or exports, Jira's
+ * The environment without the factory's secrets: the App's key and the tokens Begin holds or exports, Jira's
  * and Redis's credentials, Actions' own, and the files that set later steps' environment and
  * outputs. A name that says token, secret, password or private key goes too, whatever it is.
  */
 export function withoutSecrets(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const secret = (name: string) =>
-    /^(ASF_|JIRA_|KV_|ACTIONS_|INPUT_)/.test(name) ||
+    /^(FACTORY_|JIRA_|KV_|ACTIONS_|INPUT_)/.test(name) ||
     /^GITHUB_(ENV|PATH|OUTPUT|STATE|STEP_SUMMARY)$/.test(name) ||
     /TOKEN|SECRET|PASSWORD|PRIVATE_KEY/i.test(name);
   return Object.fromEntries(Object.entries(env).filter(([name]) => !secret(name)));
 }
 
-/** The command that runs `asf:setup`, with the package manager `packageManager` names, as `pnpm@9.1.0`. */
+/** The command that runs `factory:setup`, with the package manager `packageManager` names, as `pnpm@9.1.0`. */
 function setupCommand(packageManager: unknown): [string, string[]] {
   const manager = typeof packageManager === "string" ? packageManager.split("@")[0] : "npm";
   if (!manager || !MANAGERS.includes(manager)) {
@@ -40,8 +40,8 @@ function setupCommand(packageManager: unknown): [string, string[]] {
 }
 
 /**
- * Runs the target's `asf:setup` in `checkout`, when its package.json has one, with `env` without
- * ASF's secrets. Its output goes to the job's log and, each line with its time, to the run log
+ * Runs the target's `factory:setup` in `checkout`, when its package.json has one, with `env` without
+ * The factory's secrets. Its output goes to the job's log and, each line with its time, to the run log
  * `logFile`. A setup that fails throws, which fails Begin: the agent never starts.
  */
 export async function runSetup(checkout: string, logFile: string, env: NodeJS.ProcessEnv): Promise<void> {
@@ -88,7 +88,7 @@ export async function runSetup(checkout: string, logFile: string, env: NodeJS.Pr
   }
 }
 
-/** Says, in the job's log and the run log `logFile`, that `task` skips `asf:setup`. */
+/** Says, in the job's log and the run log `logFile`, that `task` skips `factory:setup`. */
 export async function skipSetup(task: string, logFile: string): Promise<void> {
   const line = `${task} skips ${SETUP_SCRIPT}.`;
   console.log(line);

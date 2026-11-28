@@ -9,7 +9,7 @@ on:
     - cron: "13 5 * * 1"
 
 concurrency:
-  group: asf-live-test
+  group: factory-live-test
   cancel-in-progress: false
 
 permissions:
@@ -32,6 +32,6 @@ jobs:
       # Node's own modules only: no install.
       - name: Live test on asf-demo
         env:
-          ASF_TESTER_TOKEN: ${{ secrets.ASF_TESTER_TOKEN }}
-          ASF_ACTIONS_TOKEN: ${{ github.token }}
+          FACTORY_TESTER_TOKEN: ${{ secrets.FACTORY_TESTER_TOKEN || secrets.ASF_TESTER_TOKEN }}
+          FACTORY_ACTIONS_TOKEN: ${{ github.token }}
         run: node runner/bin/live-test.ts

@@ -1,21 +1,21 @@
-# ASF
+# The factory
 
-The language of ASF and the people who work with it.
+The language of the factory and the people who work with it.
 
 ## Language
 
-When a term below isn't enough, read [`.claude/skills/software-factory/SKILL.md`](.claude/skills/software-factory/SKILL.md): it defines the general factory terms (task, trigger, run, runner, ticket tracker, ticket source, git host, orchestrator, observability platform). Add only ASF's own terms here.
+When a term below isn't enough, read [`.claude/skills/software-factory/SKILL.md`](.claude/skills/software-factory/SKILL.md): it defines the general factory terms (task, trigger, run, runner, ticket tracker, ticket source, git host, orchestrator, observability platform). Add only the factory's own terms here.
 
 ### Product
 
-**ASF**:
+**Factory**:
 The Agentic Software Factory: agents that do a repository's tickets, with humans at the human gates.
-_Avoid_: the bot
+_Avoid_: the bot, ASF (its old name)
 
 ### Work
 
 **Target repo**:
-The repository whose tickets ASF works on. ASF itself runs elsewhere.
+The repository whose tickets the factory works on. The factory itself runs elsewhere.
 _Avoid_: client repo, host repo
 
 **Agent file**:
@@ -26,9 +26,9 @@ _Avoid_: prompt file, agent docs
 The git credential a run's agent works with on the target repo: it only reads, never pushes, and writes nothing else. The agent commits; the run's end pushes the run's own branch.
 _Avoid_: GH token, installation token (that is the App's full token, which only a run's begin and end hold)
 
-**ASF tool set**:
+**Factory tools**:
 The verbs a run's agent acts in, and its only route out: reading the conversation, a reply, a hand-off, writing the plan, opening a PR, a review, filing a ticket. A task gets only its own, and their rules hold whatever the agent says.
-_Avoid_: the MCP server, the API, the outbox
+_Avoid_: the MCP server, the API, the outbox, the ASF tool set (their old name)
 
 **Hand-off**:
 A run starting the next task on its ticket or PR, as triage starts a plan, or plan, on a go, starts implement: the run's own task label comes off, and the next task's goes on. After it, the run only replies.
@@ -43,7 +43,7 @@ A unit of work in the ticket tracker.
 _Avoid_: issue, story, work order
 
 **Default ticket tracker**:
-The first of a target repo's ticket trackers in ASF's config: where the factory files a ticket that follows no other, as a retro ticket. ASF acts on every one of them.
+The first of a target repo's ticket trackers in the factory's config: where the factory files a ticket that follows no other, as a retro ticket. The factory acts on every one of them.
 
 **Conversation**:
 A ticket's or PR's body with all its comments, reviews and review threads. "Thread" means a review thread only.
@@ -85,7 +85,7 @@ A comment, review or edit to a ticket or PR by someone allowed to direct the fac
 _Avoid_: user input, feedback
 
 **Router**:
-The part of ASF that takes every event from a target repo and either starts the right task or ignores the event, one event at a time per ticket or PR.
+The part of the factory that takes every event from a target repo and either starts the right task or ignores the event, one event at a time per ticket or PR.
 _Avoid_: dispatcher
 
 **Chain guard**:
@@ -119,7 +119,7 @@ Looking back at agent sessions or PRs to turn recurring mistakes and review comm
 _Avoid_: retrospective, post-mortem
 
 **Retro ticket**:
-A ticket a retro files with one proposal: in the target repo's default ticket tracker for a change there, in ASF's own repo for the factory. Later retros that find the same thing add a link to it, so how often it comes up shows how much it matters.
+A ticket a retro files with one proposal: in the target repo's default ticket tracker for a change there, in the factory's own repo for a change to the factory. Later retros that find the same thing add a link to it, so how often it comes up shows how much it matters.
 
 **Retro PR**:
 The PR a retro opens with the changes it could make itself; it closes their retro tickets. It never gets a retro of its own.

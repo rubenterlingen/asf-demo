@@ -1,5 +1,5 @@
 // The task runs on a subject that GitHub Actions hasn't completed: queued, waiting or in progress.
-import { GitHubError, isActiveStatus, type Asf } from "./github.ts";
+import { GitHubError, isActiveStatus, type FactoryRepo } from "./github.ts";
 import type { SubjectView } from "./tracker.ts";
 import {
   hasAnyAttemptReplied,
@@ -125,9 +125,9 @@ function taskRunOf(
 }
 
 /** The task runs on the subject that the runs list, by status, shows. */
-export async function activeRuns(asf: Asf, subject: SubjectRef): Promise<TaskRun[]> {
+export async function activeRuns(factory: FactoryRepo, subject: SubjectRef): Promise<TaskRun[]> {
   const where = describeSubject(subject);
-  return (await asf.gh.activeRuns(asf.repo)).flatMap((run) => taskRunOf(run, where) ?? []);
+  return (await factory.gh.activeRuns(factory.repo)).flatMap((run) => taskRunOf(run, where) ?? []);
 }
 
 /**
@@ -136,9 +136,13 @@ export async function activeRuns(asf: Asf, subject: SubjectRef): Promise<TaskRun
  * Actions, asked by its ID, hasn't completed; and each young working comment no run has claimed
  * whose tag names its task, as a run that is starting.
  */
-export async function runsAtWork(asf: Asf, subject: SubjectRef, view: SubjectView): Promise<RunAtWork[]> {
+export async function runsAtWork(
+  factory: FactoryRepo,
+  subject: SubjectRef,
+  view: SubjectView,
+): Promise<RunAtWork[]> {
   const where = describeSubject(subject);
-  const listed = await activeRuns(asf, subject);
+  const listed = await activeRuns(factory, subject);
   const comments = workingComments(view);
   const owners = new Map<number, WorkingComment>();
   for (const comment of comments) {
@@ -148,7 +152,7 @@ export async function runsAtWork(asf: Asf, subject: SubjectRef, view: SubjectVie
     }
   }
   const read = await Promise.all(
-    [...owners].map(([owner, comment]) => ownerAtWork(asf, owner, where, comment)),
+    [...owners].map(([owner, comment]) => ownerAtWork(factory, owner, where, comment)),
   );
   const runs: RunAtWork[] = [...listed, ...read.flatMap((run) => run ?? [])];
   for (const comment of comments) {
@@ -166,13 +170,13 @@ export async function runsAtWork(asf: Asf, subject: SubjectRef, view: SubjectVie
  * start a second run beside it. The log says so.
  */
 async function ownerAtWork(
-  asf: Asf,
+  factory: FactoryRepo,
   id: number,
   where: string,
   comment: WorkingComment,
 ): Promise<TaskRun | undefined> {
   try {
-    const run = await asf.gh.workflowRun(asf.repo, id);
+    const run = await factory.gh.workflowRun(factory.repo, id);
     return isActiveStatus(run.status) ? taskRunOf(run, where, comment) : undefined;
   } catch (error) {
     // A run that's gone isn't at work.

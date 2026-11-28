@@ -1,4 +1,4 @@
-// Starts the ASF tool server (lib/tools/server.ts) as the agent's CLI does, over stdio, against the
+// Starts the factory tool server (lib/tools/server.ts) as the agent's CLI does, over stdio, against the
 // fakes, and talks MCP to it: a test calls the tools as an agent would.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -14,10 +14,10 @@ import { REPO, type World } from "./world.ts";
 const ROOT = resolve(import.meta.dirname, "../..");
 
 /** The run's reply tag in the scope the tests start the server with. */
-export const REPLY_TAG = "<!-- asf-reply 9001-1 2026-01-01T00:00:00.000Z task=test -->";
+export const REPLY_TAG = "<!-- factory-reply 9001-1 2026-01-01T00:00:00.000Z task=test -->";
 
 /**
- * Triage's run through its asf tools: the reply, then a hand-off to each task. A reply that hands
+ * Triage's run through its factory tools: the reply, then a hand-off to each task. A reply that hands
  * the input on to a comment response leaves it unanswered.
  */
 export const triaged = (reply: string, ...tasks: string[]) => ({
@@ -92,7 +92,7 @@ export class Tools {
         PATH: process.env.PATH,
         NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE,
         ...world.env,
-        ASF_TOOLS_TOKEN: token,
+        FACTORY_TOOLS_TOKEN: token,
         ...env,
       },
     });

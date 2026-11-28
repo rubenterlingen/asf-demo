@@ -3,7 +3,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { logArtifact, uploadLog } from "../../lib/artifacts.ts";
-import { connectAsf, connectFromEnv, readRun, required, routeRetryDelays, stepFiles } from "../../lib/env.ts";
+import {
+  connectFactory,
+  connectFromEnv,
+  readRun,
+  required,
+  routeRetryDelays,
+  stepFiles,
+} from "../../lib/env.ts";
 import { end, readState, runName, type Result } from "../../lib/base.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
 import { redisFromEnv } from "../../lib/lock.ts";
@@ -13,7 +20,7 @@ import { describeSubject } from "../../lib/subject.ts";
 
 /** The secrets End holds beside the App's token, which no commit it pushes may hold. */
 const endSecrets = (env: NodeJS.ProcessEnv): string[] =>
-  ["ASF_APP_PRIVATE_KEY", "ASF_ACTIONS_TOKEN", "JIRA_API_TOKEN", "KV_REST_API_TOKEN"].map(
+  ["FACTORY_APP_PRIVATE_KEY", "FACTORY_ACTIONS_TOKEN", "JIRA_API_TOKEN", "KV_REST_API_TOKEN"].map(
     (name) => env[name] ?? "",
   );
 
@@ -36,14 +43,14 @@ try {
 try {
   const { gh, token, login } = await connectFromEnv(run);
   // GITHUB_TOKEN: it reads asf-demo's runs, and the runs it starts with workflow_dispatch still run.
-  const asf = connectAsf();
+  const factory = connectFactory();
   const trackers = connectTrackers(gh);
   errors.push(
     ...(await end(run, {
       gh,
       trackers,
-      asf,
-      router: { target: gh, trackers, asf, ref: required("GITHUB_REF"), appLogin: login },
+      factory,
+      router: { target: gh, trackers, factory, ref: required("GITHUB_REF"), appLogin: login },
       redis: redisFromEnv(),
       routeRetryDelaysMs: routeRetryDelays(),
       appLogin: login,

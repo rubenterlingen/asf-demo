@@ -1,9 +1,9 @@
-// What the ASF tool server knows of its run, from a file Begin writes: the run's task, its subject
+// What the factory tool server knows of its run, from a file Begin writes: the run's task, its subject
 // and its tags. The agent never names any of it in a call: no tool takes a repo, project or URL.
 import { readFileSync } from "node:fs";
 import type { SubjectRef } from "../subject.ts";
 
-/** The ASF tools, by name: the reads every task but smoke gets, then the writes. */
+/** The factory tools, by name: the reads every task but smoke gets, then the writes. */
 export const READ_TOOLS = ["read_conversation", "find_tickets", "read_checks", "read_run_log"] as const;
 export const WRITE_TOOLS = [
   "reply",
@@ -49,7 +49,7 @@ export type ToolScope = {
   failFile: string;
   /** A retro's: the folder of the logs of the runs on its PR, by run name (lib/retro-inputs.ts). */
   runLogs?: string;
-  /** ASF's own repo, owner/name: a retro's factory tickets go in its tracker. */
+  /** The factory's own repo, owner/name: a retro's factory tickets go in its tracker. */
   factory?: string;
 };
 

@@ -3,7 +3,7 @@
 // run's state on to the prompt. The agent gets no secret from it. Apart from lib/tasks.ts, as the
 // router and the webhook receiver have no use for it.
 import { readState, writeState, type Run } from "./base.ts";
-import { issueRef, type Asf, type GitHub } from "./github.ts";
+import { issueRef, type FactoryRepo, type GitHub } from "./github.ts";
 import { prepareRetro } from "./retro-inputs.ts";
 import type { SubjectRef } from "./subject.ts";
 import type { SubjectView } from "./tracker.ts";
@@ -16,7 +16,7 @@ export type PrepareContext = {
   gh: GitHub;
   /** The target repo's ticket trackers. */
   trackers: Trackers;
-  asf: Asf;
+  factory: FactoryRepo;
   subject: SubjectRef;
   /** The subject as Begin read it first. */
   view: SubjectView;

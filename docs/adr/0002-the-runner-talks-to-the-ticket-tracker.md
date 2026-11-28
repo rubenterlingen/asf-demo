@@ -1,6 +1,6 @@
-# The agent talks to the ticket tracker only through ASF's tool set
+# The agent talks to the ticket tracker only through the factory tools
 
-A target repo's tickets may live in GitHub Issues or in Jira (#87), so the factory talks to the ticket tracker through one interface, `lib/tracker.ts`. The agent reaches it only through the ASF tool set (#79), `lib/tools/`: an MCP server over stdio that Begin sets up for the run, built on that interface and holding the tokens, whose tools are the glossary's verbs. The agent holds no token that writes to the tracker or the git host, so its prompts stay the same for every tracker, and the rules (which task may do what, secrets, mentions, the human gates) live in code, not in the prompts.
+A target repo's tickets may live in GitHub Issues or in Jira (#87), so the factory talks to the ticket tracker through one interface, `lib/tracker.ts`. The agent reaches it only through the factory tools (#79; then called the ASF tool set), `lib/tools/`: an MCP server over stdio that Begin sets up for the run, built on that interface and holding the tokens, whose tools are the glossary's verbs. The agent holds no token that writes to the tracker or the git host, so its prompts stay the same for every tracker, and the rules (which task may do what, secrets, mentions, the human gates) live in code, not in the prompts.
 
 ## Considered Options
 

@@ -23,7 +23,7 @@ on:
 
 # The work group; not interruptible, as lib/tasks.ts says.
 concurrency:
-  group: asf-${{ inputs.repo }}-${{ inputs.number }}-work
+  group: factory-${{ inputs.repo }}-${{ inputs.number }}-work
   cancel-in-progress: false
 
 permissions:
@@ -51,14 +51,14 @@ jobs:
           working-comment: ${{ inputs.working-comment }}
           agent-minutes: 27
           interruptible: false
-          app-client-id: ${{ vars.ASF_APP_CLIENT_ID }}
-          app-private-key: ${{ secrets.ASF_APP_PRIVATE_KEY }}
+          app-client-id: ${{ vars.FACTORY_APP_CLIENT_ID || vars.ASF_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY || secrets.ASF_APP_PRIVATE_KEY }}
           redis-url: ${{ secrets.KV_REST_API_URL }}
           redis-token: ${{ secrets.KV_REST_API_TOKEN }}
           jira-email: ${{ vars.JIRA_EMAIL }}
           jira-api-token: ${{ secrets.JIRA_API_TOKEN }}
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          agent: ${{ vars.ASF_AGENT || 'claude' }}
-          copilot-model: ${{ vars.ASF_COPILOT_MODEL }}
-          effort: ${{ vars.ASF_EFFORT }}
+          agent: ${{ vars.FACTORY_AGENT || vars.ASF_AGENT || 'claude' }}
+          copilot-model: ${{ vars.FACTORY_COPILOT_MODEL || vars.ASF_COPILOT_MODEL }}
+          effort: ${{ vars.FACTORY_EFFORT || vars.ASF_EFFORT }}
           copilot-github-token: ${{ secrets.COPILOT_GITHUB_TOKEN }}

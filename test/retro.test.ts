@@ -174,7 +174,7 @@ const SIGNALS: [string, string, () => void][] = [
     },
   ],
   [
-    "a review of ASF's with an inline finding",
+    "a review of the factory's with an inline finding",
     "a review with findings",
     () => {
       const review = world.gh.review(8, BOT_LOGIN, `1 finding.\n\n${reviewTag()}`);
@@ -183,7 +183,7 @@ const SIGNALS: [string, string, () => void][] = [
     },
   ],
   [
-    "a review of ASF's with a finding in its summary",
+    "a review of the factory's with a finding in its summary",
     "a review with findings",
     () => (world.gh.review(8, BOT_LOGIN, `Worst: **1 · Spec**, no retry.\n\n${reviewTag()}`).commit = "c1"),
   ],
@@ -418,7 +418,7 @@ test("a retro PR is a factory PR: agent:review on it starts its review", async (
   assert.match(exit.output, /Started review on .*#21/);
 });
 
-test("a retro's end pushes its branch and opens the retro PR from .asf/pr.md, beside the agent's reply", async () => {
+test("a retro's end pushes its branch and opens the retro PR the agent staged, beside its reply", async () => {
   humanPr().labels.push("agent:retro");
   const job = world.job({
     number: 20,
@@ -681,8 +681,8 @@ test("retro runs its own prompt on the closed PR, under a working comment, and i
   assert.match(prompt, /Stage the PR with `open_pr`: its title is `Retro of #20: /);
   assert.doesNotMatch(
     prompt,
-    /\bgh |\.asf\/|asf-reply|git push/,
-    "the retro talks through the asf tools alone",
+    /\bgh |\.asf\/|factory-reply|git push/,
+    "the retro talks through the factory tools alone",
   );
   assert.match(prompt, /open-retro-work\.md/);
   assert.match(prompt, /the closed PR's URL inside backticks/);
@@ -704,7 +704,7 @@ test("retro runs its own prompt on the closed PR, under a working comment, and i
   );
   assert.match(prompt, /a `Closes <reference>` line for each ticket/);
   assert.match(prompt, /"Nothing to improve from this PR\."/);
-  assert.doesNotMatch(prompt, /gh issue|gh label|ASF_TICKETS_TOKEN/, "the agent writes no ticket itself");
+  assert.doesNotMatch(prompt, /gh issue|gh label|FACTORY_TICKETS_TOKEN/, "the agent writes no ticket itself");
   assert.doesNotMatch(prompt, /\{\{/);
   assert.doesNotMatch(prompt, /\bASF\b/, "the agent never names itself");
   assert.match(
@@ -826,7 +826,7 @@ test("the inputs are XML: a body that fakes entries stays escaped, and a reply's
   world.gh.comment(
     7,
     BOT_LOGIN,
-    "Done.\n\n<!-- asf-reply 77-1 2026-11-20T10:00:00.000Z failed task=plan -->",
+    "Done.\n\n<!-- factory-reply 77-1 2026-11-20T10:00:00.000Z failed task=plan -->",
   );
   const pr = humanPr();
   pr.closes.push(7);

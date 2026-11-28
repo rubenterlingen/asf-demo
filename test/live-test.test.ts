@@ -9,7 +9,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { replyTag, WAITS_LINE, workingBody } from "../lib/reply.ts";
 import {
   ACTIONS_TOKEN,
-  ASF_REPO,
+  FACTORY_REPO,
   BOT_LOGIN,
   FakeGitHub,
   TESTER_LOGIN,
@@ -22,11 +22,11 @@ import { runBin, type BinResult } from "./support/bin.ts";
 let gh: FakeGitHub;
 let dir: string;
 beforeEach(async () => {
-  gh = new FakeGitHub(ASF_REPO);
+  gh = new FakeGitHub(FACTORY_REPO);
   // A quarter second per timestamp, so a read every few seconds of GitHub's clock.
   gh.tickMs = 250;
   await gh.start();
-  dir = mkdtempSync(join(tmpdir(), "asf-live-test-"));
+  dir = mkdtempSync(join(tmpdir(), "factory-live-test-"));
   gh.artifactDir = join(dir, "artifacts");
 });
 afterEach(async () => {
@@ -465,10 +465,10 @@ function liveTest(onSpawn?: (child: ChildProcess) => void): Promise<BinResult> {
     "live-test.ts",
     {
       GITHUB_API_URL: gh.url,
-      GITHUB_REPOSITORY: ASF_REPO,
-      ASF_TESTER_TOKEN: TESTER_TOKEN,
-      ASF_ACTIONS_TOKEN: ACTIONS_TOKEN,
-      ASF_LIVE_TEST_POLL_MS: "1",
+      GITHUB_REPOSITORY: FACTORY_REPO,
+      FACTORY_TESTER_TOKEN: TESTER_TOKEN,
+      FACTORY_ACTIONS_TOKEN: ACTIONS_TOKEN,
+      FACTORY_LIVE_TEST_POLL_MS: "1",
     },
     join(dir, "summary.md"),
     onSpawn,

@@ -1,4 +1,4 @@
-// An ASF job end to end: begin, run and end, as the composite action runs them.
+// A factory job end to end: begin, run and end, as the composite action runs them.
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -60,7 +60,7 @@ test("a ticket run works on agent/<n>, and ends with the agent's reply", async (
   assert.deepEqual(
     world.gh.replies(7),
     ["I planned it."],
-    "the agent replied, so the cleanup doesn't, and ASF posts nothing else",
+    "the agent replied, so the cleanup doesn't, and the factory posts nothing else",
   );
   assert.deepEqual(world.gh.subject(7).labels, []);
   assert.match(job.uploadedLog() ?? "", /Agent signaled completion/);
@@ -68,7 +68,7 @@ test("a ticket run works on agent/<n>, and ends with the agent's reply", async (
   assert.doesNotMatch(job.exported, /GH_TOKEN/, "the agent gets no gh token");
   assert.match(
     readFileSync(join(job.home, ".claude/CLAUDE.md"), "utf8"),
-    /What you need of them is in your prompt or the `asf` tools' reads; what you write on them goes through the `asf` tools\./,
+    /What you need of them is in your prompt or the `factory` tools' reads; what you write on them goes through the `factory` tools\./,
     "the agent reads no ticket tracker",
   );
   assert.doesNotMatch(
@@ -158,7 +158,7 @@ test("implement's end opens the PR the agent staged with open_pr, and replies wi
     [["implement", null, `${job.runId}-1`]],
     "the run's reply",
   );
-  assert.equal(world.filesOn("agent/7")?.includes(".asf"), false, "the PR file is no commit's");
+  assert.equal(world.filesOn("agent/7")?.includes(".factory"), false, "the PR file is no commit's");
 });
 
 test("implement's end edits the open PR's body, and replies that it updated it", async () => {
@@ -303,8 +303,8 @@ test("a re-run is a run of its own: attempt 1's reply isn't its reply", async ()
     [`${first.runId}-1`, `${first.runId}-2`],
   );
   assert.match(
-    readFileSync(join(rerun.runner, "temp/asf-tools.json"), "utf8"),
-    new RegExp(`<!-- asf-reply ${first.runId}-2 `),
+    readFileSync(join(rerun.runner, "temp/factory-tools.json"), "utf8"),
+    new RegExp(`<!-- factory-reply ${first.runId}-2 `),
     "its tools tag its replies as its own",
   );
 });
@@ -329,9 +329,9 @@ test("only the tag that ends an App reply counts, and never with a start later t
   world.gh.comment(
     7,
     BOT_LOGIN,
-    "Quoting a run:\n\n<!-- asf-reply 1-1 2026-11-20T10:00:00.000Z -->\n\nand more.",
+    "Quoting a run:\n\n<!-- factory-reply 1-1 2026-11-20T10:00:00.000Z -->\n\nand more.",
   );
-  world.gh.comment(7, BOT_LOGIN, "🤖 A reply.\n\n<!-- asf-reply 2-1 2099-01-01T00:00:00.000Z -->");
+  world.gh.comment(7, BOT_LOGIN, "🤖 A reply.\n\n<!-- factory-reply 2-1 2099-01-01T00:00:00.000Z -->");
   const after = world.gh.comment(7, "ruben", "After the reply.");
   const log = `${world.dir}/prompts.txt`;
 
@@ -342,11 +342,11 @@ test("only the tag that ends an App reply counts, and never with a start later t
 
 test("on a subject without tagged replies, the App's newest comment is the cutoff; legacy ones stay", async () => {
   world.gh.addSubject(7, "ticket");
-  world.gh.comment(7, "ruben", "From before ASF tagged its replies.");
+  world.gh.comment(7, "ruben", "From before the factory tagged its replies.");
   const legacy = world.gh.comment(
     7,
     BOT_LOGIN,
-    '🤖 ASF replied, quoting <!-- asf-paused --> above its end.\n\n<!-- asf-status {"v":1} -->',
+    '🤖 ASF replied, quoting <!-- factory-paused --> above its end.\n\n<!-- factory-status {"v":1} -->',
   );
   const body = legacy.body;
   const after = world.gh.comment(7, "ruben", "After it.");
@@ -361,8 +361,8 @@ test("on a subject without tagged replies, the App's newest comment is the cutof
 
 test("once a subject has a tag, the legacy cutoff is gone: with only failed runs, nothing is handled", async () => {
   world.gh.addSubject(7, "ticket");
-  const old = world.gh.comment(7, "ruben", "From before ASF tagged its replies.");
-  world.gh.comment(7, BOT_LOGIN, '🤖 ASF replied.\n\n<!-- asf-status {"v":1} -->');
+  const old = world.gh.comment(7, "ruben", "From before the factory tagged its replies.");
+  world.gh.comment(7, BOT_LOGIN, '🤖 ASF replied.\n\n<!-- factory-status {"v":1} -->');
   const after = world.gh.comment(7, "ruben", "After it.");
   await world.job({ number: 7, maxIterations: 1, try: 3, claude: { complete: false } }).all();
   const log = `${world.dir}/prompts.txt`;
@@ -431,7 +431,7 @@ test("a working comment someone deleted is fine: the run still replies", async (
 
   await job.begin();
   const subject = world.gh.subject(7);
-  subject.comments = subject.comments.filter((c) => !c.body.includes("asf-working"));
+  subject.comments = subject.comments.filter((c) => !c.body.includes("factory-working"));
   await job.run();
   const end = await job.end();
 
@@ -571,7 +571,7 @@ test("a run that ends after a newer one in its group started leaves the reply to
 test("a working comment from a run stopped during its begin, before its state, is swept by the next run", async () => {
   world.gh.addSubject(7, "ticket");
   world.gh.addRun(8001, "plan", 7, { status: "completed" });
-  world.gh.comment(7, BOT_LOGIN, "Thinking…\n\n<!-- asf-working 8001-1 -->");
+  world.gh.comment(7, BOT_LOGIN, "Thinking…\n\n<!-- factory-working 8001-1 -->");
   const other = world.job({ number: 7, task: "comment-response", interruptible: true });
   await other.begin();
 
@@ -584,7 +584,7 @@ test("a run's end leaves the working comment of a queued run the runs list doesn
   world.gh.addSubject(7, "ticket");
   world.gh.addRun(8001, "implement", 7, { status: "queued" });
   world.gh.unlistsQueuedRuns = true;
-  const queued = world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- asf-working 8001 -->");
+  const queued = world.gh.comment(7, BOT_LOGIN, "Building…\n\n<!-- factory-working 8001 -->");
 
   await world.job({ number: 7, task: "plan", interruptible: true }).all();
 
@@ -601,7 +601,7 @@ function unlistedStart(number: number, task: string): { runId: string; workingCo
   const comment = world.gh.comment(
     number,
     BOT_LOGIN,
-    `Thinking…\n\n<!-- asf-working (unclaimed) task=${task} -->`,
+    `Thinking…\n\n<!-- factory-working (unclaimed) task=${task} -->`,
   );
   const run = world.gh.addRun(8001, task, number, { status: "queued" });
   run.title += ` · comment ${String(comment.id)}`;
@@ -791,7 +791,7 @@ test("a run that new input stopped leaves the input it saw unhandled, for the ne
   assert.equal(lastChanges(log), `- new comment: ${first.url}\n- new comment: ${second.url}\n`);
 });
 
-test("with ASF's newest reply deleted, the reply before it says what was handled", async () => {
+test("with the factory's newest reply deleted, the reply before it says what was handled", async () => {
   world.gh.addSubject(7, "ticket");
   world.gh.comment(7, "ruben", "Handled by the first run.");
   await world.job({ number: 7 }).all();
@@ -824,7 +824,7 @@ test("begin refuses an interruptible that isn't true or false", async () => {
   const begin = await job.begin();
 
   assert.equal(begin.code, 1);
-  assert.match(begin.output, /ASF_INTERRUPTIBLE must be true or false, not 'yes'/);
+  assert.match(begin.output, /FACTORY_INTERRUPTIBLE must be true or false, not 'yes'/);
   assert.deepEqual(world.gh.subject(7).comments, []);
 });
 
@@ -905,8 +905,8 @@ test("implement runs its own prompt on a ticket, with 5 iterations, as a task th
   );
   assert.doesNotMatch(
     prompt,
-    /\bgh |\.asf\/|asf-reply|git push/,
-    "implement talks through the asf tools alone",
+    /\bgh |\.asf\/|factory-reply|git push/,
+    "implement talks through the factory tools alone",
   );
   assert.match(
     prompt,
@@ -960,8 +960,8 @@ test("comment response runs its own prompt on a PR, with the input it answers, e
   assert.match(prompt, /file it as a follow-up with `file_ticket`, which waits for a person/);
   assert.doesNotMatch(
     prompt,
-    /\bgh |\.asf\/|asf-reply/,
-    "comment response talks through the asf tools alone",
+    /\bgh |\.asf\/|factory-reply/,
+    "comment response talks through the factory tools alone",
   );
   assert.match(
     prompt,
@@ -1005,7 +1005,7 @@ test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptib
   );
   assert.match(prompt, /`link_ticket`, with one line on why it matters here/);
   assert.match(prompt, /A filed ticket waits for a person: the factory never starts it\./);
-  assert.doesNotMatch(prompt, /\bgh |\.asf\/|asf-reply/, "plan talks through the asf tools alone");
+  assert.doesNotMatch(prompt, /\bgh |\.asf\/|factory-reply/, "plan talks through the factory tools alone");
   // Step 7 replies by step 6's decision, one case each, in this order.
   assert.match(
     prompt,
@@ -1051,12 +1051,12 @@ test("triage runs its own prompt on a ticket, as an interruptible task that repl
   );
   assert.match(prompt, /Reply first, then hand off, because a hand-off starts the next task/);
   assert.match(prompt, /the ticket's labels from `read_conversation`/);
-  assert.doesNotMatch(prompt, /\bgh |\.asf\//, "triage talks through the asf tools alone");
+  assert.doesNotMatch(prompt, /\bgh |\.asf\//, "triage talks through the factory tools alone");
   assert.doesNotMatch(prompt, /needs-human/, "a question leaves the subject unstuck");
   assert.doesNotMatch(prompt, /\{\{/);
 });
 
-test("with ASF_AGENT=copilot a task runs on Copilot CLI, with the same prompt, skills and instructions, read outside the checkout", async () => {
+test("with FACTORY_AGENT=copilot a task runs on Copilot CLI, with the same prompt, skills and instructions, read outside the checkout", async () => {
   world.gh.addSubject(7, "ticket");
   const log = `${world.dir}/prompts.txt`;
   // Copilot reads outside the checkout, as the skills in its home folder.
@@ -1075,12 +1075,12 @@ test("with ASF_AGENT=copilot a task runs on Copilot CLI, with the same prompt, s
   assert.equal(existsSync(join(job.home, ".agents/skills/grilling/SKILL.md")), true);
   assert.match(
     readFileSync(join(job.home, ".copilot/copilot-instructions.md"), "utf8"),
-    /goes through the `asf` tools\./,
+    /goes through the `factory` tools\./,
   );
   assert.match(readFileSync(out, "utf8"), /^---\nname: grilling/);
 });
 
-test("ASF_EFFORT sets the agent's effort, on Claude Code and on Copilot; medium when it's unset or invalid", async () => {
+test("FACTORY_EFFORT sets the agent's effort, on Claude Code and on Copilot; medium when it's unset or invalid", async () => {
   world.gh.addSubject(7, "ticket");
   const effortOf = async (options: { effort?: string; agent?: "claude" | "copilot" }) => {
     const log = `${world.dir}/args-${String(options.agent)}-${String(options.effort)}.txt`;
@@ -1098,23 +1098,44 @@ test("ASF_EFFORT sets the agent's effort, on Claude Code and on Copilot; medium 
   assert.equal(await effortOf({ effort: "max", agent: "copilot" }), "medium");
 });
 
-test("every task workflow passes vars.ASF_EFFORT to the action", () => {
+test("every task workflow passes vars.FACTORY_EFFORT, or the old vars.ASF_EFFORT, to the action", () => {
   for (const file of readdirSync(join(ROOT, ".github/workflows"))) {
     const yaml = readFileSync(join(ROOT, ".github/workflows", file), "utf8");
     if (!yaml.includes("uses: ./runner/action")) continue;
-    assert.match(yaml, /^ +effort: \$\{\{ vars\.ASF_EFFORT \}\}$/m, file);
+    assert.match(yaml, /^ +effort: \$\{\{ vars\.FACTORY_EFFORT \|\| vars\.ASF_EFFORT \}\}$/m, file);
   }
 });
 
-/** A target repo package.json with `asf:setup` as `setup`, and `packageManager` when given. */
+test("every workflow reads a setting by its FACTORY_ name first and its old ASF_ name after, and nothing else by an ASF_ name", () => {
+  for (const file of readdirSync(join(ROOT, ".github/workflows"))) {
+    const yaml = readFileSync(join(ROOT, ".github/workflows", file), "utf8");
+    for (const [read, kind, name] of yaml.matchAll(/\b(vars|secrets)\.FACTORY_(\w+)/g)) {
+      assert.ok(
+        yaml.includes(`${read} || ${String(kind)}.ASF_${String(name)}`),
+        `${file}: ${read} falls back`,
+      );
+    }
+    const old = [...yaml.matchAll(/\b(vars|secrets)\.ASF_(\w+)/g)].length;
+    const fallbacks = [...yaml.matchAll(/\b(vars|secrets)\.FACTORY_\w+ \|\| (vars|secrets)\.ASF_\w+/g)]
+      .length;
+    assert.equal(old, fallbacks, `${file} reads an ASF_ name only after its FACTORY_ one`);
+    assert.doesNotMatch(
+      yaml.replaceAll(/\b(vars|secrets)\.ASF_\w+/g, ""),
+      /\bASF_/,
+      `${file} sets no ASF_ variable`,
+    );
+  }
+});
+
+/** A target repo package.json with `factory:setup` as `setup`, and `packageManager` when given. */
 const packageJson = (setup: string | undefined, packageManager?: string) =>
   JSON.stringify({
     name: "portfolio",
     ...(packageManager ? { packageManager } : {}),
-    scripts: { test: "true", ...(setup === undefined ? {} : { "asf:setup": setup }) },
+    scripts: { test: "true", ...(setup === undefined ? {} : { "factory:setup": setup }) },
   });
 
-test("begin runs the target's asf:setup in its checkout before the agent, with the run's environment minus ASF's secrets", async () => {
+test("begin runs the target's factory:setup in its checkout before the agent, with the run's environment minus the factory's secrets", async () => {
   world.gh.addSubject(7, "ticket");
   const dump = join(world.dir, "setup-env.json");
   world.commitToMain({
@@ -1138,11 +1159,11 @@ test("begin runs the target's asf:setup in its checkout before the agent, with t
   const { cwd, env } = JSON.parse(readFileSync(dump, "utf8")) as { cwd: string; env: Record<string, string> };
   assert.equal(cwd, job.checkout);
   assert.equal(env.HOME, job.home);
-  assert.equal(env.ASF_REPO, undefined);
+  assert.equal(env.FACTORY_REPO, undefined);
   for (const name of [
-    "ASF_APP_PRIVATE_KEY",
-    "ASF_APP_CLIENT_ID",
-    "ASF_ACTIONS_TOKEN",
+    "FACTORY_APP_PRIVATE_KEY",
+    "FACTORY_APP_CLIENT_ID",
+    "FACTORY_ACTIONS_TOKEN",
     "JIRA_API_TOKEN",
     "JIRA_EMAIL",
     "KV_REST_API_URL",
@@ -1157,7 +1178,7 @@ test("begin runs the target's asf:setup in its checkout before the agent, with t
   assert.ok(env.PATH?.includes(world.bin), "the run's PATH");
 });
 
-test("begin runs asf:setup only for a task that may change code: implement does, triage, plan and review skip it", async () => {
+test("begin runs factory:setup only for a task that may change code: implement does, triage, plan and review skip it", async () => {
   const marker = join(world.dir, "setup-ran");
   world.commitToMain({
     "package.json": packageJson(`node -e "require('fs').writeFileSync(process.argv[1], '')" ${marker}`),
@@ -1174,29 +1195,29 @@ test("begin runs asf:setup only for a task that may change code: implement does,
     const job = world.job({ number, task, interruptible: true });
     const { begin } = await job.all();
     assert.equal(begin.code, 0, begin.output);
-    assert.equal(existsSync(marker), false, `${task} doesn't run asf:setup`);
-    assert.match(begin.output, new RegExp(`${task} skips asf:setup\\.`));
+    assert.equal(existsSync(marker), false, `${task} doesn't run factory:setup`);
+    assert.match(begin.output, new RegExp(`${task} skips factory:setup\\.`));
     assert.match(
       job.uploadedLog() ?? "",
-      new RegExp(`^\\S+Z ${task} skips asf:setup\\.$`, "m"),
+      new RegExp(`^\\S+Z ${task} skips factory:setup\\.$`, "m"),
       "in the run log",
     );
   }
 
   const begin = await world.job({ number: 7 }).begin();
   assert.equal(begin.code, 0, begin.output);
-  assert.ok(existsSync(marker), "implement runs asf:setup");
+  assert.ok(existsSync(marker), "implement runs factory:setup");
 });
 
-test("asf:setup runs with the package manager the repo names", async () => {
+test("factory:setup runs with the package manager the repo names", async () => {
   const calls = join(world.dir, "calls.txt");
   for (const manager of ["pnpm", "yarn"]) {
     writeFileSync(join(world.bin, manager), `#!/bin/sh\necho "${manager} $*" >> ${calls}\n`);
     chmodSync(join(world.bin, manager), 0o755);
   }
   const cases = [
-    ["pnpm@9.15.0+sha512.abc", "pnpm run asf:setup"],
-    ["yarn@4.5.0", "yarn run asf:setup"],
+    ["pnpm@9.15.0+sha512.abc", "pnpm run factory:setup"],
+    ["yarn@4.5.0", "yarn run factory:setup"],
   ];
   for (const [i, [packageManager]] of cases.entries()) {
     world.gh.addSubject(7 + i, "ticket");
@@ -1211,7 +1232,7 @@ test("asf:setup runs with the package manager the repo names", async () => {
   );
 });
 
-test("a failing asf:setup fails the run before the agent, with its output in the run log", async () => {
+test("a failing factory:setup fails the run before the agent, with its output in the run log", async () => {
   world.gh.addSubject(7, "ticket");
   world.commitToMain({
     "package.json": packageJson(`node -e "console.error('No Playwright browser.'); process.exit(4)"`),
@@ -1222,7 +1243,7 @@ test("a failing asf:setup fails the run before the agent, with its output in the
   const { begin, run, end } = await job.all();
 
   assert.equal(begin.code, 1);
-  assert.match(begin.output, /asf:setup failed with exit code [1-9]/);
+  assert.match(begin.output, /factory:setup failed with exit code [1-9]/);
   assert.equal(run.output, "skipped");
   assert.equal(existsSync(log), false, "the agent never started");
   assert.equal(end.code, 0, end.output);
@@ -1231,18 +1252,35 @@ test("a failing asf:setup fails the run before the agent, with its output in the
   assert.deepEqual(world.gh.working(7), []);
 });
 
-test("asf:setup with a package manager corepack doesn't bring fails the run before the agent", async () => {
+test("factory:setup with a package manager corepack doesn't bring fails the run before the agent", async () => {
   world.gh.addSubject(7, "ticket");
   world.commitToMain({ "package.json": packageJson("true", "bun@1.1.0") });
 
   const { begin } = await world.job({ number: 7 }).all();
 
   assert.equal(begin.code, 1);
-  assert.match(begin.output, /packageManager is bun@1\.1\.0: asf:setup runs with npm, pnpm or yarn\./);
+  assert.match(begin.output, /packageManager is bun@1\.1\.0: factory:setup runs with npm, pnpm or yarn\./);
   assert.deepEqual(world.gh.replies(7), ["I couldn't finish implementing this. Reply to try again."]);
 });
 
-test("a target without asf:setup, or without a package.json, skips it", async () => {
+test("a target with only the old asf:setup skips it: Begin runs factory:setup alone", async () => {
+  const marker = join(world.dir, "setup-ran");
+  world.gh.addSubject(7, "ticket");
+  world.commitToMain({
+    "package.json": JSON.stringify({
+      name: "portfolio",
+      scripts: { "asf:setup": `node -e "require('fs').writeFileSync(process.argv[1], '')" ${marker}` },
+    }),
+  });
+
+  const begin = await world.job({ number: 7 }).begin();
+
+  assert.equal(begin.code, 0, begin.output);
+  assert.equal(existsSync(marker), false);
+  assert.match(begin.output, /No factory:setup in the target's package\.json: skipped\./);
+});
+
+test("a target without factory:setup, or without a package.json, skips it", async () => {
   world.gh.addSubject(7, "ticket");
   world.gh.addSubject(8, "ticket");
 
@@ -1252,11 +1290,11 @@ test("a target without asf:setup, or without a package.json, skips it", async ()
 
   for (const begin of [without, none]) {
     assert.equal(begin.code, 0, begin.output);
-    assert.match(begin.output, /No asf:setup in the target's package\.json: skipped\./);
+    assert.match(begin.output, /No factory:setup in the target's package\.json: skipped\./);
   }
 });
 
-test("the action enables corepack after Node's setup and before Begin, which runs asf:setup, for a pnpm or yarn repo", () => {
+test("the action enables corepack after Node's setup and before Begin, which runs factory:setup, for a pnpm or yarn repo", () => {
   const yaml = readFileSync(join(ROOT, "runner/action/action.yml"), "utf8");
   const at = (pattern: RegExp) => yaml.search(pattern);
   const corepack = at(/^ +run: corepack enable$/m);
@@ -1415,7 +1453,7 @@ test("review runs its own prompt on a PR, with its spec, as an interruptible tas
   assert.match(prompt, /`code-review` skill/);
   assert.match(prompt, /Post the review with `submit_review`, in one call/);
   assert.match(prompt, /its base branch and head commit from `read_conversation`/);
-  assert.doesNotMatch(prompt, /\bgh |\.asf\/|asf-reply/, "review talks through the asf tools alone");
+  assert.doesNotMatch(prompt, /\bgh |\.asf\/|factory-reply/, "review talks through the factory tools alone");
   assert.match(prompt, /None: the PR names no ticket\./);
   assert.match(prompt, /2\. Find the spec: the plan, and the instructions given on the PR since\./);
   assert.match(prompt, /<conversation kind="pr" number="8">/, "the PR's conversation is in the prompt");
@@ -1456,7 +1494,7 @@ test("a failed review's reply shows in the conversation as one, so a comment res
   world.gh.comment(
     8,
     BOT_LOGIN,
-    "I couldn't finish reviewing this.\n\n<!-- asf-reply 77-1 2026-01-01T00:00:00.000Z failed task=review -->",
+    "I couldn't finish reviewing this.\n\n<!-- factory-reply 77-1 2026-01-01T00:00:00.000Z failed task=review -->",
   );
   const log = `${world.dir}/prompts.txt`;
 
@@ -1512,7 +1550,7 @@ test("the run log has a timestamp on every line, and the agent's gh is the runne
     stderr: "gh got: api -X POST x --input -\n",
     status: 3,
   });
-  assert.doesNotMatch(log, / gh (start|end) |secret|gh got/, "no wrapper of ASF's logs gh");
+  assert.doesNotMatch(log, / gh (start|end) |secret|gh got/, "no wrapper of the factory's logs gh");
 });
 
 test("every task prompt ends by printing the completion signal alone, reads no ticket tracker, and writes nothing on the git host itself", () => {
@@ -1525,7 +1563,7 @@ test("every task prompt ends by printing the completion signal alone, reads no t
       task,
     );
   }
-  // Writes go through the asf tools.
+  // Writes go through the factory tools.
   const writes =
     /gh (?:issue (?:comment|edit|create|close)|label create|pr (?:comment|edit|create)|api \S+ (?:-f|-X|--input))/g;
   const found = [
@@ -1597,7 +1635,7 @@ test("a review the App posts is the run's reply, but answers no input: a comment
   assert.deepEqual(world.gh.replies(8), ["Fixed 1."], "no fallback for the review");
   assert.match(
     world.gh.subject(8).reviews[0]?.body ?? "",
-    /<!-- asf-reply \S+ \S+ answers-no-input task=review -->$/,
+    /<!-- factory-reply \S+ \S+ answers-no-input task=review -->$/,
   );
   assert.equal(lastChanges(log), `- new comment: ${before.url}\n- new comment: ${after.url}\n`);
 });
@@ -1670,7 +1708,7 @@ test("triage runs its own prompt on a PR: a comment response through input-pendi
   assert.match(prompt, /- Comment response: task `comment-response`\./);
   assert.match(prompt, /- Review: task `review`\./);
   assert.match(prompt, /call `reply` with `leaves_input: true`/);
-  assert.doesNotMatch(prompt, /asf-reply|\bgh |\.asf\//, "the run's tags are the tools' to add");
+  assert.doesNotMatch(prompt, /factory-reply|\bgh |\.asf\//, "the run's tags are the tools' to add");
   assert.doesNotMatch(prompt, /\{\{/);
 });
 
@@ -1869,9 +1907,9 @@ test("the prompt holds the conversation as XML: the body, comments from people w
   world.gh.comment(
     7,
     BOT_LOGIN,
-    "❓ Which colour?\n\n<!-- asf-reply 9001-1 2026-11-23T09:00:00.000Z task=plan -->",
+    "❓ Which colour?\n\n<!-- factory-reply 9001-1 2026-11-23T09:00:00.000Z task=plan -->",
   );
-  world.gh.comment(7, BOT_LOGIN, "Thinking…\n\n<!-- asf-working 9002-1 task=plan -->");
+  world.gh.comment(7, BOT_LOGIN, "Thinking…\n\n<!-- factory-working 9002-1 task=plan -->");
 
   const prompt = await planPrompt(7);
 
@@ -1901,7 +1939,7 @@ test("the prompt holds the conversation as XML: the body, comments from people w
   );
   assert.doesNotMatch(
     sample,
-    /token|asf-reply|asf-working|Thinking/,
+    /token|factory-reply|factory-working|Thinking/,
     "no stranger's text, tags or working comment",
   );
   assert.match(
@@ -2023,7 +2061,7 @@ test("each task's agent reads the repo with git, and gets no gh token: its tool 
   }
 });
 
-test("the agent writes through the run's asf tools, on Claude Code and on Copilot, whose server holds a token that can't push", async () => {
+test("the agent writes through the run's factory tools, on Claude Code and on Copilot, whose server holds a token that can't push", async () => {
   for (const [agent, number] of [
     ["claude", 7],
     ["copilot", 9],
@@ -2051,24 +2089,25 @@ test("the agent writes through the run's asf tools, on Claude Code and on Copilo
       "reply",
       "with the run's tag",
     );
-    const config = JSON.parse(readFileSync(join(job.runner, "temp/asf-mcp.json"), "utf8")) as {
-      mcpServers: { asf: { env: Record<string, string> } };
+    const config = JSON.parse(readFileSync(join(job.runner, "temp/factory-mcp.json"), "utf8")) as {
+      mcpServers: { factory: { env: Record<string, string> } };
     };
+    assert.deepEqual(Object.keys(config.mcpServers), ["factory"], "the server is named factory");
     assert.deepEqual(
-      world.gh.tokenPermissions.get(config.mcpServers.asf.env.ASF_TOOLS_TOKEN ?? ""),
+      world.gh.tokenPermissions.get(config.mcpServers.factory.env.FACTORY_TOOLS_TOKEN ?? ""),
       { issues: "write", pull_requests: "write", checks: "read", statuses: "read", contents: "read" },
       "Issues and Pull requests, never Contents: write",
     );
-    assert.match(job.uploadedLog() ?? "", /asf reply ok/, "the call is in the run log");
+    assert.match(job.uploadedLog() ?? "", /factory reply ok/, "the call is in the run log");
     const flags = readFileSync(args, "utf8");
     if (agent === "copilot") {
       assert.match(
         flags,
-        new RegExp(`--additional-mcp-config @${literal(join(job.runner, "temp/asf-mcp.json"))}`),
+        new RegExp(`--additional-mcp-config @${literal(join(job.runner, "temp/factory-mcp.json"))}`),
       );
       assert.match(flags, /--disable-builtin-mcps/, "Copilot's own GitHub server, with its login, stays off");
     } else {
-      assert.match(flags, new RegExp(`--mcp-config ${literal(join(job.runner, "temp/asf-mcp.json"))}`));
+      assert.match(flags, new RegExp(`--mcp-config ${literal(join(job.runner, "temp/factory-mcp.json"))}`));
     }
     assert.doesNotMatch(flags, /--strict-mcp-config/, "the target repo's own servers still load");
   }

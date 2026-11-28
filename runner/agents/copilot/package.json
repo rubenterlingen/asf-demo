@@ -1,5 +1,5 @@
 {
-  "name": "asf-agent-copilot",
+  "name": "factory-agent-copilot",
   "private": true,
   "dependencies": {
     "@github/copilot": "1.0.114"

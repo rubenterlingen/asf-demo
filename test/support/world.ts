@@ -1,4 +1,4 @@
-// A world to run ASF jobs in: a fake GitHub, a fake Jira, a fake Redis for the subjects' locks, a target repo
+// A world to run factory jobs in: a fake GitHub, a fake Jira, a fake Redis for the subjects' locks, a target repo
 // as a bare git repo on disk, a fake Claude on PATH, and a fresh runner per job. A job runs the
 // same three commands the action runs.
 import { execFileSync, spawn } from "node:child_process";
@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { APP_KEYS, ASF_REPO, CLIENT_ID, ACTIONS_TOKEN, FakeGitHub } from "./fake-github.ts";
+import { APP_KEYS, FACTORY_REPO, CLIENT_ID, ACTIONS_TOKEN, FakeGitHub } from "./fake-github.ts";
 import { FakeJira, JIRA_EMAIL, JIRA_SECRET, JIRA_TOKEN } from "./fake-jira.ts";
 import { FakeRedis, REDIS_TOKEN } from "./fake-redis.ts";
 import type { AgentName } from "../../lib/agent.ts";
@@ -60,9 +60,9 @@ export type JobOptions = {
   runId?: string;
   /** The run's GITHUB_RUN_ATTEMPT: 1, or more for a re-run of `runId`. */
   attempt?: number;
-  /** The agent the run uses, as `vars.ASF_AGENT` picks it (default claude). */
+  /** The agent the run uses, as `vars.FACTORY_AGENT` picks it (default claude). */
   agent?: AgentName;
-  /** The agent's effort, as `vars.ASF_EFFORT` sets it: unset by default, which a workflow passes as empty. */
+  /** The agent's effort, as `vars.FACTORY_EFFORT` sets it: unset by default, which a workflow passes as empty. */
   effort?: string;
   /** Run as `.github/workflows/<workflow>.yml` does: its task, prompt, iterations and interruptible. */
   workflow?: string;
@@ -97,7 +97,7 @@ export class World {
   readonly gh = new FakeGitHub(REPO);
   readonly jira = new FakeJira();
   readonly redis = new FakeRedis();
-  readonly dir = mkdtempSync(join(tmpdir(), "asf-test-"));
+  readonly dir = mkdtempSync(join(tmpdir(), "factory-test-"));
   readonly origin = join(this.dir, "git", `${REPO}.git`);
   private runs = 0;
   private commits = 0;
@@ -161,7 +161,7 @@ export class World {
       secret,
       clientId: CLIENT_ID,
       privateKey: APP_KEYS.privateKey,
-      asfRepo: ASF_REPO,
+      factoryRepo: FACTORY_REPO,
       ref: "main",
       apiUrl: this.gh.url,
       redis: { url: this.redis.url, token: REDIS_TOKEN },
@@ -193,11 +193,11 @@ export class World {
     try {
       const parsed = parseEvent(JSON.stringify(event));
       const target = await connectAsApp({ ...credentials, repo: parsed.subject.repo });
-      const asf = await connectAsApp({ ...credentials, repo: parseRepo(ASF_REPO) });
+      const factory = await connectAsApp({ ...credentials, repo: parseRepo(FACTORY_REPO) });
       const router = {
         target: target.gh,
         trackers: connectTrackers(target.gh, this.env),
-        asf: { gh: asf.gh, repo: ASF_REPO },
+        factory: { gh: factory.gh, repo: FACTORY_REPO },
         ref: "main",
         appLogin: target.login,
       };
@@ -242,7 +242,7 @@ export class World {
     }
   }
 
-  /** ASF's Actions artifacts, one folder per artifact: every job uploads its log here. */
+  /** The factory's Actions artifacts, one folder per artifact: every job uploads its log here. */
   get artifacts(): string {
     return join(this.dir, "artifacts");
   }
@@ -406,30 +406,30 @@ export class Job {
       GITHUB_RUN_ID: this.runId,
       GITHUB_RUN_ATTEMPT: String(this.options.attempt ?? 1),
       GITHUB_REF: "refs/heads/main",
-      ASF_TASK: this.options.task ?? "implement",
-      ASF_REPO: REPO,
-      ASF_NUMBER: String(this.options.number),
-      ASF_INTERRUPTIBLE: String(this.options.interruptible ?? false),
-      ASF_APP_CLIENT_ID: CLIENT_ID,
-      ASF_APP_PRIVATE_KEY: APP_KEYS.privateKey,
-      ASF_MODEL: "claude-opus-5-5",
-      ASF_MAX_ITERATIONS: String(this.options.maxIterations ?? 3),
-      ASF_TRY: this.options.try === undefined ? "" : String(this.options.try),
-      ASF_WORKING_COMMENT:
+      FACTORY_TASK: this.options.task ?? "implement",
+      FACTORY_REPO: REPO,
+      FACTORY_NUMBER: String(this.options.number),
+      FACTORY_INTERRUPTIBLE: String(this.options.interruptible ?? false),
+      FACTORY_APP_CLIENT_ID: CLIENT_ID,
+      FACTORY_APP_PRIVATE_KEY: APP_KEYS.privateKey,
+      FACTORY_MODEL: "claude-opus-5-5",
+      FACTORY_MAX_ITERATIONS: String(this.options.maxIterations ?? 3),
+      FACTORY_TRY: this.options.try === undefined ? "" : String(this.options.try),
+      FACTORY_WORKING_COMMENT:
         this.options.workingComment === undefined ? "" : String(this.options.workingComment),
       KV_REST_API_URL: this.world.redis.url,
       KV_REST_API_TOKEN: REDIS_TOKEN,
-      ASF_ROUTE_RETRY_MS: "50,50",
-      ASF_AGENT_MINUTES: this.options.agentMinutes === undefined ? "" : String(this.options.agentMinutes),
-      ASF_JOB_STARTED: this.options.jobStartedAt === undefined ? "" : String(this.options.jobStartedAt),
-      ASF_ACTIONS_TOKEN: ACTIONS_TOKEN,
-      ASF_PROMPT_FILE: this.promptFile,
-      ASF_PROMPT_ARGS: JSON.stringify(this.options.promptArgs ?? { EXTRA: "-" }),
-      ASF_ARTIFACT_DIR: this.artifacts,
+      FACTORY_ROUTE_RETRY_MS: "50,50",
+      FACTORY_AGENT_MINUTES: this.options.agentMinutes === undefined ? "" : String(this.options.agentMinutes),
+      FACTORY_JOB_STARTED: this.options.jobStartedAt === undefined ? "" : String(this.options.jobStartedAt),
+      FACTORY_ACTIONS_TOKEN: ACTIONS_TOKEN,
+      FACTORY_PROMPT_FILE: this.promptFile,
+      FACTORY_PROMPT_ARGS: JSON.stringify(this.options.promptArgs ?? { EXTRA: "-" }),
+      FACTORY_ARTIFACT_DIR: this.artifacts,
       CLAUDE_CODE_OAUTH_TOKEN: "fake-oauth-token",
-      ASF_AGENT: this.options.agent ?? "",
-      ASF_EFFORT: this.options.effort ?? "",
-      ASF_COPILOT_MODEL: "copilot-fake-model",
+      FACTORY_AGENT: this.options.agent ?? "",
+      FACTORY_EFFORT: this.options.effort ?? "",
+      FACTORY_COPILOT_MODEL: "copilot-fake-model",
       COPILOT_GITHUB_TOKEN: "fake-copilot-token",
       FAKE_CLAUDE: JSON.stringify(this.options.claude ?? {}),
     };

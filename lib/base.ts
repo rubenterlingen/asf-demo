@@ -3,7 +3,7 @@
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { CHAIN_LIMIT, chainRuns } from "./chain.ts";
-import type { Asf, GitHub } from "./github.ts";
+import type { FactoryRepo, GitHub } from "./github.ts";
 import { INPUT_PENDING, NEEDS_HUMAN, WORKING } from "./labels.ts";
 import { renderConversation } from "./conversation.ts";
 import { changesSince, hasNewInput, type Change, type Snapshot } from "./input.ts";
@@ -123,7 +123,7 @@ export async function begin(
   tracker: TicketTracker,
   view: SubjectView,
   stateFile: string,
-  asf: Asf,
+  factory: FactoryRepo,
   branch: string,
 ): Promise<void> {
   const state: State = {
@@ -137,7 +137,7 @@ export async function begin(
     state.conversation = renderConversation(view.conversation, view.kind, run.subject.key);
   if (handsOff(run.task)) {
     try {
-      const others = (await runsAtWork(asf, run.subject, view)).filter((r) => !isSelf(r, run));
+      const others = (await runsAtWork(factory, run.subject, view)).filter((r) => !isSelf(r, run));
       state.running = [...new Set(others.map((r) => r.task))];
     } catch (error) {
       console.error("The runs at work beside this one are unknown:", error);
@@ -177,7 +177,7 @@ export type EndOptions = {
   gh: GitHub;
   /** The target repo's ticket trackers: the subject's comments and labels are in its own. */
   trackers: Trackers;
-  asf: Asf;
+  factory: FactoryRepo;
   /** Where the run's end routes its own input-pending and retry, in process, as the receiver does. */
   router: RouterContext;
   /** Where the subject's lock is, which the end takes for its working comment and its routing. */
@@ -191,7 +191,7 @@ export type EndOptions = {
   /** The agent's checkout, and how to push from it with the App's full token. */
   workspace: Omit<Push, "subject" | "branch">;
   /**
-   * The run's ASF tool server's journal of writes (lib/tools/), and the file it writes when it
+   * The run's factory tool server's journal of writes (lib/tools/), and the file it writes when it
    * refused a write for a secret: the run has failed then.
    */
   tools: { journal: string; failed: string };
@@ -309,7 +309,7 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
 
   /** The runs at work, as the router sees them when there is a `view` of the subject. */
   const readRuns = (view?: SubjectView): Promise<RunAtWork[]> =>
-    view ? runsAtWork(options.asf, run.subject, view) : activeRuns(options.asf, run.subject);
+    view ? runsAtWork(options.factory, run.subject, view) : activeRuns(options.factory, run.subject);
   const { workingCommentId, workingCommentThread } = state;
   const ownRef =
     workingCommentId === undefined

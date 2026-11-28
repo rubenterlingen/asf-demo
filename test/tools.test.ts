@@ -1,4 +1,4 @@
-// The ASF tool set (lib/tools/), through its MCP server over stdio, as the agent's CLI talks to
+// The factory tools (lib/tools/), through its MCP server over stdio, as the agent's CLI talks to
 // it, against the fakes: the agent's only route out, and the rules it keeps in code.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -43,9 +43,9 @@ test("a task gets only its own tools: smoke finds tickets and replies, and is re
   assert.deepEqual(
     tools.log.map((line) => line.replace(/ \d+ms/, "")),
     [
-      'asf find_tickets ok {"label":"live-test"}',
-      "asf set_labels refused: set_labels isn't one of smoke's tools. " + '{"add":["bug"],"remove":[]}',
-      'asf reply ok {"text":"I finished the smoke test."}',
+      'factory find_tickets ok {"label":"live-test"}',
+      "factory set_labels refused: set_labels isn't one of smoke's tools. " + '{"add":["bug"],"remove":[]}',
+      'factory reply ok {"text":"I finished the smoke test."}',
     ],
     "every call goes in the run log",
   );
@@ -53,7 +53,11 @@ test("a task gets only its own tools: smoke finds tickets and replies, and is re
 
 test("a write that holds a secret is refused, stays out of the run log, and fails the run", async () => {
   world.gh.addSubject(7, "ticket");
-  tools = await Tools.start(world, { task: "triage", key: "7" }, { ASF_TOOLS_SECRETS: '["hunter2-value"]' });
+  tools = await Tools.start(
+    world,
+    { task: "triage", key: "7" },
+    { FACTORY_TOOLS_SECRETS: '["hunter2-value"]' },
+  );
 
   const leaked = await tools.call("reply", { text: "The key is hunter2-value." });
   const shaped = await tools.call("set_labels", { add: ["ghs_abcdefghijklmnop0123"], remove: [] });
@@ -66,7 +70,7 @@ test("a write that holds a secret is refused, stays out of the run log, and fail
   assert.deepEqual(world.gh.replies(7), []);
   assert.equal(existsSync(tools.scope.failFile), true, "the run's end reads that the run failed");
   assert.doesNotMatch(tools.log.join("\n"), /hunter2-value|ghs_abcdefghijklmnop0123/);
-  assert.match(tools.log[0] ?? "", /^asf reply refused: .* \d+ms \{"text":"The key is \*\*\*\."\}$/);
+  assert.match(tools.log[0] ?? "", /^factory reply refused: .* \d+ms \{"text":"The key is \*\*\*\."\}$/);
 });
 
 test("a write mentions only people in the conversation: anyone else's @ goes", async () => {
@@ -88,7 +92,7 @@ test("triage's reply hands the input on to a comment response, then it starts th
   tools = await Tools.start(world, {
     task: "triage",
     key: "8",
-    handoffTag: "<!-- asf-reply 9001-1 2026-01-01T00:00:00.000Z handoff task=triage -->",
+    handoffTag: "<!-- factory-reply 9001-1 2026-01-01T00:00:00.000Z handoff task=triage -->",
   });
 
   const task = await tools.call("set_labels", { add: ["agent:review"], remove: [] });
@@ -388,7 +392,7 @@ test("implement stages its PR only with its code review's result, and reads the 
   });
   assert.match(
     tools.log.join("\n"),
-    /asf open_pr ok .*"review":"No findings\."/,
+    /factory open_pr ok .*"review":"No findings\."/,
     "the review is in the run log",
   );
 });

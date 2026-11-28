@@ -1,5 +1,5 @@
 {
-  "name": "asf-agent-claude",
+  "name": "factory-agent-claude",
   "private": true,
   "dependencies": {
     "@anthropic-ai/claude-code": "2.1.329"

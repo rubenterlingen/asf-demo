@@ -1,4 +1,4 @@
-// A local HTTP server that answers the REST and GraphQL calls ASF makes, from in-memory state.
+// A local HTTP server that answers the REST and GraphQL calls the factory makes, from in-memory state.
 // Tests set up tickets and PRs on it, run a job against it, and read the result off it.
 import { createVerify, generateKeyPairSync } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -13,11 +13,11 @@ export const INSTALLATION_ID = 77;
 /** An issue's REST `id`, which GitHub keeps apart from its number: here the number plus this. */
 const ISSUE_ID_BASE = 500_000;
 export const ACTIONS_TOKEN = "actions-token";
-/** The repo ASF runs in, where its workflows run. */
-export const ASF_REPO = "rubenterlingen/asf-demo";
+/** The repo the factory runs in, where its workflows run. */
+export const FACTORY_REPO = "rubenterlingen/asf-demo";
 const WORKFLOWS = resolve(import.meta.dirname, "../../.github/workflows");
 
-/** The App's key pair: tests hand the private key to ASF, the fake checks JWTs with the public one. */
+/** The App's key pair: tests hand the private key to the factory, the fake checks JWTs with the public one. */
 export const APP_KEYS = generateKeyPairSync("rsa", {
   modulusLength: 2048,
   publicKeyEncoding: { type: "spki", format: "pem" },
@@ -123,7 +123,7 @@ const READ_PERMISSIONS: [RegExp, string][] = [
   [/^\/issues(\/|$)/, "issues"],
 ];
 
-/** A run of one of ASF's workflows, started with workflow_dispatch. */
+/** A run of one of the factory's workflows, started with workflow_dispatch. */
 export type WorkflowRun = {
   id: number;
   /** 1, or more once the run was re-run. */
@@ -155,7 +155,7 @@ export class FakeGitHub {
   private factoryFake: FakeGitHub | undefined;
   /** asf-demo's tickets, beside the target repo's: where a retro's factory tickets go. */
   get factory(): FakeGitHub {
-    this.factoryFake ??= new FakeGitHub(ASF_REPO);
+    this.factoryFake ??= new FakeGitHub(FACTORY_REPO);
     return this.factoryFake;
   }
   /** Roles per login, as GitHub's collaborator permission endpoint reports them. */
@@ -170,7 +170,7 @@ export class FakeGitHub {
   private readonly tokenRepos = new Map<string, string[]>();
   /** The permissions each installation token was limited to, when it was. */
   readonly tokenPermissions = new Map<string, Record<string, string>>();
-  /** Where ASF's Actions artifacts are, one folder per artifact, as the runs upload them. */
+  /** Where the factory's Actions artifacts are, one folder per artifact, as the runs upload them. */
   artifactDir = "";
   /** Artifacts past their retention: listed as expired, and not downloadable. */
   readonly expiredArtifacts = new Set<string>();
@@ -493,7 +493,7 @@ export class FakeGitHub {
       }));
   }
 
-  /** The reply tags on a subject's comments, as ASF reads them. */
+  /** The reply tags on a subject's comments, as the factory reads them. */
   tags(number: number): Tag[] {
     return this.subject(number).comments.flatMap((c) => {
       const ending = readTag(c.body);
@@ -567,7 +567,7 @@ export class FakeGitHub {
     if (method === "GET" && path === "/app") return { status: 200, body: { slug: APP_SLUG } };
     if (
       method === "GET" &&
-      (path === `/repos/${this.repo}/installation` || path === `/repos/${ASF_REPO}/installation`)
+      (path === `/repos/${this.repo}/installation` || path === `/repos/${FACTORY_REPO}/installation`)
     ) {
       return { status: 200, body: { id: INSTALLATION_ID } };
     }
@@ -617,9 +617,9 @@ export class FakeGitHub {
     }
     // asf-demo's own tickets, where a retro files the factory's: a fake of their own.
     if (
-      this.repo !== ASF_REPO &&
-      path.startsWith(`/repos/${ASF_REPO}/`) &&
-      !path.startsWith(`/repos/${ASF_REPO}/actions/`)
+      this.repo !== FACTORY_REPO &&
+      path.startsWith(`/repos/${FACTORY_REPO}/`) &&
+      !path.startsWith(`/repos/${FACTORY_REPO}/actions/`)
     ) {
       return this.factory.route(method, rawPath, token, body, query, version);
     }
@@ -642,13 +642,13 @@ export class FakeGitHub {
         ? { status: 200, body: { role_name: role } }
         : { status: 404, body: { message: "Not Found" } };
     }
-    if (path.startsWith(`/repos/${ASF_REPO}/actions/`)) {
+    if (path.startsWith(`/repos/${FACTORY_REPO}/actions/`)) {
       if (this.failActions) return { status: 500, body: { message: "Boom" } };
       // The job's GITHUB_TOKEN, or an App token made for asf-demo, as the receiver's.
-      const asfToken =
-        token === ACTIONS_TOKEN || this.tokenRepos.get(token)?.includes(ASF_REPO.split("/")[1] ?? "");
-      return asfToken
-        ? this.actions(method, path.slice(`/repos/${ASF_REPO}/actions`.length), body, query, version)
+      const factoryToken =
+        token === ACTIONS_TOKEN || this.tokenRepos.get(token)?.includes(FACTORY_REPO.split("/")[1] ?? "");
+      return factoryToken
+        ? this.actions(method, path.slice(`/repos/${FACTORY_REPO}/actions`.length), body, query, version)
         : forbidden;
     }
     if ((match = new RegExp(`^${repo}/issues/comments/(\\d+)$`).exec(path))) {
@@ -968,7 +968,7 @@ export class FakeGitHub {
     return undefined;
   }
 
-  /** The Actions API of ASF's own repo, as GITHUB_TOKEN sees it. */
+  /** The Actions API of the factory's own repo, as GITHUB_TOKEN sees it. */
   private actions(
     method: string,
     path: string,
@@ -1120,7 +1120,7 @@ export class FakeGitHub {
     }
     this.workflowRuns.push(run);
     this.writes.push(`start ${file}`);
-    const url = `https://api.github.com/repos/${ASF_REPO}/actions/runs/${String(run.id)}`;
+    const url = `https://api.github.com/repos/${FACTORY_REPO}/actions/runs/${String(run.id)}`;
     return { status: 200, body: { workflow_run_id: run.id, run_url: url, html_url: url } };
   }
 
@@ -1157,7 +1157,7 @@ export class FakeGitHub {
     const after = variables.after as string | undefined;
 
     switch (operation) {
-      case "AsfSubject": {
+      case "FactorySubject": {
         this.firedRead = this.afterRead;
         this.afterRead = undefined;
         const subject = this.subjects.get(variables.number as number);
@@ -1166,7 +1166,7 @@ export class FakeGitHub {
         }
         return { data: { repository: { issueOrPullRequest: subject ? view.subject(subject) : null } } };
       }
-      case "AsfLabeled": {
+      case "FactoryLabeled": {
         const subject = this.subjects.get(variables.number as number);
         const nodes = (subject?.labelHistory ?? [])
           .filter((change) => change.action === "labeled")
@@ -1176,19 +1176,19 @@ export class FakeGitHub {
           data: { repository: { issueOrPullRequest: subject ? { timelineItems: { nodes } } : null } },
         };
       }
-      case "AsfRetroSources": {
+      case "FactoryRetroSources": {
         const subject = this.subjects.get(variables.number as number);
         if (subject?.kind !== "pr") return { data: { repository: { pullRequest: null } } };
         const tickets = subject.closes.flatMap((n) => this.subjects.get(n) ?? []);
         return { data: { repository: { pullRequest: view.retro(subject, tickets) } } };
       }
-      case "AsfTicketHistory": {
+      case "FactoryTicketHistory": {
         const subject = this.subjects.get(variables.number as number);
         return {
           data: { repository: { issue: subject?.kind === "ticket" ? view.ticketHistory(subject) : null } },
         };
       }
-      case "AsfClosing": {
+      case "FactoryClosing": {
         const subject = this.subjects.get(variables.number as number);
         const closes = subject?.kind === "pr" ? subject.closes : [];
         return {
@@ -1205,25 +1205,25 @@ export class FakeGitHub {
           },
         };
       }
-      case "AsfMoreRetroComments": {
+      case "FactoryMoreRetroComments": {
         const subject = [...this.subjects.values()].find((s) => s.nodeId === variables.id);
         return {
           data: { node: subject ? { comments: view.page(subject.comments, after, view.entry) } : null },
         };
       }
-      case "AsfMoreComments": {
+      case "FactoryMoreComments": {
         const subject = [...this.subjects.values()].find((s) => s.nodeId === variables.id);
         return {
           data: { node: subject ? { comments: view.page(subject.comments, after, view.comment) } : null },
         };
       }
-      case "AsfMoreReviews": {
+      case "FactoryMoreReviews": {
         const subject = [...this.subjects.values()].find((s) => s.nodeId === variables.id);
         return {
           data: { node: subject ? { reviews: view.page(subject.reviews, after, view.review) } : null },
         };
       }
-      case "AsfMoreReviewComments": {
+      case "FactoryMoreReviewComments": {
         const review = [...this.subjects.values()]
           .flatMap((s) => s.reviews)
           .find((r) => r.nodeId === variables.id);

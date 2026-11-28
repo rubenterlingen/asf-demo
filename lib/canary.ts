@@ -3,7 +3,7 @@
 // receiver, which starts a smoke run; it times what follows by GitHub's clock, and then leaves #44
 // as it found it: no label, and none of the run's comments.
 import { addCheck as check, cell, errorLines, pause, resultCell, seconds, type Checked } from "./checks.ts";
-import { subjectOf, type Asf, type CommentEntry, type GitHub, type IssueRef } from "./github.ts";
+import { subjectOf, type FactoryRepo, type CommentEntry, type GitHub, type IssueRef } from "./github.ts";
 import { readTag } from "./reply.ts";
 import { ownerRunId } from "./runs.ts";
 import { describeSubject } from "./subject.ts";
@@ -49,7 +49,7 @@ export type CanaryOptions = {
   gh: GitHub;
   appLogin: string;
   /** asf-demo, with a client that reads its runs and their logs. */
-  asf: Asf;
+  factory: FactoryRepo;
   /** The canary's ticket. */
   subject: IssueRef;
   /** The wait between two reads, in ms; POLL_MS by default. */
@@ -109,8 +109,8 @@ async function addLabel(options: CanaryOptions): Promise<string> {
 }
 
 /** The smoke runs on the ticket created since the label, newest first, by their run-name. */
-async function smokeRuns({ asf, subject }: CanaryOptions, labelAt: string) {
-  return (await asf.gh.runsSince(asf.repo, "smoke.yml", labelAt)).filter((run) =>
+async function smokeRuns({ factory, subject }: CanaryOptions, labelAt: string) {
+  return (await factory.gh.runsSince(factory.repo, "smoke.yml", labelAt)).filter((run) =>
     run.title.startsWith(`smoke · ${describeSubject(subjectOf(subject))} · `),
   );
 }
@@ -125,7 +125,7 @@ async function waitForReply(
   report: CanaryReport,
   found: Found,
 ): Promise<{ runId: number; replyAt: string } | undefined> {
-  const { gh, appLogin, asf, subject } = options;
+  const { gh, appLogin, factory, subject } = options;
   let runs: { id: number }[] = [];
   let workingAt: string | undefined;
   const read = async () => {
@@ -175,7 +175,10 @@ async function waitForReply(
   if (!reply) runs = await smokeRuns(options, labelAt);
   found.runId = reply?.runId ?? runs.at(-1)?.id;
   if (found.runId !== undefined) {
-    report.timings.runStart = seconds(labelAt, (await asf.gh.workflowRun(asf.repo, found.runId)).startedAt);
+    report.timings.runStart = seconds(
+      labelAt,
+      (await factory.gh.workflowRun(factory.repo, found.runId)).startedAt,
+    );
   }
   if (!reply) {
     check(report, CHECKS.cleanup, undefined, "no reply");
@@ -214,18 +217,20 @@ async function checkLog(
   { runId, replyAt }: { runId: number; replyAt: string },
   report: CanaryReport,
 ): Promise<void> {
-  const { asf } = options;
-  let run = await asf.gh.workflowRun(asf.repo, runId);
+  const { factory } = options;
+  let run = await factory.gh.workflowRun(factory.repo, runId);
   while (run.status !== "completed" && seconds(replyAt, run.readAt) <= RUN_DONE_WITHIN_S) {
     await waitFor(options);
-    run = await asf.gh.workflowRun(asf.repo, runId);
+    run = await factory.gh.workflowRun(factory.repo, runId);
   }
   if (run.status !== "completed") {
     const within = `${String(RUN_DONE_WITHIN_S / 60)} minutes`;
     check(report, CHECKS.redis, false, `run ${String(runId)} didn't complete within ${within} of the reply`);
     return;
   }
-  const errors = (await asf.gh.runLog(asf.repo, runId)).split("\n").filter((line) => REDIS_ERROR.test(line));
+  const errors = (await factory.gh.runLog(factory.repo, runId))
+    .split("\n")
+    .filter((line) => REDIS_ERROR.test(line));
   check(report, CHECKS.redis, !errors.length, errors.length ? errors.map(cell).join("<br>") : undefined);
 }
 

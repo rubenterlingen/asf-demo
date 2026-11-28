@@ -1,11 +1,11 @@
-name: ASF run
+name: Factory run
 description: >
-  Runs one ASF task on a ticket or PR in a target repo. The calling workflow checks out asf-demo
+  Runs one factory task on a ticket or PR in a target repo. The calling workflow checks out asf-demo
   at the workspace root first, and grants `actions: write`: the cleanup routes the run's
   input-pending and retry, which starts and cancels runs.
   All logic lives in runner/bin/begin.ts, runner/run.ts and runner/bin/end.ts; this file only wires them up.
   runner/bin/begin.ts gives the agent a git credential that only reads the target repo: the
-  cleanup pushes the run's branch. It also writes the MCP config that starts the run's ASF tool
+  cleanup pushes the run's branch. It also writes the MCP config that starts the run's factory tool
   server (lib/tools/), the agent's only route out, with a token of the server's own.
 
 inputs:
@@ -19,8 +19,8 @@ inputs:
     description: >
       A JSON object of extra {{KEY}} values for the prompt. REPO, NUMBER (a number or a Jira key), SUBJECT (#42, or POR-1), KIND and CHANGES (the
       human input no reply has handled yet, as a Markdown list) are always on offer, and the
-      run's ASF tool server adds the run's tag to its replies, and a prompt gets only the {{KEY}} values its template references. A ticket's run also gets PR_NAMING (how its PR names it, as its ticket tracker links them). Triage also gets RUNNING (the tasks at work beside it, from Actions). Retro also gets
-      INPUTS (the folder of what it looks back on, which begin collects), ASF_REPO, BRANCH
+      run's factory tool server adds the run's tag to its replies, and a prompt gets only the {{KEY}} values its template references. A ticket's run also gets PR_NAMING (how its PR names it, as its ticket tracker links them). Triage also gets RUNNING (the tasks at work beside it, from Actions). Retro also gets
+      INPUTS (the folder of what it looks back on, which begin collects), FACTORY_REPO, BRANCH
       (its retro PR's) and RETRO_BRANCH (that branch's prefix).
     default: "{}"
   model:
@@ -33,7 +33,7 @@ inputs:
     description: The Copilot model, for agent `copilot`; empty means `auto`, Copilot's own pick.
     default: ""
   effort:
-    description: How hard the agent thinks, from `vars.ASF_EFFORT`; see the README.
+    description: How hard the agent thinks, from `vars.FACTORY_EFFORT`; see the README.
     default: ""
   copilot-github-token:
     description: A fine-grained token with Copilot Requests, for agent `copilot`.
@@ -108,7 +108,7 @@ runs:
         node-version: 22
 
     # A target repo whose package.json names its packageManager (pnpm, yarn) gets it on PATH, for
-    # its asf:setup script, which Begin runs (lib/setup.ts), and for the agent.
+    # its factory:setup script, which Begin runs (lib/setup.ts), and for the agent.
     - name: Enable corepack
       shell: bash
       run: corepack enable
@@ -117,16 +117,16 @@ runs:
     - name: Begin
       shell: bash
       env:
-        ASF_TASK: ${{ inputs.task }}
-        ASF_REPO: ${{ inputs.repo }}
-        ASF_NUMBER: ${{ inputs.number }}
-        ASF_INTERRUPTIBLE: ${{ inputs.interruptible }}
-        ASF_TRY: ${{ inputs.try }}
-        ASF_WORKING_COMMENT: ${{ inputs.working-comment }}
-        ASF_APP_CLIENT_ID: ${{ inputs.app-client-id }}
-        ASF_APP_PRIVATE_KEY: ${{ inputs.app-private-key }}
+        FACTORY_TASK: ${{ inputs.task }}
+        FACTORY_REPO: ${{ inputs.repo }}
+        FACTORY_NUMBER: ${{ inputs.number }}
+        FACTORY_INTERRUPTIBLE: ${{ inputs.interruptible }}
+        FACTORY_TRY: ${{ inputs.try }}
+        FACTORY_WORKING_COMMENT: ${{ inputs.working-comment }}
+        FACTORY_APP_CLIENT_ID: ${{ inputs.app-client-id }}
+        FACTORY_APP_PRIVATE_KEY: ${{ inputs.app-private-key }}
         # Triage reads which runs are at work beside it.
-        ASF_ACTIONS_TOKEN: ${{ github.token }}
+        FACTORY_ACTIONS_TOKEN: ${{ github.token }}
         JIRA_EMAIL: ${{ inputs.jira-email }}
         JIRA_API_TOKEN: ${{ inputs.jira-api-token }}
       run: node "$GITHUB_WORKSPACE/runner/bin/begin.ts"
@@ -137,7 +137,7 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: ${{ github.workspace }}/node_modules
-        key: asf-node-modules-${{ runner.os }}-${{ runner.arch }}-node22-${{ inputs.agent }}-${{ hashFiles('package-lock.json', 'runner/action/action.yml') }}
+        key: factory-node-modules-${{ runner.os }}-${{ runner.arch }}-node22-${{ inputs.agent }}-${{ hashFiles('package-lock.json', 'runner/action/action.yml') }}
 
     # Runtime packages and the run's own agent CLI (runner/agents/<agent>), without dev packages.
     - name: Install the packages
@@ -145,9 +145,9 @@ runs:
       shell: bash
       working-directory: ${{ github.workspace }}
       env:
-        ASF_AGENT: ${{ inputs.agent }}
+        FACTORY_AGENT: ${{ inputs.agent }}
       run: |
-        npm ci --omit=dev --include-workspace-root --workspace "runner/agents/$ASF_AGENT" --no-audit --no-fund
+        npm ci --omit=dev --include-workspace-root --workspace "runner/agents/$FACTORY_AGENT" --no-audit --no-fund
         # The lockfile doesn't tell glibc from musl, so npm installs both; the runner uses glibc.
         rm -rf node_modules/@anthropic-ai/claude-code-linux-*-musl node_modules/@github/copilot-linuxmusl-*
 
@@ -165,21 +165,21 @@ runs:
     - name: Run ${{ inputs.task }}
       shell: bash
       env:
-        ASF_TASK: ${{ inputs.task }}
-        ASF_REPO: ${{ inputs.repo }}
-        ASF_NUMBER: ${{ inputs.number }}
-        ASF_INTERRUPTIBLE: ${{ inputs.interruptible }}
-        ASF_PROMPT_FILE: ${{ inputs.prompt-file }}
-        ASF_PROMPT_ARGS: ${{ inputs.prompt-args }}
-        ASF_MODEL: ${{ inputs.model }}
-        ASF_AGENT: ${{ inputs.agent }}
-        ASF_COPILOT_MODEL: ${{ inputs.copilot-model }}
-        ASF_EFFORT: ${{ inputs.effort }}
+        FACTORY_TASK: ${{ inputs.task }}
+        FACTORY_REPO: ${{ inputs.repo }}
+        FACTORY_NUMBER: ${{ inputs.number }}
+        FACTORY_INTERRUPTIBLE: ${{ inputs.interruptible }}
+        FACTORY_PROMPT_FILE: ${{ inputs.prompt-file }}
+        FACTORY_PROMPT_ARGS: ${{ inputs.prompt-args }}
+        FACTORY_MODEL: ${{ inputs.model }}
+        FACTORY_AGENT: ${{ inputs.agent }}
+        FACTORY_COPILOT_MODEL: ${{ inputs.copilot-model }}
+        FACTORY_EFFORT: ${{ inputs.effort }}
         # Only a Copilot run gets the Copilot token.
         COPILOT_GITHUB_TOKEN: ${{ inputs.agent == 'copilot' && inputs.copilot-github-token || '' }}
-        ASF_MAX_ITERATIONS: ${{ inputs.max-iterations }}
-        ASF_AGENT_MINUTES: ${{ inputs.agent-minutes }}
-        ASF_TRY: ${{ inputs.try }}
+        FACTORY_MAX_ITERATIONS: ${{ inputs.max-iterations }}
+        FACTORY_AGENT_MINUTES: ${{ inputs.agent-minutes }}
+        FACTORY_TRY: ${{ inputs.try }}
         CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-code-oauth-token }}
       # exec: node replaces bash, so a cancelled job signals run.ts itself.
       run: exec node "$GITHUB_WORKSPACE/runner/run.ts"

@@ -1,15 +1,15 @@
-// ASF's config of its target repos' ticket trackers, and the tracker each ticket lives in. Node's
+// The factory's config of its target repos' ticket trackers, and the tracker each ticket lives in. Node's
 // own modules only: the webhook receiver reads it too.
 import { githubIssues, type GitHub } from "./github.ts";
 import { connectJira, jiraCredentialsFromEnv, type JiraConfig, type JiraTracker } from "./jira.ts";
 import { GITHUB_KEY, JIRA_KEY, repoPath, subjectName, type SubjectRef, type TargetRepo } from "./subject.ts";
 import type { TicketTracker } from "./tracker.ts";
 
-/** A ticket tracker in ASF's config: a repo's own GitHub Issues, or a Jira project. */
+/** A ticket tracker in the factory's config: a repo's own GitHub Issues, or a Jira project. */
 export type TrackerConfig = { kind: "github-issues" } | JiraConfig;
 
 /**
- * Each target repo's ticket trackers, by owner/name. ASF acts on the events of every one of them;
+ * Each target repo's ticket trackers, by owner/name. The factory acts on the events of every one of them;
  * the first is the repo's default ticket tracker, where a write that follows no ticket goes, as a
  * retro's tickets. A repo that isn't here has its GitHub Issues alone.
  */
@@ -40,7 +40,7 @@ export function trackerConfigOf(subject: SubjectRef): TrackerConfig {
 }
 
 /**
- * The target repo a Jira project's tickets belong to, by ASF's config, on `site` when a delivery
+ * The target repo a Jira project's tickets belong to, by the factory's config, on `site` when a delivery
  * names it; undefined for a project the config lacks.
  */
 export function repoOfJiraProject(project: string, site?: string): TargetRepo | undefined {
@@ -83,7 +83,7 @@ export function namingTicket(pr: { title: string; body: string }, ticket: Subjec
 
 /**
  * The tickets a PR names, by each of its repo's trackers: those GitHub's closing references name
- * (`closes`), and the Jira keys its title starts with, of the projects ASF's config has.
+ * (`closes`), and the Jira keys its title starts with, of the projects the factory's config has.
  */
 export function ticketsOfPr(repo: TargetRepo, pr: { title: string; closes: string[] }): SubjectRef[] {
   const projects = new Set(jiraOf(repo).map((config) => config.project));

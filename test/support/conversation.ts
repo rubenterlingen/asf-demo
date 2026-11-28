@@ -201,7 +201,7 @@ export class Conversation {
       ...payload,
     });
     const signature = `sha256=${createHmac("sha256", SECRET).update(body).digest("hex")}`;
-    const request = new Request("https://asf.example/api/github", {
+    const request = new Request("https://factory.example/api/github", {
       method: "POST",
       headers: { "x-github-event": event, "x-hub-signature-256": signature },
       body,
