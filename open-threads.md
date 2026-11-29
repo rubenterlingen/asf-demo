@@ -119,3 +119,7 @@ What's in flight or waiting, as of 2026-11-23 10:00 UTC. History up to today: [o
 - All green in 24 h: portfolio#113 implement → PR portfolio#114 (asf:setup → factory:setup, one-line diff, correct) → review (0 findings, tag `factory-reply`: new tags work); canary + smoke #44 after the rename; retro on #120. No failed or cancelled runs.
 - Waiting on Ruben: portfolio PR #114 (merge it so code tasks get setup again), #112, #97, #87 (needs-human).
 - Waiting on Ruben's go: build #119.
+
+## 2026-11-29 daily check
+- Quiet: only the canary + smoke on #44 (green). No failed or cancelled runs.
+- Still waiting on Ruben: portfolio PR #114 (setup rename; code tasks run without setup until merged), #112, #97, #87 (needs-human); go for the #119 build.
