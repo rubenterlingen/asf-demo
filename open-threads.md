@@ -46,3 +46,6 @@ What's in flight or waiting. Older entries: [open-threads-archive](open-threads-
 - Waiting on Ruben: (1) merge portfolio#114 (factory:setup); (2) go for the #119 build and the split above; (3) retro on #117/#120 or drop the "retro every ~5th build" agreement; (4) old: portfolio PR #112, PR #97, #87.
 - GitHub from this session: `gh api` REST only (no GraphQL, no gh pr/issue); subscribe_pr_activity for watching PRs. Dev branch claude/jolly-davinci-nl2ki6, restart from origin/main after each merge.
 - NEXT after compaction: read index.md, working-agreements.md, this file; then ask Ruben items (2) and (3) if still open, and start #119 PR 1 on his go.
+
+## 2026-11-30: #119 grill round 2 settled
+- Q203–Q212 yes (see [decision-kit-pivot](decision-kit-pivot.md)); #119 body updated. Building PR 1 now (Opus builder, worktree). Still open: portfolio#114 merge, retro question, #112/#97/#87.

@@ -15,3 +15,11 @@ Grilled with Ruben, Q160–Q192. Pivot: BBTG teaches customers what's possible a
 - Q193: fix the tool token gap first (read_conversation on a PR: "Resource not accessible by integration"; likely Contents: read), with a fake-GitHub permission check so it fails in CI. Builder running.
 - Q194: the caller is a few-line pointer to org/factory/.github/workflows/factory.yml@v1, offered as an org workflow template. Q195: multi-repo from one ticket: plan names repos from an allowed list in the central factory config; one PR per repo on agent/<key>, cross-linked; a review phase per PR. Q196: platform mode always uses the platform App (installation token for the run's repos); App events filtered by the caller's if. Q197: PRs independent, no automated merge order.
 - Spec: asf-demo #119. Branch claude/jolly-davinci-nl2ki6 restarted from main by a revert commit (no force push).
+
+## 2026-11-30: Q203–Q212 (Ruben: yes to all)
+- Fewer tasks (Q208–Q212): seven → five (plan, implement, review, comment response, retro). Triage goes: ticket runs start at plan; plan may hand off to implement without a go only as the run's first task with no questions asked (says so in its reply). Ticket input → plan; comment response is PR-only (still asks one short question when unclear; plan questions go to plan on the ticket). PR events pick the task in code: opened/pushed → review, human input → comment response. Smoke folds into the live test; daily canary run goes. Review/implement/comment response stay separate.
+- Q203 terms: "task" stays, "phase" goes; a run does one or more tasks; glossary retires Triage, Chain guard, Interruptible task, Webhook receiver; Router = routing step in the workflow.
+- Q204: PR run on agent/<key> exits silently while its ticket has agent:working; ticket run re-reads its PRs at each boundary and hands off to comment response for leftover PR input.
+- Q205: retry = End's failure step dispatches factory.yml (App token), try n+1, max 3, from the first unfinished task; then needs-human.
+- Q206: retro stays its own run on pull_request: closed.
+- Q207: build split PR 1 (run per subject + task trim + factory.yml; receiver stays for Jira) → PR 2 Jira dispatch (receiver, Upstash retire) → PR 3 multi-repo → PR 4 OS user + docs, then tag v1; portfolio's caller on @main until then. All in #119's body.
