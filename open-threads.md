@@ -38,3 +38,11 @@ What's in flight or waiting. Older entries: [open-threads-archive](open-threads-
 - Quiet: only the canary + smoke on #44 (green). No failed or cancelled runs.
 - Still waiting on Ruben: portfolio PR #114 (setup rename; code tasks run without setup until merged), #112, #97, #87 (needs-human); go for the #119 build.
 - 2026-11-30: Ruben: keep our factory tools for now (vendor GitHub/Atlassian MCP servers not used; read-only option not pursued yet).
+
+## 2026-11-30: before compaction (state to resume from)
+- Merged: #115 (#79 factory tools), #120 (token reads Contents), #121 (rename to factory incl. hidden tags; ASF_* settings fallback). Parked: #80, #116 (archive/sandbox-route). Foundry skipped. Vendor GitHub/Atlassian MCP not used (Ruben, 2026-11-30).
+- Spec: asf-demo #119 (platform mode), all decisions Q160–Q202 in its body and in [decision-kit-pivot](decision-kit-pivot.md).
+- Proposed build split for #119 (not yet agreed): PR 1 one run per subject (phases, checklist comment, state from GitHub, limits, one fix round, concurrency groups); PR 2 Jira via Automation workflow_dispatch; PR 3 several repos per ticket (scope repo list, App token); PR 4 agent as its own OS user + docs (threat model, setup guides). Each with an Opus builder (/implement, /writing-for-agents), my re-run of tests and the web build, merge only with Ruben's OK.
+- Waiting on Ruben: (1) merge portfolio#114 (factory:setup); (2) go for the #119 build and the split above; (3) retro on #117/#120 or drop the "retro every ~5th build" agreement; (4) old: portfolio PR #112, PR #97, #87.
+- GitHub from this session: `gh api` REST only (no GraphQL, no gh pr/issue); subscribe_pr_activity for watching PRs. Dev branch claude/jolly-davinci-nl2ki6, restart from origin/main after each merge.
+- NEXT after compaction: read index.md, working-agreements.md, this file; then ask Ruben items (2) and (3) if still open, and start #119 PR 1 on his go.
