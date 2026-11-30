@@ -49,3 +49,9 @@ What's in flight or waiting. Older entries: [open-threads-archive](open-threads-
 
 ## 2026-11-30: #119 grill round 2 settled
 - Q203–Q212 yes (see [decision-kit-pivot](decision-kit-pivot.md)); #119 body updated. Building PR 1 now (Opus builder, worktree). Still open: portfolio#114 merge, retro question, #112/#97/#87.
+
+## 2026-11-30 daily check (17:17 UTC)
+- portfolio#114 merged (factory:setup); code tasks get setup again.
+- FAILED: first-ever scheduled Live test (run 46466700347): "FACTORY_TESTER_TOKEN is not set" — neither FACTORY_TESTER_TOKEN nor ASF_TESTER_TOKEN is a repo secret. Ruben to add the tester account's token, or drop the weekly schedule until #119 reshapes the live test.
+- Canary + smoke #44 green. Still waiting: portfolio PR #112, #97, #87 (needs-human).
+- PR 1 builder hit the usage limit at ~15:00 UTC, resumed 18:11.
