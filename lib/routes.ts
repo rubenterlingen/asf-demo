@@ -36,25 +36,32 @@ export const ROUTES: Route[] = [
     task: "implement",
   },
   { when: { event: "issues", action: "labeled", label: "agent:plan", kind: "ticket" }, task: "plan" },
-  { when: { event: "pull_request", action: "labeled", label: "agent:review", kind: "pr" }, task: "review" },
-  // Every push to a PR with agent:review, a human's or the App's.
-  {
-    when: { event: "pull_request", action: "synchronize", kind: "pr", hasLabel: "agent:review" },
-    task: "review",
-  },
-  // `agent` on a ticket or PR that has a task label starts nothing: that label's task is the one at work.
-  // Nor does `agent` the App adds, as on a retro ticket: the factory waits for a person there.
+  // `agent` a person adds to a ticket starts its plan, unless a task label says a task is at work.
+  // `agent` the App adds, as on a retro ticket, starts nothing: the factory waits for a person there.
   {
     when: {
+      event: "issues",
       action: "labeled",
       label: "agent",
-      lacksLabels: ["agent:plan", "agent:implement", "agent:review"],
+      kind: "ticket",
+      lacksLabels: ["agent:plan", "agent:implement"],
       human: true,
     },
-    task: "triage",
+    task: "plan",
   },
-  { when: { event: "input-pending" }, task: "comment-response" },
-  { when: { input: true, hasLabel: "agent:plan" }, task: "plan" },
-  { when: { input: true }, task: "comment-response" },
-  { when: { action: "labeled", label: "agent:smoke" }, task: "smoke" },
+  // On a PR, the event picks the task: a PR that opens, gets `agent` or `agent:review`, or gets a
+  // push, by a human or the App, gets a review.
+  { when: { event: "pull_request", action: "opened", kind: "pr" }, task: "review" },
+  { when: { event: "pull_request", action: "labeled", label: "agent:review", kind: "pr" }, task: "review" },
+  {
+    when: { event: "pull_request", action: "labeled", label: "agent", kind: "pr", human: true },
+    task: "review",
+  },
+  { when: { event: "pull_request", action: "synchronize", kind: "pr" }, task: "review" },
+  // Input that waited for a run's end goes where input goes.
+  { when: { event: "input-pending", kind: "ticket" }, task: "plan" },
+  { when: { event: "input-pending", kind: "pr" }, task: "comment-response" },
+  // Human input on a ticket goes to plan, which carries on the grilling; on a PR, to a comment response.
+  { when: { input: true, kind: "ticket" }, task: "plan" },
+  { when: { input: true, kind: "pr" }, task: "comment-response" },
 ];

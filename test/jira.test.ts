@@ -146,7 +146,7 @@ test("Jira's issue and comment events become the router's: labels from the chang
     [
       `Ignored: no route for issues labeled on ${REPO}#${KEY}.`,
       `Ignored: no route for issues unlabeled on ${REPO}#${KEY}.`,
-      `Started comment-response on ${REPO}#${KEY}.`,
+      `Started plan on ${REPO}#${KEY}.`,
     ],
     "a label added, one taken off and an edit, which is human input, each routed in turn",
   );
@@ -156,7 +156,7 @@ test("Jira's issue and comment events become the router's: labels from the chang
     user: world.jira.userOf("ruben-id"),
     issue: world.jira.webhookIssue(KEY),
   });
-  assert.match(created.line, /^Started triage on/, "a ticket created with `agent` is labeled with it");
+  assert.match(created.line, /^Started plan on/, "a ticket created with `agent` is labeled with it");
 
   const nothing = await deliver({
     webhookEvent: "jira:issue_updated",
@@ -251,8 +251,8 @@ test("a person who writes on a Jira ticket gives human input there; an app or a 
   assert.deepEqual(world.gh.workflowRuns, []);
 
   const { line } = await comment(KEY, "Help me plan this.", "member-id");
-  assert.match(line, /^Started comment-response on/, "writing there is access enough: no admin call");
-  const job = await begin("comment-response", KEY, { promptLog: `${world.dir}/prompt.txt`, reply: "Sure." });
+  assert.match(line, /^Started plan on/, "writing there is access enough: no admin call");
+  const job = await begin("plan", KEY, { promptLog: `${world.dir}/prompt.txt`, reply: "Sure." });
   await finish(job);
   const prompt = readFileSync(`${world.dir}/prompt.txt`, "utf8");
   assert.match(

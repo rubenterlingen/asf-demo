@@ -8,7 +8,6 @@ import { renderChanges } from "../lib/input.ts";
 import { readState } from "../lib/base.ts";
 import { repoPath, subjectName } from "../lib/subject.ts";
 import { prNamingText } from "../lib/trackers.ts";
-import { handsOff } from "../lib/tasks.ts";
 
 const run = readRun();
 const { checkout, logFile, resultFile, stateFile, mcpConfig } = stepFiles();
@@ -68,17 +67,6 @@ const { result, message } = await runTask({
     KIND: state.kind,
     CHANGES: renderChanges(state.changes),
     ...(state.conversation === undefined ? {} : { CONVERSATION: state.conversation }),
-    // Triage's own: the tasks at work beside it.
-    ...(handsOff(run.task)
-      ? {
-          RUNNING:
-            state.running === undefined
-              ? "Unknown."
-              : state.running.length
-                ? `${state.running.join(", ")}.`
-                : "None.",
-        }
-      : {}),
     // The task's own preparation's (lib/prepare.ts).
     ...state.promptArgs,
   },

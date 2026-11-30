@@ -22,8 +22,6 @@ export type TaskInfo = {
    * input, so they leave the input for a comment response.
    */
   takesInput?: false;
-  /** Triage: its reply can hand the input on to a comment response, which its end then starts. */
-  handsOff?: true;
   /**
    * The prompt asks the agent for a reply, through the factory tools' `reply`: a run that
    * signals completion without one hasn't done its work, and fails, so the cleanup's "I've
@@ -35,11 +33,6 @@ export type TaskInfo = {
   mustReview?: true;
   /** Begin runs the target's `factory:setup` (lib/setup.ts) first, as the task may change code and run the repo's checks. */
   setup?: true;
-  /**
-   * Triage: its `hand_off` starts no task while one of these is on the subject, as one put on
-   * since the run began is a task that started meanwhile, and goes on.
-   */
-  labelsUnless?: readonly string[];
   /**
    * The tasks that talk and hand off share the respond group; the tasks they hand off to, the work
    * group. Review and retro have a group of their own each, so they run beside the others.
@@ -65,12 +58,6 @@ export type TaskInfo = {
   };
   /** The prompt shows the subject's conversation (lib/conversation.ts) as `{{CONVERSATION}}`. */
   conversation?: true;
-  /**
-   * False for a task that checks the factory itself, as the canary's daily smoke run: its runs
-   * don't count for the chain guard, and neither the guard nor needs-human holds them back. A
-   * failed run tries again up to the guard's limit of tries.
-   */
-  chainGuard?: false;
   /**
    * End opens the PR the run staged with `open_pr`, or edits the open one's body, once it
    * has pushed new commits; with `reply`, it then posts the run's reply naming the PR.
@@ -112,20 +99,8 @@ export const TASKS = {
     work: "answering you",
     working: "Thinking…",
     label: INPUT_PENDING,
-    tools: [...READ_TOOLS, "reply", "write_plan", "hand_off", "file_ticket"],
+    tools: [...READ_TOOLS, "reply", "hand_off"],
     handsOffTo: ["plan", "implement", "review"],
-  },
-  triage: {
-    interruptible: true,
-    conversation: true,
-    handsOff: true,
-    labelsUnless: ["agent:plan", "agent:implement"],
-    group: "respond",
-    mustReply: true,
-    work: "triaging this",
-    working: "Thinking…",
-    tools: [...READ_TOOLS, "reply", "hand_off", "set_labels", "update_working_comment"],
-    handsOffTo: ["plan", "implement", "review", "comment-response"],
   },
   plan: {
     interruptible: true,
@@ -147,16 +122,6 @@ export const TASKS = {
     working: "Reviewing…",
     label: "agent:review",
     tools: [...READ_TOOLS, "submit_review"],
-  },
-  smoke: {
-    interruptible: false,
-    group: "work",
-    mustReply: true,
-    work: "the smoke test",
-    working: "Thinking…",
-    chainGuard: false,
-    label: "agent:smoke",
-    tools: ["find_tickets", "reply"],
   },
   // On a closed PR, where a reply starts nothing: agent:retro tries again.
   retro: {
@@ -191,12 +156,6 @@ export const takesInput = (task: string): boolean => info(task).takesInput ?? tr
 /** Whether a task's prompt shows the subject's conversation. */
 export const showsConversation = (task: string): boolean => info(task).conversation ?? false;
 
-/** Whether a task's reply can hand its input on to a comment response. */
-export const handsOff = (task: string): boolean => info(task).handsOff ?? false;
-
-/** The labels whose presence makes a task's `hand_off` start nothing; none for most tasks. */
-export const labelsUnlessOf = (task: string): readonly string[] => info(task).labelsUnless ?? [];
-
 /** Whether a task's prompt asks for a reply, without which its run fails. */
 export const mustReply = (task: string): boolean => info(task).mustReply ?? false;
 
@@ -215,10 +174,6 @@ export const tryAgainOf = (task: string): string => info(task).tryAgain ?? "Repl
 /** A task's after-close row, for a task that looks back on closed PRs. */
 export const afterCloseOf = (task: string): TaskInfo["afterClose"] => info(task).afterClose;
 
-/** Whether the chain guard counts a task's runs and holds them back; a task the table doesn't know, it does. */
-export const guarded = (task: string | null): boolean =>
-  task === null ? true : (info(task).chainGuard ?? true);
-
 /** The task whose own branches `branch` is one of: any branch under its prefix. */
 export const ownerOfBranch = (branch: string | undefined): TaskName | undefined =>
   (Object.keys(TASKS) as TaskName[]).find((task) => {
@@ -235,7 +190,7 @@ export const workingText = (task: string): string => info(task).working ?? "Thin
 /** The factory tools a task's agent may call; a task the table doesn't know gets none. */
 export const toolsOf = (task: string): readonly ToolName[] => info(task).tools ?? [];
 
-/** The label that starts a task, which a hand-off to it puts on; none for triage, which `agent` starts. */
+/** The label that starts a task, which a hand-off to it puts on. */
 export const labelOf = (task: string): string | undefined => info(task).label;
 
 /** The tasks a task's `hand_off` may start; none for most. */

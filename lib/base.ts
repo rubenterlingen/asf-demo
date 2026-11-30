@@ -45,8 +45,6 @@ import { readJournal, stagedPr } from "./tools/journal.ts";
 import { pushBranch, type Push } from "./workspace.ts";
 import {
   afterCloseOf,
-  guarded,
-  handsOff,
   isTask,
   mustReply,
   prOf,
@@ -92,8 +90,6 @@ export type State = {
   workingCommentId?: number;
   /** The review thread the working comment is in, by the thread's first comment; none on the subject. */
   workingCommentThread?: number;
-  /** For a task that hands off: the other tasks at work on the subject; undefined when Actions couldn't say. */
-  running?: string[];
   /** The conversation as the run's first read returned it, for the prompt; for the tasks that show it. */
   conversation?: string;
   /** A retry's: what its earlier tries already did, by run tag, from their journal. */
@@ -135,14 +131,6 @@ export async function begin(
   };
   if (showsConversation(run.task))
     state.conversation = renderConversation(view.conversation, view.kind, run.subject.key);
-  if (handsOff(run.task)) {
-    try {
-      const others = (await runsAtWork(factory, run.subject, view)).filter((r) => !isSelf(r, run));
-      state.running = [...new Set(others.map((r) => r.task))];
-    } catch (error) {
-      console.error("The runs at work beside this one are unknown:", error);
-    }
-  }
   // The router posted the working comment as it started the run, and the subject as first read
   // shows it. A run started by hand posts its own, and so does a re-run by hand whose first
   // attempt's end deleted the one it was handed; without one the run still works.
@@ -388,7 +376,7 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   // input, and it replies. A run in the other group works beside this one. Without the runs, the
   // run still replies: better twice than never. A run that new input stopped, a newer run
   // replaced, or one that tries again has handed its working comment over.
-  const { view, active, replaced, restarted, replied, retries, nextTry } = await locked(() =>
+  const { view, replaced, restarted, replied, retries, nextTry } = await locked(() =>
     readAndClearWorkingComments(async (view, active) => {
       // A run in the group that is still starting is later than this one.
       const replaced = (active ?? []).some(
@@ -416,7 +404,7 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
       // tries by its own count: needs-human and the chain count never hold it back.
       const others = named(active ?? []).filter((other) => !isSelf(other, run));
       const chainAllows = async (subject: SubjectView) =>
-        afterCloseOf(run.task) || !guarded(run.task)
+        afterCloseOf(run.task)
           ? run.try < CHAIN_LIMIT
           : !subject.labels.includes(NEEDS_HUMAN) &&
             ((await attempt(() => chainRuns(gh, run.subject, subject, options.appLogin, others))) ??
@@ -449,23 +437,10 @@ export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
   // A run that new input stopped, or a newer run replaced, posts nothing: the next run replies.
   if (!replaced && !restarted && !retries) await wrapUp();
 
-  // Pending input goes on from the end of the run it waits for, or from triage's hand-off; a run
-  // that tries again leaves it to its next try. Triage leaves it to a run that isn't interruptible
-  // and still at work; when Actions can't say, it reads again, then routes the input anyway, as
-  // the router waits for that run if there is one. Read last: until the run has replied, the
-  // router still counts it as running and adds the label.
-  let sends = !run.interruptible;
-  if (handsOff(run.task)) {
-    let runs = active;
-    if (!runs) {
-      try {
-        runs = await readRuns();
-      } catch (error) {
-        errors.push(error);
-      }
-    }
-    sends = !runs?.some((other) => !isSelf(other, run) && !TASKS[other.task].interruptible);
-  }
+  // Pending input goes on from the end of the run it waits for; a run that tries again leaves it
+  // to its next try. Read last: until the run has replied, the router still counts it as running
+  // and adds the label.
+  const sends = !run.interruptible;
   /**
    * Whether routing the event started a run, or undefined when it failed after its tries, which
    * is recorded. Its line goes in the job's log.

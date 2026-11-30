@@ -36,11 +36,11 @@ afterEach(async () => {
 
 /** What the played factory gets wrong; by default nothing. */
 type Faults = {
-  /** Triage replies twice. */
+  /** Plan replies twice. */
   duplicate?: true;
-  /** Triage's working comment comes this many seconds after `agent`. */
-  triageWorking?: number;
-  /** A comment response replies while implement works, and the comments don't wait. */
+  /** Plan's working comment comes this many seconds after `agent`. */
+  planWorking?: number;
+  /** A plan replies while implement works, and the comments don't wait. */
   besideImplement?: true;
   /** The review leaves no inline comment. */
   noInline?: true;
@@ -58,7 +58,7 @@ type Faults = {
   implementSays?: string;
   /** The comments wait, but implement's working comment never says so. */
   noWaitsLine?: true;
-  /** Two comment responses answer the waiting comments. */
+  /** Two plans answer the waiting comments. */
   twoAnswers?: true;
   /** agent:review lands on the PR this many seconds after it opened. */
   reviewLabelAfter?: number;
@@ -146,39 +146,19 @@ function factory(faults: Faults = {}): void {
 
   const runs: Run[] = [
     {
-      name: "triage",
+      name: "plan",
       trigger: () => labeledAt(ticket(), "agent", TESTER_LOGIN),
       steps: [
         [
-          faults.triageWorking ?? 2,
-          (at) => working.set("triage", post(t(), workingBody("Thinking…", "7101", { task: "triage" }), at)),
+          faults.planWorking ?? 2,
+          (at) => working.set("plan", post(t(), workingBody("Thinking…", "7102", { task: "plan" }), at)),
         ],
-        [
-          29,
-          (at) => {
-            label(t(), "agent:plan", at);
-          },
-        ],
-        [30, (at) => post(t(), `Sending this to plan.\n\n${tag("triage", at)}`, at)],
+        [40, (at) => post(t(), `1. What should it say?\n\n${tag("plan", at)}`, at)],
         ...(faults.duplicate
-          ? [[31, (at: string) => post(t(), `Sending this to plan.\n\n${tag("triage", at)}`, at)] as Step]
+          ? [[40, (at: string) => post(t(), `1. What should it say?\n\n${tag("plan", at)}`, at)] as Step]
           : []),
         [
-          32,
-          () => {
-            remove(t(), working.get("triage"));
-          },
-        ],
-      ],
-    },
-    {
-      name: "plan",
-      trigger: () => labeledAt(ticket(), "agent:plan", BOT_LOGIN),
-      steps: [
-        [2, (at) => working.set("plan", post(t(), workingBody("Thinking…", "7102", { task: "plan" }), at))],
-        [40, (at) => post(t(), `1. What should it say?\n\n${tag("plan", at)}`, at)],
-        [
-          41,
+          42,
           () => {
             remove(t(), working.get("plan"));
           },
@@ -259,7 +239,7 @@ function factory(faults: Faults = {}): void {
         return comment && ms(comment.createdAt);
       },
       steps: faults.besideImplement
-        ? [[5, (at) => post(t(), `Noted.\n\n${tag("comment-response", at)}`, at)]]
+        ? [[5, (at) => post(t(), `Noted.\n\n${tag("plan", at)}`, at)]]
         : [
             [
               1,
@@ -277,7 +257,7 @@ function factory(faults: Faults = {}): void {
           ],
     },
     {
-      name: "the waiting input's comment response",
+      name: "the waiting input's plan",
       // The end of implement's run sends on the input that waited for it.
       trigger: () => (waited ? implemented : undefined),
       steps: [
@@ -289,15 +269,11 @@ function factory(faults: Faults = {}): void {
         ],
         [
           4,
-          (at) =>
-            working.set(
-              "waiting",
-              post(t(), workingBody("Thinking…", "7105", { task: "comment-response" }), at),
-            ),
+          (at) => working.set("waiting", post(t(), workingBody("Thinking…", "7105", { task: "plan" }), at)),
         ],
-        [30, (at) => post(t(), `Kept it short, and it says weekly.\n\n${tag("comment-response", at)}`, at)],
+        [30, (at) => post(t(), `Kept it short, and it says weekly.\n\n${tag("plan", at)}`, at)],
         ...(faults.twoAnswers
-          ? [[33, (at: string) => post(t(), `Also weekly.\n\n${tag("comment-response", at)}`, at)] as Step]
+          ? [[33, (at: string) => post(t(), `Also weekly.\n\n${tag("plan", at)}`, at)] as Step]
           : []),
         [
           31,
@@ -518,22 +494,17 @@ test("a pass where the factory gets every conversation right passes, and closes 
   assert.ok(gh.repoLabels.has("live-test"), "the label is made when missing");
   const opened = ticket();
   assert.deepEqual(opened?.labels.includes("live-test"), true);
-  assert.equal(row(summary, "Triage: working comment within 10 s of agent"), "2 s | pass");
-  assert.equal(row(summary, "Triage: reply within 3 minutes of agent"), "30 s | pass");
-  assert.equal(row(summary, "Triage adds agent:plan"), "29 s | pass");
-  assert.equal(row(summary, "Plan: reply within 4 minutes of agent:plan"), "40 s | pass");
+  assert.equal(row(summary, "Plan: working comment within 10 s of agent"), "2 s | pass");
+  assert.equal(row(summary, "Plan: reply within 4 minutes of agent"), "40 s | pass");
   assert.equal(row(summary, "Implement: reply within 5 minutes of agent:implement"), "50 s | pass");
   assert.equal(row(summary, 'Implement\'s reply is "I opened #N." alone'), "pass");
   assert.equal(row(summary, `Implement's working comment says "${WAITS_LINE}"`), "pass");
-  assert.equal(row(summary, "No comment response beside implement"), "pass");
+  assert.equal(row(summary, "No plan beside implement"), "pass");
   assert.equal(
-    row(
-      summary,
-      "The waiting comments' comment response: working comment within 10 s of agent:input-pending off",
-    ),
+    row(summary, "The waiting comments' plan: working comment within 10 s of agent:input-pending off"),
     "2 s | pass",
   );
-  assert.equal(row(summary, "One comment response answers both waiting comments"), "pass");
+  assert.equal(row(summary, "One plan answers both waiting comments"), "pass");
   assert.equal(row(summary, "Review: reply within 3 minutes of agent:review on the PR"), "20 s | pass");
   assert.equal(row(summary, "The thread's answer is in the thread"), "pass");
   assert.equal(row(summary, "Retro: reply within 5 minutes of the PR's close"), "80 s | pass");
@@ -543,7 +514,7 @@ test("a pass where the factory gets every conversation right passes, and closes 
   );
   assert.equal(row(summary, "No working comment left"), "pass");
   assert.equal(row(summary, "No duplicate answers"), "pass");
-  assert.equal(row(summary, "No permission denial in the agents' logs"), "pass: 8 logs");
+  assert.equal(row(summary, "No permission denial in the agents' logs"), "pass: 7 logs");
   // The test account did what a person does, with its own token.
   assert.deepEqual(
     gh.labelEvents.filter((e) => e.actor === TESTER_LOGIN).map((e) => `${e.action} ${e.label}`),
@@ -561,8 +532,7 @@ test("a pass where the factory gets every conversation right passes, and closes 
   const shape = summary.split("### The conversation")[1] ?? "";
   for (const line of [
     "| asf-tester | opened the ticket | #100 |",
-    "| asf-demo[bot] | reply, task=triage | #100 |",
-    "| asf-demo[bot] | added agent:plan | #100 |",
+    "| asf-demo[bot] | reply, task=plan | #100 |",
     "| asf-demo[bot] | working comment, task=implement | #100 |",
     "| asf-demo[bot] | reply, task=review | #101 review |",
     "| asf-tester | replied in a review thread | #101 thread |",
@@ -582,21 +552,18 @@ test("a duplicate answer fails the pass, and it still closes everything", async 
   assert.equal(code, 1);
   assertTidy();
   assert.deepEqual(notPassed(summary), [
-    "No duplicate answers: fail: 2 triage replies after the test account added agent",
+    "No duplicate answers: fail: 2 plan replies after the test account added agent",
   ]);
 });
 
-test("a comment response beside implement fails the pass", async () => {
+test("a plan beside implement fails the pass", async () => {
   factory({ besideImplement: true });
 
   const { code, summary } = await liveTest();
 
   assert.equal(code, 1);
   assertTidy();
-  assert.equal(
-    row(summary, "No comment response beside implement"),
-    "fail: 1 replied while implement worked",
-  );
+  assert.equal(row(summary, "No plan beside implement"), "fail: 1 replied while implement worked");
   assert.equal(row(summary, "agent:input-pending while the comments wait"), "fail: never added");
 });
 
@@ -624,14 +591,14 @@ test("a working comment left after the last reply fails the pass", async () => {
 });
 
 test("a working comment later than 10 s after its event fails the pass, and the summary has its time", async () => {
-  factory({ triageWorking: 15 });
+  factory({ planWorking: 15 });
 
   const { code, summary } = await liveTest();
 
   assert.equal(code, 1);
   assertTidy();
-  assert.deepEqual(notPassed(summary), ["Triage: working comment within 10 s of agent: fail"]);
-  assert.equal(row(summary, "Triage: working comment within 10 s of agent"), "15 s | fail");
+  assert.deepEqual(notPassed(summary), ["Plan: working comment within 10 s of agent: fail"]);
+  assert.equal(row(summary, "Plan: working comment within 10 s of agent"), "15 s | fail");
 });
 
 test("a missing reply fails the pass and ends the conversation; the PR it closes gets its retro's tickets closed too", async () => {
@@ -734,7 +701,7 @@ test("no agent:implement after the go fails the pass and ends the conversation",
   ]);
 });
 
-test("two comment responses for the waiting comments fail the pass", async () => {
+test("two plans for the waiting comments fail the pass", async () => {
   factory({ twoAnswers: true });
 
   const { code, summary } = await liveTest();
@@ -742,8 +709,8 @@ test("two comment responses for the waiting comments fail the pass", async () =>
   assert.equal(code, 1);
   assertTidy();
   assert.deepEqual(notPassed(summary), [
-    "One comment response answers both waiting comments: fail: 2 replies",
-    "No duplicate answers: fail: 2 comment-response replies after the test account commented while implement works",
+    "One plan answers both waiting comments: fail: 2 replies",
+    "No duplicate answers: fail: 2 plan replies after the test account commented while implement works",
   ]);
 });
 

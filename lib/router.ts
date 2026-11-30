@@ -39,7 +39,6 @@ import {
   afterCloseOf,
   isTask,
   ownerOfBranch,
-  guarded,
   takesInput,
   TASKS,
   workingText,
@@ -264,10 +263,7 @@ async function routeOnce(
 
   // Pending input is a human's, waiting for its answer since before the runs it waited for: the
   // chain guard holds back only what the factory starts by itself.
-  // A task the guard doesn't count, it never holds back.
-  const runs = guarded(task)
-    ? await chainRuns(target, event.subject, view, router.appLogin, named(active))
-    : 0;
+  const runs = await chainRuns(target, event.subject, view, router.appLogin, named(active));
   if (runs >= CHAIN_LIMIT && event.event !== "input-pending") {
     // Paused once: needs-human holds back the App's events until a human writes.
     if (!waitsForHuman) {
@@ -481,9 +477,11 @@ async function rejection(
     }
     return undefined;
   }
-  if (!isFactorySubject(view)) return `Ignored: ${where} isn't a factory ticket or PR.`;
-
   const input = isInputEvent(event);
+  // A person's PR without `agent` gets nothing, unless its input mentions the factory.
+  if (!isFactorySubject(view) && !(input && !fromApp && view.kind === "pr" && mentions(view, appLogin))) {
+    return `Ignored: ${where} isn't a factory ticket or PR.`;
+  }
   if (input && fromApp) return `Ignored: the App's own ${event.event} on ${where}.`;
   if (!fromApp && !(await tracker.mayDirect(event.subject, event.actor))) {
     return `Ignored: ${event.actor} doesn't direct the factory on ${repoPath(event.subject.repo)}.`;
@@ -496,26 +494,41 @@ async function rejection(
       return `Ignored: comment ${String(event.commentId)} on ${where} isn't human input.`;
     }
   }
-  // A retry is held back by nothing: its run's cleanup checked. Nor is a task the chain guard
-  // doesn't count.
-  const routed = ROUTES.find((r) => matches(r.when, event, view, input, fromApp))?.task;
-  if (
-    fromApp &&
-    !input &&
-    event.event !== "retry" &&
-    view.labels.includes(NEEDS_HUMAN) &&
-    guarded(routed ?? null)
-  ) {
+  // A retry is held back by nothing: its run's cleanup checked.
+  if (fromApp && !input && event.event !== "retry" && view.labels.includes(NEEDS_HUMAN)) {
     return `Ignored: ${where} waits for a human (${NEEDS_HUMAN}).`;
   }
   return undefined;
 }
 
-/** A ticket with an `agent` or `agent:` label, or a PR from an `agent/<key>` branch or a task's own. */
+/**
+ * A ticket with an `agent` or `agent:` label; a PR with `agent`, or from an `agent/<key>` branch
+ * or a task's own.
+ */
 const isFactorySubject = (view: SubjectView): boolean =>
   view.kind === "ticket"
     ? view.labels.some((label) => label === "agent" || label.startsWith("agent:"))
-    : isKey(/^agent\/(.+)$/.exec(view.headRef ?? "")?.[1] ?? "") || ownerOfBranch(view.headRef) !== undefined;
+    : view.labels.includes("agent") ||
+      isKey(/^agent\/(.+)$/.exec(view.headRef ?? "")?.[1] ?? "") ||
+      ownerOfBranch(view.headRef) !== undefined;
+
+/**
+ * Whether human input no reply has handled yet mentions the factory, as `@<the App's slug>`: on a
+ * person's PR without `agent`, that is how they ask it in.
+ */
+function mentions(view: SubjectView, appLogin: string): boolean {
+  const slug = appLogin.replace(/\[bot\]$/, "");
+  const mention = new RegExp(`(^|[^\\w-])@${slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i");
+  const since = handledBefore(view) ?? -Infinity;
+  return view.conversation.some(
+    (entry) =>
+      !entry.byApp &&
+      entry.mayDirect &&
+      !entry.kind.endsWith("body") &&
+      Date.parse(entry.createdAt) >= since &&
+      mention.test(entry.body),
+  );
+}
 
 /** The task that looks back on the closed PR the event is about, which it starts or retries. */
 function afterCloseTask(event: Event, view: SubjectView): TaskName | undefined {

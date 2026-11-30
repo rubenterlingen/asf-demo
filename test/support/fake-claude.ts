@@ -28,8 +28,6 @@ export type Scenario = {
   reply?: string;
   /** Reply with the `reply` tool in the review thread that starts with review comment `to`, after `reply`. */
   threadReply?: { to: number; body: string };
-  /** Triage's: the reply leaves the input for a comment response (`leaves_input`). */
-  handoff?: boolean;
   /** Post one review of the run's PR with `submit_review`: this summary, and these inline findings. */
   review?: { body: string; comments: { path: string; line: number; body: string }[] };
   /**
@@ -158,7 +156,7 @@ if (scenario.pr !== undefined) {
 }
 
 if (scenario.reply) {
-  const args = { text: scenario.reply, ...(scenario.handoff ? { leaves_input: true } : {}) };
+  const args = { text: scenario.reply };
   await callTools([{ name: "reply", args }]);
   say("Replied.");
 }

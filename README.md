@@ -29,7 +29,8 @@ retro's server also gets one that only files issues in asf-demo. Each task's too
 `lib/tasks.ts` (`tools`), and the rules live in the server's code: every call goes in the run log;
 a write that holds one of the run's secrets or a token's shape is refused and fails the run; an
 exact duplicate of a write the run, or an earlier try of it, made is refused; after a hand-off, only
-replies and hand-offs go; plan hands off to implement only with the human input that approves it;
+replies and hand-offs go; plan hands off to implement only with the human input that approves it,
+or without it on a clear ticket: a plan written in this run, on a ticket where plan never asked anything;
 a mention of anyone outside the conversation loses its `@`. The end also scans the commits it
 would push the same way, and a hit refuses the push and fails the run.
 
@@ -40,7 +41,7 @@ write through the tools is scanned for secrets.
 
 Beside the tools' reads, Begin puts what the agent needs of the ticket tracker in the prompt (the
 conversation, the tickets a reviewed PR closes) or in the retro's inputs. A run of a task whose
-prompt asks for a reply (triage, plan, comment response, smoke, retro: `mustReply` in
+prompt asks for a reply (plan, comment response, retro: `mustReply` in
 `lib/tasks.ts`) that signals completion without one has failed, and it tries again: the end uploads the
 run's journal of writes, and the retry's prompt lists what its earlier tries already did, by run
 tag. A review's reply is its review, through
@@ -73,7 +74,7 @@ wrong on it, and the router logs "Ignored: … is a throwaway".
 
 A retro files each proposal as a retro ticket with `agent` and `retro`: one for the target repo
 there, one for the factory in asf-demo. It opens one retro PR that closes the target repo's tickets
-it could make itself. `agent` that the App adds starts no triage, so a retro ticket waits for a
+it could make itself. `agent` that the App adds starts no plan, so a retro ticket waits for a
 person's comment or task label.
 
 A retro reads the Sandcastle logs of the runs on a PR from asf-demo's Actions artifacts, with
@@ -104,8 +105,8 @@ in its `package.json`, such as
 in the target checkout before the agent, with that package manager (`pnpm run factory:setup`; npm
 without one), and skips it when there is none. A target repo with an `asf:setup` script from before the rename
 renames it to `factory:setup`: Begin runs no other. It runs only for the tasks that may change code and
-run the repo's checks: implement, comment response and retro (`setup` in `lib/tasks.ts`). Triage,
-plan, review and smoke skip it, as a setup can take minutes. It runs with the job's environment
+run the repo's checks: implement, comment response and retro (`setup` in `lib/tasks.ts`). Plan and
+review skip it, as a setup can take minutes. It runs with the job's environment
 without the factory's secrets (`lib/setup.ts`): no App key or token, no Jira or Redis credentials, no
 Actions file that sets a later step's environment. Its output goes in the job's log and the run log; a setup that
 fails fails the run before the agent starts. Without one, the agent installs what it needs itself.
@@ -118,7 +119,17 @@ pending input and retry the same way, from the job. Events for one ticket or PR 
 at a time, under a lock in Upstash Redis; an event that finds the lock taken for a minute is
 logged and dropped. Each routing decision is one line in Vercel's logs, or in the job's log.
 
-A work task (implement, smoke or a retro) isn't interruptible: input waits for its run with
+The factory has five tasks: plan, implement, review, comment response and retro. The event picks
+the task (`lib/routes.ts`):
+
+- On a ticket, `agent` or `agent:plan` starts plan, and so does a person's input: plan reads the
+  whole conversation and carries the grilling on. `agent:implement` starts implement.
+- On a PR, opening it, a push, `agent` or `agent:review` starts a review; a person's comment,
+  review or thread reply starts a comment response, which works on PRs only. A person's PR without
+  `agent` gets nothing, unless their input mentions the App as `@<its slug>`.
+- A PR that closes gets a retro when something went wrong on it.
+
+A work task (implement or a retro) isn't interruptible: input waits for its run with
 `agent:input-pending`. The router finds the runs at work from the runs list and from the working
 comments, whose tags name their run and task: it asks Actions about a comment's run by ID, because
 GitHub lists a run it has just created only after a while, and a young comment no run has claimed
@@ -177,23 +188,6 @@ To set it up:
    and the secret: the receiver checks its `X-Hub-Signature` (`sha256=<HMAC-SHA256 of the body>`).
    A delivery for a project `TARGETS` doesn't have is ignored.
 
-## Canary
-
-`.github/workflows/canary.yml` proves the whole path works with real GitHub, Vercel and Redis.
-It runs daily at 04:47 UTC, and by hand with `workflow_dispatch`. It adds `agent:smoke` to
-asf-demo #44 as the App, so GitHub sends the receiver a real signed webhook, and fails when:
-
-- the working comment didn't come within 10 s of the label;
-- the smoke run didn't reply within 3 minutes;
-- a working comment is still on #44 a minute after the reply;
-- the smoke run's end step logged a Redis error.
-
-It always takes `agent:smoke` off again and deletes the smoke run's comments, so #44 stays empty,
-and writes to the job's summary how long the working comment, the smoke run's start and the reply
-took after the label, by GitHub's clock, and each check's result. Smoke runs don't count for the
-chain guard, so the daily runs never pause #44. #44 must stay open, without other labels: another
-label would start another task.
-
 ## Live test
 
 `.github/workflows/live-test.yml` has a test account go through whole conversations with the
@@ -201,18 +195,19 @@ factory on asf-demo, as a person would. It runs weekly, Mondays at 05:13 UTC, an
 `workflow_dispatch`. Each pass opens one throwaway ticket labelled `live-test` and plays four
 scenarios on it, one after the other:
 
-1. A conversation: a vague ticket and `agent` get triage's reply and `agent:plan`, then plan's;
-   the test account says go, `agent:implement` follows, implement replies with the PR line alone,
-   and the review posts on the PR.
+1. A conversation: a vague ticket and `agent` get plan's questions; the test account says go,
+   `agent:implement` follows, implement replies with the PR line alone, and the review posts on
+   the PR.
 2. Input that waits: two comments while implement works wait with `agent:input-pending` and the
-   working comment's "Then I'll read your new comment.", and one comment response answers both
-   after implement's reply, none beside it.
+   working comment's "Then I'll read your new comment.", and one plan answers both after
+   implement's reply, none beside it.
 3. A thread: a reply to one of the review's inline comments gets its answer in that thread, and
    that run replies nowhere else on the PR. A review without inline comments skips this one.
 4. A retro: the PR closes unmerged, the retro replies on it, and its retro tickets carry `agent`
    and `retro`.
 
-It checks the shape, never the words: which task replied, how often and where, the labels and when
+It is also the factory's smoke test: a pass proves the whole path works with real GitHub, from
+a person's label to the replies. It checks the shape, never the words: which task replied, how often and where, the labels and when
 they changed, no duplicate answers, no working comment left at the end, each working comment
 within 10 s of the event that started its run, and each reply within its task's limit (3 to 5
 minutes), by GitHub's clock. A failed check fails the run. The job's summary lists each check with

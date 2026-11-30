@@ -40,7 +40,6 @@ const WORKING_WITHIN_S = 10;
  * take 20 to 80 s: the limits leave room for a slow runner.
  */
 const REPLY_WITHIN_S = {
-  triage: 180,
   plan: 240,
   go: 240,
   implement: 300,
@@ -180,7 +179,7 @@ async function conversation(pass: Pass): Promise<void> {
 }
 
 /**
- * Scenario 1, up to the hand-off: triage, plan, and the go that starts implement. Returns when
+ * Scenario 1, up to the hand-off: plan, and the go that starts implement. Returns when
  * agent:implement was added.
  */
 async function talk(pass: Pass, ticket: Opened): Promise<string> {
@@ -196,31 +195,18 @@ async function talk(pass: Pass, ticket: Opened): Promise<string> {
   act(pass, "added agent", "ticket", agentAt);
 
   await answer(pass, {
-    name: "Triage",
-    tasks: ["triage"],
-    from: { what: "agent", at: agentAt },
-    within: REPLY_WITHIN_S.triage,
-  });
-  const planAt = await labelBy(
-    pass,
-    "Triage adds agent:plan",
-    "agent:plan",
-    { what: "agent", at: agentAt },
-    REPLY_WITHIN_S.triage,
-  );
-  await answer(pass, {
     name: "Plan",
     tasks: ["plan"],
-    from: { what: "agent:plan", at: planAt },
+    from: { what: "agent", at: agentAt },
     within: REPLY_WITHIN_S.plan,
   });
 
   const go = await gh.addComment(ticket, SAYS.go);
   act(pass, "said go", "ticket", go.createdAt);
-  // Plan hands off on a go while agent:plan is on; a comment response does once it's off.
+  // Human input on a ticket goes to plan, which hands off on a go.
   await answer(pass, {
     name: "The go's answer",
-    tasks: ["plan", "comment-response"],
+    tasks: ["plan"],
     from: { what: "the go", at: go.createdAt },
     within: REPLY_WITHIN_S.go,
   });
@@ -302,8 +288,8 @@ async function implementation(
 }
 
 /**
- * Scenario 2's end: the comments waited for implement, no comment response ran beside it, and one
- * answers both after its reply.
+ * Scenario 2's end: the comments waited for implement, no plan ran beside it, and one plan answers
+ * both after its reply.
  */
 async function waited(pass: Pass, building: Building | undefined, implemented: Reply): Promise<void> {
   const first = building?.comments[0];
@@ -335,35 +321,34 @@ async function waited(pass: Pass, building: Building | undefined, implemented: R
   );
   const beside = replies(pass.view).filter(
     (r) =>
-      r.task === "comment-response" &&
+      r.task === "plan" &&
       r.post.where === "ticket" &&
       between(r.post.createdAt, building.working.createdAt, implementedAt),
   );
   addCheck(
     pass.report,
-    "No comment response beside implement",
+    "No plan beside implement",
     !beside.length,
     beside.length ? `${String(beside.length)} replied while implement worked` : undefined,
   );
   await answer(pass, {
-    name: "The waiting comments' comment response",
-    tasks: ["comment-response"],
+    name: "The waiting comments' plan",
+    tasks: ["plan"],
     from: { what: "implement's reply", at: implementedAt },
     // The run's end takes agent:input-pending off, then sends the input on.
     working: (view) => {
       const at = unlabeled(view, "ticket", INPUT_PENDING, implementedAt);
       return at ? { what: `${INPUT_PENDING} off`, at } : undefined;
     },
-    within: REPLY_WITHIN_S["comment-response"],
+    within: REPLY_WITHIN_S.plan,
   });
   pass.atEnd.push(() => {
     const answers = replies(pass.view).filter(
-      (r) =>
-        r.task === "comment-response" && r.post.where === "ticket" && after(r.post.createdAt, implementedAt),
+      (r) => r.task === "plan" && r.post.where === "ticket" && after(r.post.createdAt, implementedAt),
     );
     addCheck(
       pass.report,
-      "One comment response answers both waiting comments",
+      "One plan answers both waiting comments",
       answers.length === 1,
       answers.length === 1 ? undefined : `${String(answers.length)} replies`,
     );

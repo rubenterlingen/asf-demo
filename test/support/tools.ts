@@ -16,22 +16,6 @@ const ROOT = resolve(import.meta.dirname, "../..");
 /** The run's reply tag in the scope the tests start the server with. */
 export const REPLY_TAG = "<!-- factory-reply 9001-1 2026-01-01T00:00:00.000Z task=test -->";
 
-/**
- * Triage's run through its factory tools: the reply, then a hand-off to each task. A reply that hands
- * the input on to a comment response leaves it unanswered.
- */
-export const triaged = (reply: string, ...tasks: string[]) => ({
-  tools: {
-    calls: [
-      {
-        name: "reply",
-        args: { text: reply, ...(tasks.includes("comment-response") ? { leaves_input: true } : {}) },
-      },
-      ...tasks.map((task) => ({ name: "hand_off", args: { task } })),
-    ],
-  },
-});
-
 export type ToolResult = { text: string; isError: boolean };
 
 export class Tools {

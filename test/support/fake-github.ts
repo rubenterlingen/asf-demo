@@ -1166,16 +1166,6 @@ export class FakeGitHub {
         }
         return { data: { repository: { issueOrPullRequest: subject ? view.subject(subject) : null } } };
       }
-      case "FactoryLabeled": {
-        const subject = this.subjects.get(variables.number as number);
-        const nodes = (subject?.labelHistory ?? [])
-          .filter((change) => change.action === "labeled")
-          .slice(-Number(/timelineItems\(last: (\d+)/.exec(query)?.[1]))
-          .map((change) => ({ createdAt: change.createdAt, label: { name: change.label } }));
-        return {
-          data: { repository: { issueOrPullRequest: subject ? { timelineItems: { nodes } } : null } },
-        };
-      }
       case "FactoryRetroSources": {
         const subject = this.subjects.get(variables.number as number);
         if (subject?.kind !== "pr") return { data: { repository: { pullRequest: null } } };

@@ -22,7 +22,7 @@ import { prepareRun } from "../../lib/prepare.ts";
 import { runSetup, skipSetup } from "../../lib/setup.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
 import { describeSubject, repoPath } from "../../lib/subject.ts";
-import { handsOff, replyMark, runsSetup, toolsOf } from "../../lib/tasks.ts";
+import { replyMark, runsSetup, toolsOf } from "../../lib/tasks.ts";
 import { FACTORY_TOKEN, TOOLS_TOKEN, writeToolServer } from "../../lib/tools/config.ts";
 import { issueRef } from "../../lib/github.ts";
 import { prepare } from "../../lib/workspace.ts";
@@ -94,7 +94,6 @@ await writeToolServer({
     apiUrl: apiUrl(),
     serverUrl: required("GITHUB_SERVER_URL"),
     replyTag: runTag(run, state, replyMark(run.task)),
-    ...(handsOff(run.task) ? { handoffTag: runTag(run, state, "handoff") } : {}),
     ...(state.workingCommentId === undefined
       ? {}
       : {

@@ -572,21 +572,6 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       return { comments, readAt: date };
     },
 
-    /** When `label` was last added to a subject, by GitHub's clock; undefined when the last 20 labels added to it don't have it. */
-    async labeledAt(subject: IssueRef, label: string): Promise<string | undefined> {
-      type Labeled = { createdAt: string; label: { name: string } };
-      const data = await graphql<{
-        repository: { issueOrPullRequest: { timelineItems: { nodes: Labeled[] } } | null };
-      }>(LABELED_QUERY, {
-        owner: subject.repo.owner,
-        name: subject.repo.name,
-        number: subject.number,
-      });
-      return data.repository.issueOrPullRequest?.timelineItems.nodes
-        .filter((node) => node.label.name === label)
-        .at(-1)?.createdAt;
-    },
-
     async labels(subject: IssueRef): Promise<string[]> {
       const labels = await call<{ name: string }[]>("GET", `${issuePath(subject)}/labels`);
       return labels.map((label) => label.name);
@@ -1249,16 +1234,6 @@ const SUBJECT_QUERY = `query FactorySubject($owner: String!, $name: String!, $nu
       ... on Issue { ${SUBJECT} comments(first: 100) { ${COMMENTS} } }
       ... on PullRequest { ${SUBJECT} headRefName isCrossRepository
         comments(first: 100) { ${COMMENTS} } reviews(first: 100) { ${REVIEWS} } }
-    }
-  }
-}`;
-
-/** The last 20 labels added: the canary's label is the newest of them. */
-const LABELED_QUERY = `query FactoryLabeled($owner: String!, $name: String!, $number: Int!) {
-  repository(owner: $owner, name: $name) {
-    issueOrPullRequest(number: $number) {
-      ... on Issue { timelineItems(last: 20, itemTypes: [LABELED_EVENT]) { nodes { ... on LabeledEvent { createdAt label { name } } } } }
-      ... on PullRequest { timelineItems(last: 20, itemTypes: [LABELED_EVENT]) { nodes { ... on LabeledEvent { createdAt label { name } } } } }
     }
   }
 }`;

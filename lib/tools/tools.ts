@@ -10,7 +10,7 @@ import { GitHubError, issueRef, type GitHub } from "../github.ts";
 import { INPUT_PENDING, RETRO_TICKET } from "../labels.ts";
 import { commentsOn } from "../router.ts";
 import { GITHUB_KEY, isKey, type SubjectRef, type TargetRepo } from "../subject.ts";
-import { handsOffToOf, labelOf, labelsUnlessOf, mustReview, toolsOf } from "../tasks.ts";
+import { handsOffToOf, labelOf, mustReview, toolsOf } from "../tasks.ts";
 import type { SubjectView, TicketTracker } from "../tracker.ts";
 import { namingTicket, prNaming, ticketsOfPr, type Trackers } from "../trackers.ts";
 import type { ToolAnswer, ToolDefinition, ToolServer } from "./mcp.ts";
@@ -129,6 +129,18 @@ async function prOf(gh: GitHub, pr: SubjectRef) {
   return { base: pull.base, head: pull.headOid, commits: await gh.pullCommits(issueRef(pr)) };
 }
 
+/**
+ * Whether plan may hand off to implement without a human's go: on a clear ticket, the plan this run
+ * wrote, when no plan of the factory's ever asked a question there. Any reply of an earlier plan run
+ * on the ticket is one: a round of questions, or a plan that waits for the go.
+ */
+const skipsGate = (view: SubjectView, scope: ToolScope, done: Done[]): boolean =>
+  done.some((d) => d.tool === "write_plan") &&
+  !view.replies.some((reply) => {
+    const ending = readTag(reply.body);
+    return ending.kind === "reply" && ending.tag.task === "plan" && ending.tag.run !== scope.run;
+  });
+
 /** A finding in the review's summary, as it reads where no line holds it. */
 const findingLine = (finding: Finding): string =>
   `- ${finding.path ? `\`${finding.path}${finding.line ? `:${String(finding.line)}` : ""}\`: ` : ""}${finding.body.trim()}`;
@@ -232,12 +244,6 @@ const TOOLS: Record<ToolName, Tool> = {
           "true when another reply of this run follows: only the run's last reply carries its tag.",
         optional: true,
       },
-      leaves_input: {
-        type: "boolean",
-        description:
-          "Triage's: true when a comment response will answer the input, so this reply leaves it unanswered.",
-        optional: true,
-      },
     },
     write: true,
     run: async (args, { scope, gh, trackers, subject, read }) => {
@@ -247,11 +253,7 @@ const TOOLS: Record<ToolName, Tool> = {
       if (thread !== undefined && !(await read()).conversation.some((e) => e.thread?.id === thread)) {
         refuse(`There is no review thread ${String(thread)} on ${subject.key}.`);
       }
-      let tag = scope.replyTag;
-      if (args.leaves_input === true) {
-        tag = scope.handoffTag ?? refuse(`${scope.task} hands no input on: its replies answer it.`);
-      }
-      const text = args.more === true ? body : `${body}\n\n${tag}`;
+      const text = args.more === true ? body : `${body}\n\n${scope.replyTag}`;
       const id = await commentsOn(trackers.of(subject), gh, subject).create(text, thread);
       return { posted: id };
     },
@@ -281,7 +283,7 @@ const TOOLS: Record<ToolName, Tool> = {
 
   hand_off: {
     description:
-      "Hands the work on to the next task: takes this run's task label off and puts the next task's on, which starts it. On a PR, `on` names the ticket it closes that the task starts on. Plan hands off to implement only with `approval`: the url of the human input that approves the plan. After hand_off, only reply and hand_off are allowed.",
+      "Hands the work on to the next task: takes this run's task label off and puts the next task's on, which starts it. On a PR, `on` names the ticket it closes that the task starts on. Plan hands off to implement with `approval`: the url of the human input that approves the plan; without it only on a ticket plan never asked a question on, once this run wrote the plan. After hand_off, only reply and hand_off are allowed.",
     params: {
       task: { type: "string", description: "The next task." },
       on: { type: "string", description: "A ticket the run's PR closes, by its key.", optional: true },
@@ -292,7 +294,7 @@ const TOOLS: Record<ToolName, Tool> = {
       },
     },
     write: true,
-    run: async (args, { scope, gh, trackers, subject, read }) => {
+    run: async (args, { scope, gh, trackers, subject, read, done }) => {
       const task = arg(args, "task");
       const allowed = handsOffToOf(scope.task);
       if (!allowed.includes(task)) {
@@ -312,16 +314,15 @@ const TOOLS: Record<ToolName, Tool> = {
       }
       if (scope.task === "plan" && task === "implement") {
         const approval = optional(args, "approval");
-        const entry = view.conversation.find((e) => e.url === approval);
-        if (!entry || !entry.mayDirect || entry.byApp || entry.kind.endsWith("body")) {
-          refuse(
-            "The plan's human gate: hand_off to implement names, as `approval`, the url of the human input that approves the plan, by someone who may direct.",
-          );
+        if (approval !== undefined || !skipsGate(view, scope, done)) {
+          const entry = view.conversation.find((e) => e.url === approval);
+          if (!entry || !entry.mayDirect || entry.byApp || entry.kind.endsWith("body")) {
+            refuse(
+              "The plan's human gate: hand_off to implement names, as `approval`, the url of the human input that approves the plan, by someone who may direct. Only a plan that asked no question on the ticket, written in this run, goes on without it.",
+            );
+          }
         }
       }
-      // Triage's: a task label put on since the run began is a task that started meanwhile.
-      const started = view.labels.find((label) => labelsUnlessOf(scope.task).includes(label));
-      if (started) refuse(`${started} is on: its task started meanwhile, and goes on.`);
       const own = labelOf(scope.task);
       // A comment response's label is input waiting for it: that stays for the run's end to send on.
       if (own !== undefined && own !== INPUT_PENDING && own !== next) {

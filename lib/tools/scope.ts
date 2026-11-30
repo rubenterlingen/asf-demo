@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import type { SubjectRef } from "../subject.ts";
 
-/** The factory tools, by name: the reads every task but smoke gets, then the writes. */
+/** The factory tools, by name: the reads, then the writes. */
 export const READ_TOOLS = ["read_conversation", "find_tickets", "read_checks", "read_run_log"] as const;
 export const WRITE_TOOLS = [
   "reply",
@@ -30,8 +30,6 @@ export type ToolScope = {
   serverUrl: string;
   /** The hidden line that ends each of the run's replies (lib/reply.ts). */
   replyTag: string;
-  /** Triage's: the tag its replies carry once it handed its input on to a comment response. */
-  handoffTag?: string;
   /** The run's working comment, which update_working_comment rewrites; `thread` for one in a review thread. */
   workingComment?: { id: number; thread?: number };
   /** The run's branch: the head of the PR open_pr stages. */

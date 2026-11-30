@@ -53,14 +53,14 @@ const labeled = (number: number, label: string, login = "ruben") =>
 /** The runs started, as `<workflow> <inputs as JSON>`. */
 const starts = () => world.gh.workflowRuns.map((run) => `${run.workflow} ${JSON.stringify(run.inputs)}`);
 
-test("a human's comment starts a comment response, with its working comment posted and handed to the run", async () => {
+test("a human's comment on a ticket starts plan, with its working comment posted and handed to the run", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const comment = world.gh.comment(7, "ruben", "Help me plan this.");
 
   const { answer, line } = await deliver(commented(7, comment.id));
 
   assert.equal(answer, `202 Accepted: issue_comment created on ${REPO}#7.`);
-  assert.equal(line, `Started comment-response on ${REPO}#7.`);
+  assert.equal(line, `Started plan on ${REPO}#7.`);
   const [run] = world.gh.workflowRuns;
   assert.ok(run);
   const working = world.gh.subject(7).comments.at(-1);
@@ -75,7 +75,7 @@ test("a human's comment starts a comment response, with its working comment post
   assert.deepEqual(world.gh.working(7), [`${String(run.id)} Thinking…`]);
   assert.deepEqual(
     world.gh.writes,
-    [`comment ${String(working.id)}`, "start comment-response.yml", `edit ${String(working.id)}`],
+    [`comment ${String(working.id)}`, "start plan.yml", `edit ${String(working.id)}`],
     "the comment, then the run, then the comment names its run",
   );
 });
@@ -176,7 +176,7 @@ test("the routing logs a line as it begins, and one with what it did and its tim
 
   assert.equal(logged.length, 2);
   assert.equal(logged[0], `Routing issue_comment created on ${REPO}#7…`);
-  assert.match(logged[1] ?? "", /^Started comment-response on .*#7\. /);
+  assert.match(logged[1] ?? "", /^Started plan on .*#7\. /);
   for (const step of ["connect", "connect-factory", "route", "revoke", "total"]) {
     assert.match(logged[1] ?? "", new RegExp(`(^|, | )${step};dur=\\d+`), step);
   }
@@ -404,7 +404,7 @@ test("when GitHub starts a run without saying its ID, the run is found by its wo
 
   const { line } = await deliver(commented(7, comment.id));
 
-  assert.equal(line, `Started comment-response on ${REPO}#7.`);
+  assert.equal(line, `Started plan on ${REPO}#7.`);
   const [run] = world.gh.workflowRuns;
   assert.ok(run);
   assert.match(run.title, new RegExp(` · comment ${run.inputs["working-comment"] ?? ""}$`));
@@ -420,7 +420,7 @@ test("with Redis down, the event is routed without the lock, and the log says wh
   console.error = (...args: unknown[]) => errors.push(args.map(String).join(" "));
   try {
     const { line } = await deliver(commented(7, comment.id));
-    assert.equal(line, `Started comment-response on ${REPO}#7.`);
+    assert.equal(line, `Started plan on ${REPO}#7.`);
   } finally {
     console.error = error;
   }
@@ -435,7 +435,7 @@ test("a short Redis outage is retried, so the event is routed under its lock", a
 
   const { line } = await deliver(commented(7, comment.id));
 
-  assert.equal(line, `Started comment-response on ${REPO}#7.`);
+  assert.equal(line, `Started plan on ${REPO}#7.`);
   assert.equal(world.redis.failNext, 0);
   assert.ok(
     world.redis.commands.some((c) => c.startsWith(`SET `)),
@@ -451,7 +451,7 @@ test("a route that fails is tried once more", async () => {
 
   const { line } = await deliver(commented(7, comment.id));
 
-  assert.equal(line, `Started comment-response on ${REPO}#7.`);
+  assert.equal(line, `Started plan on ${REPO}#7.`);
   assert.equal(world.gh.working(7).length, 1, "the failed try left no working comment");
 });
 
@@ -472,7 +472,7 @@ test("a route that holds the lock renews it every 10 s, and stops once it lets g
   const { line } = await deliver(commented(7, comment.id));
   t.mock.timers.tick(30_000);
 
-  assert.equal(line, `Started comment-response on ${REPO}#7.`);
+  assert.equal(line, `Started plan on ${REPO}#7.`);
   assert.equal(renewals(), 3, "two as it went, and one to confirm the lock before the run started");
   assert.equal(world.redis.get(key), null);
 });
@@ -488,7 +488,7 @@ test("a route that lost its lock before the run's start stops there, and starts 
 
   const { line } = await deliver(commented(7, comment.id));
 
-  assert.equal(line, `Stopped: the lock on ${REPO}#7 expired before comment-response started.`);
+  assert.equal(line, `Stopped: the lock on ${REPO}#7 expired before plan started.`);
   assert.deepEqual(starts(), []);
   assert.deepEqual(world.gh.working(7), []);
   assert.equal(world.redis.get(key), "another route", "and the other route's lock stays");
@@ -502,7 +502,7 @@ test("a run that started but can't be found starts once, with its working commen
 
   const { line } = await deliver(commented(7, comment.id));
 
-  assert.equal(line, `Started comment-response on ${REPO}#7.`);
+  assert.equal(line, `Started plan on ${REPO}#7.`);
   assert.equal(world.gh.workflowRuns.length, 1, "no second start");
   assert.deepEqual(world.gh.working(7), ["(unclaimed) Thinking…"]);
 });

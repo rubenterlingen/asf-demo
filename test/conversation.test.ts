@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { BOT_LOGIN } from "./support/fake-github.ts";
 import { Conversation, matchSnapshot } from "./support/conversation.ts";
-import { triaged } from "./support/tools.ts";
 import { World } from "./support/world.ts";
 
 let world: World;
@@ -79,47 +78,50 @@ test("an answer that says go: plan writes the plan and hands the ticket to imple
   matchSnapshot("plan-go", talk.timeline);
 });
 
-test("triage on a ticket hands it to plan", async () => {
+test("agent on a ticket starts its plan", async () => {
+  const talk = ticket();
+
+  await talk.label("ruben", "agent");
+  await talk.settle({ plan: [{ reply: QUESTION }] });
+
+  matchSnapshot("agent-ticket", talk.timeline);
+});
+
+test("a clear ticket: plan writes the plan and starts implement without a go, saying why", async () => {
   const talk = ticket();
 
   await talk.label("ruben", "agent");
   await talk.settle({
-    triage: [triaged("I'll plan this ticket first: the page's colour is still open.", "plan")],
-    plan: [{ reply: QUESTION }],
-  });
-
-  matchSnapshot("triage-ticket", talk.timeline);
-});
-
-test("triage on a PR hands a question to comment response and starts a review beside it", async () => {
-  const talk = pr();
-  world.gh.comment(8, "ruben", "Why a new module?");
-
-  await talk.label("ruben", "agent");
-  await talk.settle({
-    triage: [
-      triaged(
-        "I'll answer the open comments: one asks why. I'll review this PR: no review covers its commits.",
-        "comment-response",
-        "review",
-      ),
+    plan: [
+      {
+        tools: {
+          calls: [
+            { name: "write_plan", args: { plan: "Goal: a blue page." } },
+            { name: "set_labels", args: { add: ["planned"], remove: ["agent:plan"] } },
+            {
+              name: "reply",
+              args: {
+                text: "I wrote the plan in the ticket body, and I'm starting the implementation without waiting for a go: its goal and acceptance criteria left no decision open.",
+              },
+            },
+            { name: "hand_off", args: { task: "implement" } },
+          ],
+        },
+      },
     ],
-    review: [reviewed("1 Standards finding.", "**1 · Standards**: `data` says nothing; name it `pages`.")],
-    "comment-response": [{ reply: "It keeps the parser apart from the client." }],
+    implement: [{ reply: "I opened #9." }],
   });
 
-  matchSnapshot("triage-pr", talk.timeline);
+  matchSnapshot("plan-clear", talk.timeline);
 });
 
-test("triage on a PR with nothing to do says so", async () => {
+test("agent on a PR starts its review", async () => {
   const talk = pr();
 
   await talk.label("ruben", "agent");
-  await talk.settle({
-    triage: [triaged("There's nothing for me to do here: my last review covers the newest commit.")],
-  });
+  await talk.settle({ review: [reviewed("No findings.")] });
 
-  matchSnapshot("triage-nothing", talk.timeline);
+  matchSnapshot("agent-pr", talk.timeline);
 });
 
 test("agent added next to a task label starts nothing", async () => {
@@ -162,7 +164,7 @@ test("a failing run tries again quietly, then says it couldn't finish after 3 tr
   await talk.comment("ruben", "Please start with the header.");
   await talk.settle({
     implement: [fails, fails, fails],
-    "comment-response": [{ reply: "I'll start with the header next time." }],
+    plan: [{ reply: "I'll start with the header next time." }],
   });
 
   matchSnapshot("retries", talk.timeline);

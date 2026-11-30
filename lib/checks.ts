@@ -1,5 +1,5 @@
-// What the canary and the live test share: their checks, GitHub's clock, the wait between two
-// reads, and the Markdown of their job summaries.
+// The live test's checks, GitHub's clock, the wait between two reads, and the Markdown of its job
+// summary.
 import { setTimeout as sleep } from "node:timers/promises";
 
 /** One check: its result, why when it isn't a pass, and how long it took by GitHub's clock, in s. */

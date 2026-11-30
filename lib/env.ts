@@ -53,9 +53,8 @@ export function routeRetryDelays(): number[] | undefined {
 }
 
 /**
- * The wait between two reads, in ms, from `variable`: FACTORY_CANARY_POLL_MS for the canary,
- * FACTORY_LIVE_TEST_POLL_MS for the live test. Undefined, for the default, when it isn't set. Tests
- * set it short.
+ * The wait between two reads, in ms, from `variable`, as FACTORY_LIVE_TEST_POLL_MS for the live
+ * test; undefined, for the default, when it isn't set. Tests set it short.
  */
 export function pollMs(variable: string): number | undefined {
   const value = process.env[variable];

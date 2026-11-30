@@ -5,7 +5,8 @@ import { lastInputAt, type Snapshot } from "./input.ts";
 
 /**
  * Why a reply leaves the run's input unhandled: the run failed, timed out or was cancelled by
- * hand; triage handed the input to a comment response; or the task answers no input, as review.
+ * hand; triage, a task the factory no longer has, handed the input to a comment response; or the
+ * task answers no input, as review.
  * A reply without a mark handled the input its run saw.
  */
 const MARKS = ["failed", "handoff", "answers-no-input"] as const;

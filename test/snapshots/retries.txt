@@ -50,7 +50,7 @@ asf-demo[bot]:
 ruben:
   Please start with the header.
 
-## while comment-response works
+## while plan works
 
 Ticket #7
 Labels: agent:implement
