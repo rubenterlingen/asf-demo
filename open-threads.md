@@ -37,3 +37,4 @@ What's in flight or waiting. Older entries: [open-threads-archive](open-threads-
 ## 2026-11-29 daily check
 - Quiet: only the canary + smoke on #44 (green). No failed or cancelled runs.
 - Still waiting on Ruben: portfolio PR #114 (setup rename; code tasks run without setup until merged), #112, #97, #87 (needs-human); go for the #119 build.
+- 2026-11-30: Ruben: keep our factory tools for now (vendor GitHub/Atlassian MCP servers not used; read-only option not pursued yet).
