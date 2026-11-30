@@ -55,4 +55,4 @@ What's in flight or waiting. Older entries: [open-threads-archive](open-threads-
 - FAILED: first-ever scheduled Live test (run 46466700347): "FACTORY_TESTER_TOKEN is not set" — neither FACTORY_TESTER_TOKEN nor ASF_TESTER_TOKEN is a repo secret. Ruben to add the tester account's token, or drop the weekly schedule until #119 reshapes the live test.
 - Canary + smoke #44 green. Still waiting: portfolio PR #112, #97, #87 (needs-human).
 - PR 1 builder hit the usage limit at ~15:00 UTC, resumed 18:11.
-- 2026-11-30: gh-aw review: Q232/Q233/Q235 no, for later (see decision-kit-pivot). Q230/Q231/Q234 awaiting Ruben.
+- 2026-11-30: gh-aw review: Q232/Q233/Q235 no, for later (see decision-kit-pivot). Q230/Q231/Q234 yes; in #119 body.

@@ -30,4 +30,4 @@ Chat is the main channel. Runner polls every 30 s (subject + a ticket's PRs), hu
 ## 2026-11-30: gh-aw review (Q230–Q235)
 Research: [research-ghaw-2026-11-30](research-ghaw-2026-11-30.md).
 - Ruben: NO for now, noted as possible later: Q232 AWF as optional hardened sandbox (FACTORY_SANDBOX=awf; needs the tool server over HTTP on the host with a per-run bearer; stop = stop AWF's containers; checkout persist-credentials: false); Q233 compat.json-style version floor for factory.yml@v1 callers; Q235 spike on model login under AWF (Copilot subscription token is stripped → BYOK?; Claude OAuth unsupported).
-- Q230 (stay on our runner, borrow ideas), Q231 (borrowed tool rules PR), Q234 (setup guide: deploy secrets out of agent-triggerable CI; README "gh-aw or the factory?"): asked, awaiting Ruben.
+- Q230, Q231, Q234: yes (Ruben, 2026-11-30). Q231 is its own small PR after PR 1; Q234 goes in PR 4. All in #119 body.
