@@ -5,11 +5,12 @@ import { existsSync } from "node:fs";
 import { afterEach, beforeEach, test } from "node:test";
 import { workingBody } from "../lib/reply.ts";
 import { BOT_LOGIN } from "./support/fake-github.ts";
+import { parseRepo } from "../lib/subject.ts";
 import { REPLY_TAG, Tools } from "./support/tools.ts";
 
 /** The tag of an earlier plan run's reply: plan asked on the ticket before this run. */
 const EARLIER_PLAN = "<!-- factory-reply 8001-1 2025-12-01T00:00:00.000Z task=plan -->";
-import { World } from "./support/world.ts";
+import { REPO, World } from "./support/world.ts";
 
 let world: World;
 let tools: Tools | undefined;
@@ -62,9 +63,9 @@ test("a write that holds a secret is refused, stays out of the run log, and fail
   const after = await tools.call("reply", { text: "Sorry." });
 
   assert.equal(leaked.isError, true);
-  assert.match(leaked.text, /holds one of the run's secret values: I refused it, and this run has failed/);
-  assert.match(shaped.text, /run has failed/);
-  assert.match(after.text, /This run has failed: it makes no more writes/);
+  assert.match(leaked.text, /holds one of the run's secret values: I refused it, and this task has failed/);
+  assert.match(shaped.text, /task has failed/);
+  assert.match(after.text, /This task has failed: it makes no more writes/);
   assert.deepEqual(world.gh.replies(7), []);
   assert.equal(existsSync(tools.scope.failFile), true, "the run's end reads that the run failed");
   assert.doesNotMatch(tools.log.join("\n"), /hunter2-value|ghs_abcdefghijklmnop0123/);
@@ -102,8 +103,8 @@ test("comment response hands off to review on its PR, and to implement or plan o
   assert.equal(implement.isError, false, implement.text);
   assert.equal(review.isError, false, review.text);
   assert.equal(labels.isError, false, labels.text);
-  assert.deepEqual(world.gh.subject(7).labels, ["agent:implement"]);
-  assert.deepEqual(world.gh.subject(8).labels, ["agent:review"]);
+  assert.deepEqual(world.gh.subject(7).labels, ["agent:implement"], "its ticket's run starts there");
+  assert.deepEqual(world.gh.subject(8).labels, [], "the review goes on in this run");
 });
 
 test("plan writes only the plan section, and once it asked on the ticket, hands off to implement only on a person's go", async () => {
@@ -135,7 +136,7 @@ test("plan writes only the plan section, and once it asked on the ticket, hands 
   assert.match(strangers.text, /The plan's human gate/);
   assert.match(unapproved.text, /The plan's human gate/);
   assert.equal(handed.isError, false, handed.text);
-  assert.deepEqual(world.gh.subject(7).labels, ["agent:implement"]);
+  assert.deepEqual(world.gh.subject(7).labels, ["agent:plan"], "the run goes on to implement: no label");
 });
 
 test("a PR reviewed at a commit reads with the tools' token, as its review's commit needs Contents read", async () => {
@@ -269,15 +270,21 @@ test("the run's writes outlive a restart of the server, as each of the agent's i
 
   assert.match(labels.text, /After hand_off, only reply and hand_off are allowed/);
   assert.match(again.text, /already made this exact reply/);
-  assert.deepEqual(world.gh.subject(7).labels, ["agent:implement"]);
 });
 
-test("the working comment gets one new line, and keeps its tag and its wait for new input", async () => {
+test("the working comment gets one new line, and keeps its checklist and its tag", async () => {
   world.gh.addSubject(7, "ticket");
+  const checklist = {
+    steps: [
+      { task: "plan", key: "7" },
+      { task: "implement", key: "7" },
+    ],
+    done: 1,
+  };
   const working = world.gh.comment(
     7,
     BOT_LOGIN,
-    workingBody("Building…", "9001", { task: "implement", waits: true }),
+    workingBody("Building…", "9001", { task: "implement", checklist }),
   );
   tools = await Tools.start(world, { task: "implement", key: "7", workingComment: { id: working.id } });
 
@@ -286,7 +293,63 @@ test("the working comment gets one new line, and keeps its tag and its wait for 
 
   assert.match(two.text, /A working comment is one line/);
   assert.equal(one.isError, false, one.text);
-  assert.equal(working.body, workingBody("Building the page…", "9001", { task: "implement", waits: true }));
+  assert.equal(
+    working.body,
+    "Building the page…\n\n- [x] Plan\n- [ ] **Implement**\n\n<!-- factory-working 9001 task=implement steps=plan@7,implement@7 done=1 -->",
+  );
+});
+
+test("a hand-off to a task the run already did is refused, but for a second review after a fix", async () => {
+  world.gh.addSubject(7, "ticket");
+  world.gh.addSubject(8, "pr", "agent/7").closes.push(7);
+  const run = (done: { task: string; key: string; pushed?: boolean }[]) => ({
+    subject: { repo: parseRepo(REPO), key: "7" },
+    first: false,
+    done,
+  });
+  tools = await Tools.start(world, {
+    task: "comment-response",
+    key: "8",
+    run: run([
+      { task: "implement", key: "7", pushed: true },
+      { task: "review", key: "8" },
+    ]),
+  });
+  const implement = await tools.call("hand_off", { task: "implement", on: "7" });
+  const review = await tools.call("hand_off", { task: "review" });
+  await tools.stop();
+  tools = await Tools.start(world, {
+    task: "comment-response",
+    key: "8",
+    run: run([
+      { task: "review", key: "8" },
+      { task: "comment-response", key: "8", pushed: true },
+    ]),
+  });
+  const again = await tools.call("hand_off", { task: "review" });
+
+  assert.match(implement.text, /Implement already ran in this run: hand the rest to a human in your reply/);
+  assert.match(review.text, /Review already ran in this run/);
+  assert.equal(again.isError, false, again.text);
+  assert.deepEqual(world.gh.subject(7).labels, [], "a hand-off on the run's own subject labels nothing");
+});
+
+test("plan goes on to implement without a go only as the run's first task", async () => {
+  world.gh.addSubject(7, "ticket");
+  tools = await Tools.start(world, {
+    task: "plan",
+    key: "7",
+    run: {
+      subject: { repo: parseRepo(REPO), key: "8" },
+      first: false,
+      done: [{ task: "comment-response", key: "8" }],
+    },
+  });
+
+  await tools.call("write_plan", { plan: "Goal: a tea page." });
+  const handed = await tools.call("hand_off", { task: "implement" });
+
+  assert.match(handed.text, /The plan's human gate/);
 });
 
 test("on Jira, a run finds tickets in every tracker, mentions by name, and names its PR by the key", async () => {
@@ -324,7 +387,6 @@ test("on a clear ticket plan hands off to implement without a go, only once it w
 
   assert.match(early.text, /The plan's human gate/);
   assert.equal(handed.isError, false, handed.text);
-  assert.deepEqual(world.gh.subject(7).labels, ["agent:implement"]);
 });
 
 test("plan's own reply in this run doesn't count as an earlier question: the gate still opens", async () => {

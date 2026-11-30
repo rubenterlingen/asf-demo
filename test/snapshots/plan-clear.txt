@@ -3,32 +3,20 @@
 Ticket #7
 Labels: agent
 
-asf-demo[bot]:
-  Thinking…
-
 ## while plan works
 
 Ticket #7
-Labels: agent
+Labels: agent, agent:working
 
 asf-demo[bot]:
   Thinking…
 
-## while implement works
-
-Ticket #7
-Labels: agent, planned, agent:implement, agent:working
-
-asf-demo[bot]:
-  I wrote the plan in the ticket body, and I'm starting the implementation without waiting for a go: its goal and acceptance criteria left no decision open.
-
-asf-demo[bot]:
-  Building…
+  - [ ] **Plan**
 
 ## when the runs are over
 
 Ticket #7
-Labels: agent, planned, agent:implement
+Labels: agent, planned
 
 asf-demo[bot]:
   I wrote the plan in the ticket body, and I'm starting the implementation without waiting for a go: its goal and acceptance criteria left no decision open.

@@ -3,21 +3,20 @@
 PR #8 from agent/7
 Labels: agent, agent:review
 
-asf-demo[bot]:
-  Reviewing…
-
 ## while review works
 
 PR #8 from agent/7
-Labels: agent, agent:review
+Labels: agent, agent:review, agent:working
 
 asf-demo[bot]:
   Reviewing…
+
+  - [ ] **Review**
 
 ## when the runs are over
 
 PR #8 from agent/7
-Labels: agent, agent:review
+Labels: agent
 
 asf-demo[bot] reviewed (COMMENT):
   1 finding.
@@ -26,31 +25,30 @@ asf-demo[bot] reviewed (COMMENT):
 ## ruben merges the PR
 
 PR #8 from agent/7 (merged)
-Labels: agent, agent:review, agent:working
+Labels: agent
 
 asf-demo[bot] reviewed (COMMENT):
   1 finding.
   > src/fetch.ts:10: **1 · Standards**: `data` says nothing; name it `pages`.
-
-asf-demo[bot]:
-  Thinking…
 
 ## while retro works
 
 PR #8 from agent/7 (merged)
-Labels: agent, agent:review, agent:working
+Labels: agent, agent:working
 
 asf-demo[bot] reviewed (COMMENT):
   1 finding.
   > src/fetch.ts:10: **1 · Standards**: `data` says nothing; name it `pages`.
 
 asf-demo[bot]:
-  Thinking…
+  Looking back…
+
+  - [ ] **Retro**
 
 ## when the runs are over
 
 PR #8 from agent/7 (merged)
-Labels: agent, agent:review
+Labels: agent
 
 asf-demo[bot] reviewed (COMMENT):
   1 finding.

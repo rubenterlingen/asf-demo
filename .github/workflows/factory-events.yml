@@ -1,0 +1,45 @@
+name: Factory events
+
+# asf-demo's own use of the factory, as each team repo uses it: its GitHub events go to the
+# factory's reusable workflow, and a run of the factory starts its next try or another subject's
+# run through workflow_dispatch here, so they share the subject's concurrency group. The App's
+# own events start nothing: no bot's do, but for the dispatches the factory sends itself.
+on:
+  issues:
+    types: [opened, edited, labeled]
+  issue_comment:
+    types: [created, edited]
+  pull_request:
+    types: [opened, edited, labeled, synchronize, closed]
+  pull_request_review:
+    types: [submitted, edited]
+  pull_request_review_comment:
+    types: [created, edited]
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: The target repo, as owner/name.
+        required: true
+      number:
+        description: The ticket's or PR's number in that repo.
+        required: true
+      try:
+        description: Which try of the run this is.
+        required: false
+        default: "1"
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  factory:
+    if: github.event_name == 'workflow_dispatch' || github.event.sender.type != 'Bot'
+    uses: ./.github/workflows/factory.yml
+    with:
+      repo: ${{ inputs.repo }}
+      number: ${{ inputs.number }}
+      try: ${{ inputs.try }}
+      factory-repo: ${{ github.repository }}
+      factory-ref: ${{ github.ref }}
+    secrets: inherit

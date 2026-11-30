@@ -14,8 +14,7 @@ import {
   type LabelEvent,
   type Pull,
 } from "./github.ts";
-import { INPUT_PENDING } from "./labels.ts";
-import { readTag, WAITS_LINE } from "./reply.ts";
+import { readTag } from "./reply.ts";
 import { RETRO_BRANCH } from "./retro.ts";
 import { permissionDenials } from "./run-log.ts";
 import { describeSubject, type TargetRepo } from "./subject.ts";
@@ -33,8 +32,11 @@ const SAYS = {
   thread: "Why this way?",
 };
 
-/** How soon a working comment follows the event that started its run, in s by GitHub's clock. */
-const WORKING_WITHIN_S = 10;
+/**
+ * How soon a working comment follows the event that started its run, in s by GitHub's clock: the
+ * routing job, the run's job and its begin come first.
+ */
+const WORKING_WITHIN_S = 90;
 /**
  * How soon each task replies after the event that started it, in s by GitHub's clock. Live, they
  * take 20 to 80 s: the limits leave room for a slow runner.
@@ -84,8 +86,8 @@ type Post = CommentEntry & { where: Where; inReplyTo?: number; reviewId?: number
 /** A reply of the factory's: a post that ends with a reply tag. */
 type Reply = { post: Post; task: string | null; run: string };
 
-/** A working comment of the factory's, as first seen; `waits` once WAITS_LINE was in it. */
-type Working = Post & { task: string | null; waits: boolean };
+/** A working comment of the factory's, as first seen, with each task its tag named while seen. */
+type Working = Post & { task: string | null; tasks: string[] };
 
 type LabelChange = LabelEvent & { on: "ticket" | "pr" };
 
@@ -171,16 +173,16 @@ async function conversation(pass: Pass): Promise<void> {
 
   const implementAt = await talk(pass, ticket);
   const building = await commentWhileBuilding(pass, ticket, implementAt);
-  const { implemented, pr } = await implementation(pass, ticket, implementAt);
-  await waited(pass, building, implemented);
+  const pr = await implementation(pass, ticket, implementAt);
   const review = await reviewed(pass, pr);
+  await waited(pass, building, review);
   await thread(pass, pr, review);
   await retro(pass, pr);
 }
 
 /**
- * Scenario 1, up to the hand-off: plan, and the go that starts implement. Returns when
- * agent:implement was added.
+ * Scenario 1, up to the hand-off: plan, and the go, after which the same run goes on to implement.
+ * Returns when agent:implement was added.
  */
 async function talk(pass: Pass, ticket: Opened): Promise<string> {
   const { gh, login } = pass.options;
@@ -203,7 +205,7 @@ async function talk(pass: Pass, ticket: Opened): Promise<string> {
 
   const go = await gh.addComment(ticket, SAYS.go);
   act(pass, "said go", "ticket", go.createdAt);
-  // Human input on a ticket goes to plan, which hands off on a go.
+  // Human input on a ticket goes to plan, which hands off on a go to implement in the same run.
   await answer(pass, {
     name: "The go's answer",
     tasks: ["plan"],
@@ -219,12 +221,12 @@ async function talk(pass: Pass, ticket: Opened): Promise<string> {
   );
 }
 
-/** Implement's working comment, and the comments the test account posted under it. */
+/** The run's working comment while implement works, and the comments the test account posted under it. */
 type Building = { working: Working; comments: CommentEntry[] };
 
 /**
- * Scenario 2's start: two comments while implement works, once its working comment is there and
- * before its reply. Undefined when its reply came first.
+ * Scenario 2's start: two comments while implement works, once the run's working comment shows it
+ * and before its reply. Undefined when its reply came first.
  */
 async function commentWhileBuilding(
   pass: Pass,
@@ -235,7 +237,7 @@ async function commentWhileBuilding(
   const working = await waitFor(
     pass,
     () =>
-      firstWorking(pass, ["implement"], implementAt) ??
+      [...pass.working.values()].find((w) => w.tasks.includes("implement")) ??
       (replies(pass.view).some((r) => r.task === "implement") ? null : undefined),
     implementAt,
     REPLY_WITHIN_S.implement,
@@ -250,18 +252,16 @@ async function commentWhileBuilding(
   return { working, comments };
 }
 
-/** Scenario 1's build: implement's reply is the PR line alone. Returns it and the PR. */
-async function implementation(
-  pass: Pass,
-  ticket: Opened,
-  implementAt: string,
-): Promise<{ implemented: Reply; pr: Opened }> {
+/** Scenario 1's build: implement's reply is the PR line alone. Returns the PR. */
+async function implementation(pass: Pass, ticket: Opened, implementAt: string): Promise<Opened> {
   const { gh, repo } = pass.options;
+  // Implement goes on in the go's run, under its working comment.
   const implemented = await answer(pass, {
     name: "Implement",
     tasks: ["implement"],
     from: { what: "agent:implement", at: implementAt },
     within: REPLY_WITHIN_S.implement,
+    working: false,
   });
   const line = readTag(implemented.post.body).text.trim();
   const opened = /^I opened #(\d+)\.$/.exec(line);
@@ -284,67 +284,43 @@ async function implementation(
   pass.pr = pr;
   pass.report.pr = pr.number;
   pass.view = await read(pass);
-  return { implemented, pr };
+  return pr;
 }
 
 /**
- * Scenario 2's end: the comments waited for implement, no plan ran beside it, and one plan answers
- * both after its reply.
+ * Scenario 2's end: the comments waited for the run at work, no plan answered them beside it, and
+ * one plan answers both once that run is over, after its review.
  */
-async function waited(pass: Pass, building: Building | undefined, implemented: Reply): Promise<void> {
+async function waited(pass: Pass, building: Building | undefined, review: Reply): Promise<void> {
   const first = building?.comments[0];
   if (!building || !first) {
     addCheck(
       pass.report,
-      "Comments wait for implement",
+      "Comments wait for the run at work",
       false,
       "no working comment of implement was seen to comment under",
     );
     return;
   }
-  const implementedAt = implemented.post.createdAt;
-  const pendingAt = labeled(pass.view, "ticket", INPUT_PENDING, first.createdAt);
-  const inTime = pendingAt !== undefined && !after(pendingAt, implementedAt);
-  addCheck(
-    pass.report,
-    `${INPUT_PENDING} while the comments wait`,
-    inTime,
-    inTime ? undefined : pendingAt ? "only after implement's reply" : "never added",
-    pendingAt === undefined ? undefined : seconds(first.createdAt, pendingAt),
-  );
-  const waits = pass.working.get(key(building.working))?.waits ?? false;
-  addCheck(
-    pass.report,
-    `Implement's working comment says "${WAITS_LINE}"`,
-    waits,
-    waits ? undefined : "never seen",
-  );
+  const over = review.post.createdAt;
   const beside = replies(pass.view).filter(
-    (r) =>
-      r.task === "plan" &&
-      r.post.where === "ticket" &&
-      between(r.post.createdAt, building.working.createdAt, implementedAt),
+    (r) => r.task === "plan" && r.post.where === "ticket" && between(r.post.createdAt, first.createdAt, over),
   );
   addCheck(
     pass.report,
-    "No plan beside implement",
+    "No plan beside the run at work",
     !beside.length,
-    beside.length ? `${String(beside.length)} replied while implement worked` : undefined,
+    beside.length ? `${String(beside.length)} replied while it worked` : undefined,
   );
   await answer(pass, {
     name: "The waiting comments' plan",
     tasks: ["plan"],
-    from: { what: "implement's reply", at: implementedAt },
-    // The run's end takes agent:input-pending off, then sends the input on.
-    working: (view) => {
-      const at = unlabeled(view, "ticket", INPUT_PENDING, implementedAt);
-      return at ? { what: `${INPUT_PENDING} off`, at } : undefined;
-    },
+    from: { what: "the review", at: over },
     within: REPLY_WITHIN_S.plan,
   });
   pass.atEnd.push(() => {
     const answers = replies(pass.view).filter(
-      (r) => r.task === "plan" && r.post.where === "ticket" && after(r.post.createdAt, implementedAt),
+      (r) => r.task === "plan" && r.post.where === "ticket" && after(r.post.createdAt, over),
     );
     addCheck(
       pass.report,
@@ -355,14 +331,14 @@ async function waited(pass: Pass, building: Building | undefined, implemented: R
   });
 }
 
-/** The end of scenario 1: the review on the PR. Returns its reply. */
+/** The end of scenario 1: the review on the PR, in the same run. Returns its reply. */
 async function reviewed(pass: Pass, pr: Opened): Promise<Reply> {
   return answer(pass, {
     name: "Review",
     tasks: ["review"],
     from: { what: "the PR", at: pr.openedAt },
-    // agent:review starts the review: by the PR's events once it's there, which can be after the
-    // PR opened.
+    working: false,
+    // agent:review shows the review at work: the PR's events show it once the PR is there.
     startedBy: (view) => {
       const at = labeled(view, "pr", "agent:review", pr.openedAt);
       return at ? { what: "agent:review on the PR", at } : undefined;
@@ -522,8 +498,11 @@ async function answer(
     from: { what: string; at: string };
     within: number;
     where?: Where[];
-    /** The event that started the run, when it isn't `from`: undefined when the view lacks it. */
-    working?: (view: View) => { what: string; at: string } | undefined;
+    /**
+     * The event that started the run, when it isn't `from`: undefined when the view lacks it.
+     * False for a task that goes on in a run already at work, under its working comment.
+     */
+    working?: false | ((view: View) => { what: string; at: string } | undefined);
     /**
      * The event that started the run, for both checks, when the view has it; `from` still bounds
      * the replies looked for.
@@ -545,16 +524,18 @@ async function answer(
     within,
   );
   const begun = startedBy?.(pass.view) ?? from;
-  const start = working?.(pass.view) ?? begun;
-  const workingComment = firstWorking(pass, tasks, start.at);
-  const workingS = workingComment && seconds(start.at, workingComment.createdAt);
-  addCheck(
-    pass.report,
-    `${name}: working comment within ${String(WORKING_WITHIN_S)} s of ${start.what}`,
-    workingS !== undefined && workingS <= WORKING_WITHIN_S,
-    workingComment ? undefined : "none came",
-    workingS,
-  );
+  if (working !== false) {
+    const start = working?.(pass.view) ?? begun;
+    const workingComment = firstWorking(pass, tasks, start.at);
+    const workingS = workingComment && seconds(start.at, workingComment.createdAt);
+    addCheck(
+      pass.report,
+      `${name}: working comment within ${String(WORKING_WITHIN_S)} s of ${start.what}`,
+      workingS !== undefined && workingS <= WORKING_WITHIN_S,
+      workingComment ? undefined : "none came",
+      workingS,
+    );
+  }
   const replyS = reply && seconds(begun.at, reply.post.createdAt);
   addCheck(
     pass.report,
@@ -644,9 +625,12 @@ async function read(pass: Pass): Promise<View> {
     const ending = readTag(post.body);
     if (ending.kind !== "working" || !isFactory(pass, post)) continue;
     const seen = pass.working.get(key(post));
-    const waits = post.body.includes(WAITS_LINE);
-    if (seen) seen.waits ||= waits;
-    else pass.working.set(key(post), { ...post, task: ending.task, waits });
+    const task = ending.task ?? "";
+    if (seen) {
+      if (task && !seen.tasks.includes(task)) seen.tasks.push(task);
+    } else {
+      pass.working.set(key(post), { ...post, task: ending.task, tasks: task ? [task] : [] });
+    }
   }
   return { posts, labels, readAt: comments.readAt };
 }
@@ -672,10 +656,10 @@ function replies(view: View): Reply[] {
     .sort(byTime((r) => r.post.createdAt));
 }
 
-/** The first working comment seen of one of `tasks`, posted at or after `from`. */
+/** The first working comment seen at work on one of `tasks`, posted at or after `from`. */
 const firstWorking = (pass: Pass, tasks: string[], from: string): Working | undefined =>
   [...pass.working.values()]
-    .filter((w) => w.task !== null && tasks.includes(w.task) && !after(from, w.createdAt))
+    .filter((w) => w.tasks.some((t) => tasks.includes(t)) && !after(from, w.createdAt))
     .sort(byTime((w) => w.createdAt))[0];
 
 /** When `label` was first added at or after `from`, by `by` when given, or by anyone but `notBy`. */
@@ -697,12 +681,6 @@ function labeled(
       (notBy === undefined || c.actor !== notBy),
   )?.createdAt;
 }
-
-/** When `label` was first taken off at or after `from`. */
-const unlabeled = (view: View, on: "ticket" | "pr", label: string, from: string): string | undefined =>
-  view.labels.find(
-    (c) => c.on === on && c.action === "unlabeled" && c.label === label && !after(from, c.createdAt),
-  )?.createdAt;
 
 /** Whether one of GitHub's times is later than another: its REST times and its Date header differ in form. */
 const after = (a: string, b: string): boolean => Date.parse(a) > Date.parse(b);
@@ -842,7 +820,7 @@ function shape(pass: Pass): Row[] {
     ...[...pass.working.values()].map((w) => ({
       at: w.createdAt,
       who: w.author,
-      what: `working comment, task=${w.task ?? "?"}`,
+      what: `working comment, task=${w.tasks.join(",") || "?"}`,
       where: on(w.where),
     })),
     ...pass.view.labels

@@ -1,19 +1,16 @@
-// A conversation on one ticket or PR, end to end: people comment, label and push through the
-// webhook receiver, which routes in process and starts runs, and each run's job runs its real
-// workflow with a fake agent. The conversation keeps what a person sees on the GitHub page after each thing that
-// happens: matchSnapshot() compares that with test/snapshots/<name>.txt, and `npm run
-// test:snapshots` rewrites them.
+// A conversation on one ticket or PR, end to end: people comment, label and push, and GitHub sends
+// each event to the factory's workflow, as a team repo's does; each run's job runs with a fake
+// agent, as do the runs the factory starts itself. The conversation keeps what a person sees on the
+// GitHub page after each thing that happens: matchSnapshot() compares that with
+// test/snapshots/<name>.txt, and `npm run test:snapshots` rewrites them.
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { receive, type ReceiverConfig } from "../../lib/receiver.ts";
 import { readTag } from "../../lib/reply.ts";
 import type { Scenario } from "./fake-claude.ts";
-import { INSTALLATION_ID, type Comment } from "./fake-github.ts";
+import { BOT_LOGIN, INSTALLATION_ID, type Comment } from "./fake-github.ts";
 import { REPO, type World } from "./world.ts";
 
-const SECRET = "conversation-secret";
 const SNAPSHOTS = resolve(import.meta.dirname, "../snapshots");
 
 /** What the fake agent does in each run of a task, in order; a run past the list does nothing. */
@@ -22,15 +19,14 @@ export type Agents = Partial<Record<string, Scenario[]>>;
 export class Conversation {
   private readonly world: World;
   private readonly number: number;
-  private readonly config: ReceiverConfig;
   private readonly frames: string[] = [];
-  private labeled = 0;
+  /** The events GitHub sent the factory's workflow, which haven't run yet. */
+  private readonly events: { name: string; payload: object; number: number }[] = [];
 
   /** A conversation on subject `number`, which the test has added to the fake. */
   constructor(world: World, number: number) {
     this.world = world;
     this.number = number;
-    this.config = world.receiverConfig(SECRET);
   }
 
   /** `login` comments, and GitHub sends the webhook. */
@@ -81,48 +77,57 @@ export class Conversation {
   }
 
   /**
-   * Routes what is waiting for the router and runs what it started, until nothing is left: the
-   * App's own label events, as GitHub would deliver them, and the runs Actions queued.
-   * The page is kept while each run works, and once all is done.
+   * Runs what GitHub sent the factory's workflow, and the runs the factory started itself, until
+   * nothing is left, one at a time, as a subject's concurrency group lets them. The page is kept
+   * while each run works, and once all is done.
    */
   async settle(agents: Agents = {}): Promise<void> {
     const { gh } = this.world;
+    // Each task of a run does what is next on its list; the run takes it off once the task ran.
+    const claude = () => ({
+      tasks: Object.fromEntries(Object.entries(agents).map(([task, list]) => [task, list?.[0] ?? {}])),
+    });
     for (;;) {
-      const event = gh.labelEvents[this.labeled];
+      // A subject's concurrency group keeps one run waiting: a run the factory started itself
+      // takes the place of a run an event left waiting.
+      if (gh.workflowRuns.some((r) => r.status === "queued")) this.events.length = 0;
+      const event = this.events.shift();
       if (event) {
-        this.labeled++;
-        await this.world.route({
-          number: event.number,
-          event: gh.subject(event.number).kind === "pr" ? "pull_request" : "issues",
-          action: event.action,
-          label: event.label,
-          actor: event.actor,
-        });
+        await this.run(this.world.job({ number: event.number, webhook: event, claude: claude() }), agents);
         continue;
       }
       const run = gh.workflowRuns.find((r) => r.status === "queued");
       if (!run) break;
       run.status = "in_progress";
-      const task = run.workflow.replace(/\.yml$/, "");
-      const tryNumber = Number(run.inputs.try ?? 1);
       const job = this.world.job({
         number: Number(run.inputs.number),
-        workflow: task,
+        task: null,
         runId: String(run.id),
-        try: tryNumber,
-        workingComment: run.inputs["working-comment"],
-        claude: agents[task]?.shift() ?? {},
+        try: Number(run.inputs.try ?? 1),
+        claude: claude(),
       });
-      await job.begin();
-      this.frame(`while ${task} works${tryNumber > 1 ? ` (try ${String(tryNumber)})` : ""}`);
-      await job.run();
-      await job.end();
+      await this.run(job, agents);
       run.status = "completed";
-      // The run's group lets its waiting run go.
-      for (const next of gh.workflowRuns.filter((r) => r.group === run.group && r.status === "pending"))
-        next.status = "queued";
     }
     this.frame("when the runs are over");
+  }
+
+  /**
+   * Runs a job, and keeps the page while it works, when its routing step started a run; then takes
+   * each task that ran off its list in `agents`.
+   */
+  private async run(job: ReturnType<World["job"]>, agents: Agents): Promise<void> {
+    await job.begin();
+    const begun = job.state as { current?: { task: string }; checklist: { done: number } } | undefined;
+    if (begun?.current) {
+      const { tryNumber } = job;
+      this.frame(`while ${begun.current.task} works${tryNumber > 1 ? ` (try ${String(tryNumber)})` : ""}`);
+    }
+    await job.run();
+    const state = job.state as { checklist: { steps: { task: string }[] } } | undefined;
+    for (const step of state?.checklist.steps.slice(begun?.checklist.done ?? 0) ?? [])
+      agents[step.task]?.shift();
+    await job.end();
   }
 
   /** Keeps the page as it is now, under `caption`. */
@@ -193,22 +198,24 @@ export class Conversation {
     return this.isPr ? { pull_request: { number: this.number } } : { issue: { number: this.number } };
   }
 
-  private async deliver(event: string, login: string, payload: object): Promise<void> {
-    const body = JSON.stringify({
-      repository: { full_name: REPO },
-      installation: { id: INSTALLATION_ID },
-      sender: { login },
-      ...payload,
-    });
-    const signature = `sha256=${createHmac("sha256", SECRET).update(body).digest("hex")}`;
-    const request = new Request("https://factory.example/api/github", {
-      method: "POST",
-      headers: { "x-github-event": event, "x-hub-signature-256": signature },
-      body,
-    });
-    const { response, routing } = await receive(request, this.config);
-    assert.ok(response.ok, await response.text());
-    await routing;
+  /**
+   * GitHub sends the event to the factory's workflow, which runs on it unless a bot sent it, as a
+   * team repo's caller says.
+   */
+  private deliver(event: string, login: string, payload: object): Promise<void> {
+    if (login !== BOT_LOGIN) {
+      this.events.push({
+        name: event,
+        number: this.number,
+        payload: {
+          repository: { full_name: REPO },
+          installation: { id: INSTALLATION_ID },
+          sender: { login, type: "User" },
+          ...payload,
+        },
+      });
+    }
+    return Promise.resolve();
   }
 }
 

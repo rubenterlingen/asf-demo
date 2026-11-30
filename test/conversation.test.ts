@@ -3,7 +3,6 @@
 // rewrites them after a deliberate change.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import { BOT_LOGIN } from "./support/fake-github.ts";
 import { Conversation, matchSnapshot } from "./support/conversation.ts";
 import { World } from "./support/world.ts";
 
@@ -124,17 +123,6 @@ test("agent on a PR starts its review", async () => {
   matchSnapshot("agent-pr", talk.timeline);
 });
 
-test("agent added next to a task label starts nothing", async () => {
-  const talk = ticket();
-
-  await talk.label("ruben", "agent:plan");
-  await talk.settle({ plan: [{ reply: QUESTION }] });
-  await talk.label("ruben", "agent");
-  await talk.settle();
-
-  matchSnapshot("agent-beside-task-label", talk.timeline);
-});
-
 test("fix 1 and 3: a reply to the review starts a comment response", async () => {
   const talk = pr("agent");
 
@@ -220,17 +208,20 @@ test("after a failed review, try again restarts it", async () => {
   matchSnapshot("review-try-again", talk.timeline);
 });
 
-test("the chain guard pauses after 3 runs without a human, and a human's push lifts it", async () => {
-  const talk = pr("agent", "agent:review");
+test("a fix a comment response pushes gets a review in the same run: the one review-fix round", async () => {
+  const talk = pr("agent");
 
-  for (let i = 0; i < 4; i++) {
-    await talk.push(BOT_LOGIN);
-    await talk.settle({ review: [reviewed("No findings.")] });
-  }
-  await talk.push("ruben");
-  await talk.settle({ review: [reviewed("No findings.")] });
+  await talk.label("ruben", "agent:review");
+  await talk.settle({ review: [reviewed("1 finding.", "**1 · Standards**: a long name.")] });
+  await talk.comment("ruben", "Fix 1.");
+  await talk.settle({
+    "comment-response": [
+      { commit: { file: "fix.md", content: "Shorter" }, reply: "I shortened the name, in one commit." },
+    ],
+    review: [reviewed("No findings.")],
+  });
 
-  matchSnapshot("pause", talk.timeline);
+  matchSnapshot("fix-and-review", talk.timeline);
 });
 
 test("a retro after a merge: what went wrong on the PR becomes a retro PR", async () => {

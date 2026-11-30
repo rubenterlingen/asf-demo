@@ -236,12 +236,12 @@ export async function gatherInputs(
 }
 
 /** The retro's preparation: the inputs, which hold the open retro work of both ticket trackers. */
-export const prepareRetro: Preparation = async ({ gh, trackers, factory, subject, dir }) => {
-  await gatherInputs(gh, trackers, factory, subject, dir);
+export const prepareRetro: Preparation = async ({ gh, trackers, runs, own, subject, dir }) => {
+  await gatherInputs(gh, trackers, runs, subject, dir);
   return {
     promptArgs: {
       INPUTS: dir,
-      FACTORY_REPO: factory.repo,
+      FACTORY_REPO: own,
       BRANCH: `${RETRO_BRANCH}${subject.key}`,
     },
   };

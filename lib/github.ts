@@ -18,12 +18,6 @@ export class GitHubError extends Error {
 /** Roles that may direct the factory: triage or higher. */
 const DIRECTING_ROLES = new Set(["admin", "maintain", "write", "triage"]);
 
-/** The statuses of a workflow run that hasn't completed, as the runs API filters on them. */
-const ACTIVE_STATUSES = ["requested", "waiting", "pending", "queued", "in_progress"];
-
-/** Whether a workflow run's status says Actions hasn't completed it. */
-export const isActiveStatus = (status: string): boolean => ACTIVE_STATUSES.includes(status);
-
 /** The App's own account, as it appears on comments and commits. */
 export const appLogin = (slug: string): string => `${slug}[bot]`;
 
@@ -543,6 +537,21 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       }
     },
 
+    /**
+     * Reacts to a comment with 👀, or with `review` to a review comment: the factory saw it, and
+     * another run will answer it. One that's gone already is fine.
+     */
+    async reactSeen(repo: TargetRepo, id: number, review = false): Promise<void> {
+      const kind = review ? "pulls" : "issues";
+      try {
+        await call("POST", `/repos/${repoPath(repo)}/${kind}/comments/${String(id)}/reactions`, {
+          content: "eyes",
+        });
+      } catch (error) {
+        if (!(error instanceof GitHubError && error.status === 404)) throw error;
+      }
+    },
+
     /** Deletes a comment, a review comment's with `thread`; one that's gone already is fine. */
     async deleteComment(repo: TargetRepo, id: number, thread?: number): Promise<void> {
       try {
@@ -838,49 +847,9 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       return restReviewComment(await call<RestReviewComment>("POST", path, { body }));
     },
 
-    /** When someone other than `exceptLogin` last pushed to `branch`, in ms; undefined when no one did lately. */
-    async lastPushAt(repo: TargetRepo, branch: string, exceptLogin: string): Promise<number | undefined> {
-      type Activity = { timestamp: string; activity_type: string; actor: { login: string } | null };
-      const ref = encodeURIComponent(`refs/heads/${branch}`);
-      const activities = await call<Activity[]>(
-        "GET",
-        `/repos/${repoPath(repo)}/activity?ref=${ref}&per_page=100`,
-      );
-      const times = activities
-        .filter((a) => ["push", "force_push"].includes(a.activity_type) && a.actor?.login !== exceptLogin)
-        .map((a) => Date.parse(a.timestamp));
-      return times.length ? Math.max(...times) : undefined;
-    },
-
     /** Revokes the installation token this client uses. */
     async revokeToken(): Promise<void> {
       await call("DELETE", "/installation/token");
-    },
-
-    /**
-     * Every workflow run in `repo` that hasn't completed, asked for by status, page by page, so a
-     * busy repo's completed runs never push an active one out of the answer.
-     */
-    async activeRuns(repo: string): Promise<{ id: number; attempt: number; title: string }[]> {
-      type RunPage = { workflow_runs: { id: number; run_attempt: number; display_title: string }[] };
-      const byStatus = await Promise.all(
-        ACTIVE_STATUSES.map(async (status) => {
-          const runs: RunPage["workflow_runs"] = [];
-          for (let page = 1; ; page++) {
-            const path = `/repos/${repo}/actions/runs?status=${status}&per_page=100&page=${String(page)}`;
-            const { workflow_runs } = await call<RunPage>("GET", path);
-            runs.push(...workflow_runs);
-            if (workflow_runs.length < 100) return runs;
-          }
-        }),
-      );
-      // A run that moved on between two of the calls shows up twice.
-      const runs = new Map(byStatus.flat().map((run) => [run.id, run]));
-      return [...runs.values()].map((run) => ({
-        id: run.id,
-        attempt: run.run_attempt,
-        title: run.display_title,
-      }));
     },
 
     /**
@@ -898,17 +867,6 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       return { runId: (body as { workflow_run_id?: number } | undefined)?.workflow_run_id, at: date };
     },
 
-    /** The runs of `.github/workflows/<file>` in `repo` created at or after `since`, newest first. */
-    async runsSince(repo: string, file: string, since: string): Promise<{ id: number; title: string }[]> {
-      type RunPage = { workflow_runs: { id: number; display_title: string }[] };
-      const query = `created=${encodeURIComponent(`>=${since}`)}&per_page=100`;
-      const { workflow_runs } = await call<RunPage>(
-        "GET",
-        `/repos/${repo}/actions/workflows/${file}/runs?${query}`,
-      );
-      return workflow_runs.map((run) => ({ id: run.id, title: run.display_title }));
-    },
-
     /** The zip of `repo`'s artifact `name`; undefined when there is none, or it expired. */
     async downloadArtifact(repo: string, name: string): Promise<Buffer | undefined> {
       type Artifacts = { artifacts: { id: number; expired: boolean }[] };
@@ -923,59 +881,6 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
         if (error instanceof GitHubError && [404, 410].includes(error.status)) return undefined;
         throw error;
       }
-    },
-
-    /**
-     * One workflow run: its latest attempt, its run-name (`title`), its workflow file's `path`, its
-     * status, when its latest attempt started; and GitHub's clock then.
-     */
-    async workflowRun(
-      repo: string,
-      id: number,
-    ): Promise<{
-      id: number;
-      attempt: number;
-      title: string;
-      path: string;
-      status: string;
-      startedAt: string;
-      readAt: string;
-    }> {
-      type Run = {
-        run_attempt: number;
-        display_title: string;
-        path: string;
-        status: string;
-        run_started_at: string;
-      };
-      const { body, date } = await request("GET", `/repos/${repo}/actions/runs/${String(id)}`);
-      const run = body as Run;
-      return {
-        id,
-        attempt: run.run_attempt,
-        title: run.display_title,
-        path: run.path,
-        status: run.status,
-        startedAt: run.run_started_at,
-        readAt: date,
-      };
-    },
-
-    /** The logs of a completed run's jobs, one after the other. */
-    async runLog(repo: string, id: number): Promise<string> {
-      const { jobs } = await call<{ jobs: { id: number }[] }>(
-        "GET",
-        `/repos/${repo}/actions/runs/${String(id)}/jobs?per_page=100`,
-      );
-      const logs = [];
-      for (const job of jobs) {
-        logs.push((await download(`/repos/${repo}/actions/jobs/${String(job.id)}/logs`)).toString("utf8"));
-      }
-      return logs.join("\n");
-    },
-
-    async cancelRun(repo: string, id: number): Promise<void> {
-      await call("POST", `/repos/${repo}/actions/runs/${String(id)}/cancel`);
     },
   };
   return client;

@@ -1,84 +1,74 @@
-// Step 5 of the composite action: the task's prompt, through Sandcastle, in the target checkout.
-import { writeFileSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
-import { runTask } from "../lib/agent.ts";
-import { FACTORY_ROOT, readAgent, readRun, required, stepFiles } from "../lib/env.ts";
-import { renderChanges } from "../lib/input.ts";
-import { readState } from "../lib/base.ts";
-import { repoPath, subjectName } from "../lib/subject.ts";
-import { prNamingText } from "../lib/trackers.ts";
+// After the install: the run's tasks, one after the other (lib/runner.ts), each through Sandcastle
+// in the target checkout.
+import { homedir } from "node:os";
+import { connectTrackers } from "../lib/trackers.ts";
+import { runTasks } from "../lib/runner.ts";
+import {
+  apiUrl,
+  connectFromEnv,
+  connectRuns,
+  FACTORY_ROOT,
+  mask,
+  mintToken,
+  ownRepo,
+  readAgent,
+  readRun,
+  required,
+  stepFiles,
+} from "../lib/env.ts";
 
 const run = readRun();
-const { checkout, logFile, resultFile, stateFile, mcpConfig } = stepFiles();
-const state = await readState(stateFile);
-if (!state) throw new Error("No state from begin: run runner/bin/begin.ts first.");
+const files = stepFiles();
 
-// A cancelled job sends SIGINT, then SIGTERM. Record why the run ended, ask Sandcastle to stop,
-// and exit after a grace period: noSandbox() waits for the agent to exit by itself.
-const GRACE_MS = 2000;
+// A cancelled job sends SIGINT, then SIGTERM: the task at work stops, and the run records why it
+// ended before the grace period runs out.
+const GRACE_MS = 5000;
 const controller = new AbortController();
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
-    writeFileSync(resultFile, "cancelled");
     controller.abort(new Error(`Received ${signal}`));
     setTimeout(() => process.exit(1), GRACE_MS).unref();
   });
 }
-// The agent's own time limit, counted from the job's start, inside the job's timeout: a run that
-// runs out of it is retried, unlike a job cancelled by hand or at the job's timeout. A slow setup
-// leaves the agent less of it, not the job's timeout first.
-const minutes = Number(process.env.FACTORY_AGENT_MINUTES) || 0;
-if (minutes > 0) {
-  const jobStarted = Number(process.env.FACTORY_JOB_STARTED) || Date.now();
-  setTimeout(
-    () => {
-      writeFileSync(resultFile, "timeout");
-      controller.abort(new Error(`Ran out of its ${String(minutes)} minutes`));
-      setTimeout(() => process.exit(1), GRACE_MS).unref();
-    },
-    Math.max(0, jobStarted + minutes * 60_000 - Date.now()),
-  ).unref();
-}
 
-/**
- * The task's prompt, with what a retry's earlier tries already did before it, in a copy of its
- * own; the prompt itself when there is nothing to add.
- */
-async function withEarlier(promptFile: string, earlier: string | undefined): Promise<string> {
-  if (!earlier) return promptFile;
-  const file = join(dirname(stateFile), "factory-prompt.md");
-  await writeFile(file, `${earlier}\n\n${await readFile(promptFile, "utf8")}`);
-  return file;
-}
+/** The secrets End holds beside the App's token, which no commit it pushes may hold. */
+const secrets = ["FACTORY_APP_PRIVATE_KEY", "FACTORY_ACTIONS_TOKEN", "JIRA_API_TOKEN"].map(
+  (name) => process.env[name] ?? "",
+);
 
-const { agent, model, effort } = readAgent();
-const { result, message } = await runTask({
-  agent,
-  name: run.task,
-  promptFile: await withEarlier(resolve(FACTORY_ROOT, required("FACTORY_PROMPT_FILE")), state.earlier),
-  promptArgs: {
-    ...(JSON.parse(process.env.FACTORY_PROMPT_ARGS ?? "{}") as Record<string, string>),
-    REPO: repoPath(run.subject.repo),
-    NUMBER: run.subject.key,
-    SUBJECT: subjectName(run.subject.key),
-    // How the PR names the ticket, as its tracker links them (lib/trackers.ts prNaming).
-    ...(state.kind === "ticket" ? { PR_NAMING: prNamingText(run.subject) } : {}),
-    KIND: state.kind,
-    CHANGES: renderChanges(state.changes),
-    ...(state.conversation === undefined ? {} : { CONVERSATION: state.conversation }),
-    // The task's own preparation's (lib/prepare.ts).
-    ...state.promptArgs,
+const connect = async () => {
+  const { gh, token, login } = await connectFromEnv(run);
+  mask(token);
+  return { gh, token, login, trackers: connectTrackers(gh) };
+};
+const first = await connect();
+const end = await runTasks({
+  run,
+  gh: first.gh,
+  trackers: first.trackers,
+  appLogin: first.login,
+  stateFile: files.stateFile,
+  files,
+  runs: connectRuns(),
+  own: ownRepo(),
+  agent: readAgent(),
+  apiUrl: apiUrl(),
+  serverUrl: required("GITHUB_SERVER_URL"),
+  factoryRoot: FACTORY_ROOT,
+  home: homedir(),
+  mint: async (repo, permissions) => {
+    const token = await mintToken(repo, permissions);
+    mask(token);
+    return token;
   },
-  model,
-  effort,
-  maxIterations: Number(required("FACTORY_MAX_ITERATIONS")),
-  checkout,
-  logFile,
-  mcpConfig,
+  connect,
+  secrets: secrets.filter(Boolean),
+  env: process.env,
   signal: controller.signal,
+  // A workflow passes an unset input as empty: no shorter limit.
+  ...(Number(process.env.FACTORY_AGENT_MINUTES)
+    ? { agentMinutes: Number(process.env.FACTORY_AGENT_MINUTES) }
+    : {}),
 });
-
-if (message) console.error(message);
-if (!controller.signal.aborted) writeFileSync(resultFile, result);
-process.exitCode = result === "success" ? 0 : 1;
+// A stopped agent the run went on without would keep the process alive: the job's end ends it.
+process.exit(end?.kind === "failed" ? 1 : 0);

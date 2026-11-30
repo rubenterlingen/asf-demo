@@ -1,23 +1,22 @@
 ## ruben adds agent:implement
 
 Ticket #7
-Labels: agent:implement, agent:working
-
-asf-demo[bot]:
-  Building…
+Labels: agent:implement
 
 ## while implement works
 
 Ticket #7
-Labels: agent:implement, agent:working
+Labels: agent:implement, agent:working, agent
 
 asf-demo[bot]:
   Building…
 
+  - [ ] **Implement**
+
 ## when the runs are over
 
 Ticket #7
-Labels: agent:implement
+Labels: agent, needs-human
 
 asf-demo[bot]:
   I couldn't finish implementing this. Reply to try again.

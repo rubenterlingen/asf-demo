@@ -3,21 +3,20 @@
 PR #8 from agent/7
 Labels: agent, agent:review
 
-asf-demo[bot]:
-  Reviewing…
-
 ## while review works
 
 PR #8 from agent/7
-Labels: agent, agent:review
+Labels: agent, agent:review, agent:working
 
 asf-demo[bot]:
   Reviewing…
+
+  - [ ] **Review**
 
 ## when the runs are over
 
 PR #8 from agent/7
-Labels: agent, agent:review
+Labels: agent
 
 asf-demo[bot] reviewed (COMMENT):
   3 findings.
@@ -28,7 +27,7 @@ asf-demo[bot] reviewed (COMMENT):
 ## ruben comments
 
 PR #8 from agent/7
-Labels: agent, agent:review
+Labels: agent
 
 asf-demo[bot] reviewed (COMMENT):
   3 findings.
@@ -38,14 +37,11 @@ asf-demo[bot] reviewed (COMMENT):
 
 ruben:
   Fix 1 and 3.
-
-asf-demo[bot]:
-  Thinking…
 
 ## while comment-response works
 
 PR #8 from agent/7
-Labels: agent, agent:review
+Labels: agent, agent:working
 
 asf-demo[bot] reviewed (COMMENT):
   3 findings.
@@ -59,10 +55,12 @@ ruben:
 asf-demo[bot]:
   Thinking…
 
+  - [ ] **Comment response**
+
 ## when the runs are over
 
 PR #8 from agent/7
-Labels: agent, agent:review
+Labels: agent
 
 asf-demo[bot] reviewed (COMMENT):
   3 findings.

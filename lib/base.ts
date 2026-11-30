@@ -1,498 +1,398 @@
-// The base around every run: the labels, the working comment, the push, the
-// closing reply, the retry and pending input. begin() runs before the agent, end() after it.
+// The base around a run: its start (the routing step, the working comment, agent:working), the
+// begin and end of each task (labels, the checklist, the push and the PR, the fallback reply), and
+// the run's end (the retry, the stop for a human, the runs it starts on other subjects). The runner
+// (lib/runner.ts) sequences the tasks in between. State passes from step to step of the job through
+// a file on the runner; across runs, everything comes from the ticket tracker and the git host.
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
-import { CHAIN_LIMIT, chainRuns } from "./chain.ts";
-import type { FactoryRepo, GitHub } from "./github.ts";
-import { INPUT_PENDING, NEEDS_HUMAN, WORKING } from "./labels.ts";
-import { renderConversation } from "./conversation.ts";
-import { changesSince, hasNewInput, type Change, type Snapshot } from "./input.ts";
-import { parseEvent } from "./event.ts";
-import { LockTimeout, type Redis } from "./lock.ts";
-import { commentsOn, routeEvent, underLock, type RouterContext } from "./router.ts";
+import { commentsOn } from "./comments.ts";
+import type { Event } from "./event.ts";
+import type { GitHub } from "./github.ts";
+import { NEEDS_HUMAN, WORKING } from "./labels.ts";
+import { changesSince } from "./input.ts";
 import {
   handledBefore,
-  hasReplied,
+  PAUSE_TAG,
   replyTag,
-  isYoungUnclaimed,
-  UNCLAIMED,
   workingBody,
-  refOf,
-  sameRef,
   workingComments,
-  type CommentRef,
-  type WorkingComment,
+  type Checklist,
+  type ChecklistStep,
   type Mark,
 } from "./reply.ts";
-import {
-  activeRuns,
-  attemptName,
-  groupOf,
-  isLater,
-  isOwnedBy,
-  hasRunReplied,
-  isStarting,
-  named,
-  ownerName,
-  ownerRunId,
-  runsAtWork,
-  type RunAtWork,
-} from "./runs.ts";
-import { repoPath, type Kind, type SubjectRef } from "./subject.ts";
-import type { SubjectView, TicketTracker } from "./tracker.ts";
+import { route, type RouterContext } from "./router.ts";
+import { attemptName, MAX_TRIES, stepName, type DoneStep, type Step } from "./runs.ts";
+import { describeSubject, repoPath, type Kind, type SubjectRef } from "./subject.ts";
+import type { SubjectView } from "./tracker.ts";
 import { namingTicket, trackerConfigOf, type Trackers } from "./trackers.ts";
-import { readJournal, stagedPr } from "./tools/journal.ts";
 import { pushBranch, type Push } from "./workspace.ts";
-import {
-  afterCloseOf,
-  isTask,
-  mustReply,
-  prOf,
-  showsConversation,
-  replyMark,
-  takesInput,
-  TASKS,
-  tryAgainOf,
-  workingText,
-  workOf,
-} from "./tasks.ts";
+import { isTask, labelOf, prOf, TASK_LABELS, tryAgainOf, workingText, workOf } from "./tasks.ts";
 
 export type Run = {
-  task: string;
+  /** The subject the run is on: where its working comment is, and its concurrency. */
   subject: SubjectRef;
-  interruptible: boolean;
-  /** The Actions run, and which attempt of it this is: a re-run is a run of its own. */
+  /** The run on its host, and which attempt of it this is: a re-run is a run of its own. */
   runId: number;
   attempt: number;
-  /** Which try of the task this run is: 1, or more when the cleanup of a failed run started it. */
+  /** Which try this run is: 1, or more when a failed try started it. */
   try: number;
-  /** The working comment the router posted or handed over for this run; none for a run started by hand. */
-  workingComment?: CommentRef;
 };
 
 /** The run attempt's name, as its tags carry it. */
 export const runName = (run: Run): string => attemptName({ id: run.runId, attempt: run.attempt });
 
-/** How run.ts ended: `timeout` when the agent ran out of its time, `cancelled` when the job was. */
+/** How a task's agent ended: `timeout` when it ran out of its own time, `cancelled` when the job was. */
 export type Result = "success" | "failed" | "timeout" | "cancelled";
 
-/** What begin() hands to the later steps, through a file on the runner. */
-export type State = {
+/** How the run ended, for its end step; none while it works, or when it stopped without saying. */
+export type RunEnd =
+  { kind: "done" } | { kind: "limit"; why: string } | { kind: "failed"; result: Result; why?: string };
+
+/** What the run's steps hand each other, through a file on the runner. */
+export type RunState = {
   kind: Kind;
-  /** The run's branch, the only one its end pushes. */
+  /** The branch of the run's checkout: the only one the run pushes. */
   branch: string;
-  /** The time the run's replies' tag carries: everything changed before it was in the run's first read. */
-  startedAt: string;
-  /** The human input the run's first read returned. */
-  seen: Snapshot;
-  changes: Change[];
-  /** The run's working comment, which its end deletes while the run owns it; undefined when there is none. */
-  workingCommentId?: number;
-  /** The review thread the working comment is in, by the thread's first comment; none on the subject. */
-  workingCommentThread?: number;
-  /** The conversation as the run's first read returned it, for the prompt; for the tasks that show it. */
-  conversation?: string;
-  /** A retry's: what its earlier tries already did, by run tag, from their journal. */
-  earlier?: string;
-  /** The prompt arguments of the task's own preparation (lib/prepare.ts). */
-  promptArgs?: Record<string, string>;
+  /** When the run began, in ms: its time limit counts from here. */
+  startedAt: number;
+  /** The run's working comment on its subject; none when posting it failed. */
+  workingComment?: number;
+  /** The steps done, the one at work last when the run isn't over. */
+  checklist: Checklist;
+  /** What the steps done did, beside the checklist. */
+  done: DoneStep[];
+  /** The step at work, or the next one; none once the run is over. */
+  current?: Step;
+  /** Whether the target's `factory:setup` ran. */
+  setupRan?: boolean;
+  /** The retro tickets the run filed so far. */
+  retroTickets: number;
+  /** The other subjects whose runs this run starts as it ends: a hand-off to a task there. */
+  starts: SubjectRef[];
+  end?: RunEnd;
 };
 
-/**
- * How far before its first read a run counts as started. GitHub can answer a read without a
- * comment saved a moment before it, so input from just before the read isn't counted as handled.
- * Runs start at least ten seconds after the input that starts them, so that stays handled.
- */
-const READ_MARGIN_MS = 5000;
-
-export async function readState(stateFile: string): Promise<State | undefined> {
-  return existsSync(stateFile) ? (JSON.parse(await readFile(stateFile, "utf8")) as State) : undefined;
+export async function readState(stateFile: string): Promise<RunState | undefined> {
+  return existsSync(stateFile) ? (JSON.parse(await readFile(stateFile, "utf8")) as RunState) : undefined;
 }
 
-export async function writeState(stateFile: string, state: State): Promise<void> {
+export async function writeState(stateFile: string, state: RunState): Promise<void> {
   await writeFile(stateFile, JSON.stringify(state));
 }
 
-/** Starts a run on `view`, the subject as `tracker` read it first. */
-export async function begin(
+/** What the base works with: the router's clients, and where the run's state goes. */
+export type BaseContext = RouterContext & { stateFile: string };
+
+/** A checklist step's subject, in the run's repo. */
+const subjectOf = (run: Run, step: ChecklistStep): SubjectRef => ({ repo: run.subject.repo, key: step.key });
+
+/** How the checklist names a step: by its task, and its subject when that isn't the run's. */
+const nameFor =
+  (run: Run) =>
+  (step: ChecklistStep): string =>
+    isTask(step.task) ? stepName({ task: step.task, subject: subjectOf(run, step) }, run.subject) : step.task;
+
+/** The working comment's body for the run's state, with `line` on top. */
+export const workingNow = (run: Run, state: RunState, line: string): string =>
+  workingBody(line, String(run.runId), {
+    task: state.current?.task ?? state.checklist.steps.at(-1)?.task ?? "",
+    checklist: state.checklist,
+    name: nameFor(run),
+  });
+
+/** Rewrites the run's working comment; a comment that's gone stays gone. */
+export async function showWorking(ctx: BaseContext, run: Run, state: RunState, line: string): Promise<void> {
+  if (state.workingComment === undefined) return;
+  const tracker = ctx.trackers.of(run.subject);
+  try {
+    await tracker.updateComment(run.subject, state.workingComment, workingNow(run, state, line));
+  } catch (error) {
+    console.error("Updating the working comment failed:", error);
+  }
+}
+
+/**
+ * Starts a run on `event`: the routing step, then, when it picked a first step, the workspace
+ * (`prepare`, which returns the run's branch), the working comment with its checklist, and
+ * agent:working. A run the factory started itself carries on from its earlier try's working
+ * comment. Writes the run's state, with `startedAt` as when the run began, and returns the router's
+ * line; with no first step it writes none, and the run does nothing more.
+ */
+export async function beginRun(
   run: Run,
-  tracker: TicketTracker,
-  view: SubjectView,
-  stateFile: string,
-  factory: FactoryRepo,
-  branch: string,
-): Promise<void> {
-  const state: State = {
+  event: Event,
+  ctx: BaseContext,
+  prepare: (step: Step, view: SubjectView) => Promise<string>,
+  startedAt = Date.now(),
+): Promise<string> {
+  const routed = await route(event, ctx);
+  const { step } = routed;
+  if (!step) return routed.line;
+  const tracker = ctx.trackers.of(run.subject);
+  const view = await tracker.read(run.subject);
+  const stepView =
+    step.subject.key === run.subject.key ? view : await ctx.trackers.of(step.subject).read(step.subject);
+  const branch = await prepare(step, stepView);
+
+  const earlier = routed.resumes?.checklist;
+  const before = earlier ? earlier.steps.slice(0, earlier.done) : [];
+  const state: RunState = {
     kind: view.kind,
     branch,
-    startedAt: new Date(Date.parse(view.readAt) - READ_MARGIN_MS).toISOString(),
-    seen: view.snapshot,
-    changes: changesSince(handledBefore(view), view.snapshot),
+    startedAt,
+    checklist: { steps: [...before, { task: step.task, key: step.subject.key }], done: before.length },
+    done: before.flatMap((s) => (isTask(s.task) ? [{ task: s.task, subject: subjectOf(run, s) }] : [])),
+    current: step,
+    retroTickets: 0,
+    starts: [],
   };
-  if (showsConversation(run.task))
-    state.conversation = renderConversation(view.conversation, view.kind, run.subject.key);
-  // The router posted the working comment as it started the run, and the subject as first read
-  // shows it. A run started by hand posts its own, and so does a re-run by hand whose first
-  // attempt's end deleted the one it was handed; without one the run still works.
-  const handed = workingComments(view).find((c) => sameRef(refOf(c), run.workingComment));
-  state.workingCommentId = handed?.commentId;
-  if (handed?.thread !== undefined) state.workingCommentThread = handed.thread;
-  if (state.workingCommentId === undefined) {
-    try {
-      state.workingCommentId = await tracker.comment(
-        run.subject,
-        workingBody(workingText(run.task), ownerName({ id: run.runId }), { task: run.task }),
-      );
-    } catch (error) {
-      console.error("The working comment failed:", error);
-    }
+  // One run at a time works on a subject, so every working comment there but the one this run
+  // carries on from is left over from a run that ended without its end step.
+  const comments = commentsOn(tracker, ctx.gh, run.subject);
+  for (const left of workingComments(view)) {
+    if (left.commentId === routed.resumes?.commentId) continue;
+    await comments.delete(left.commentId, left.thread).catch((error: unknown) => {
+      console.error("Deleting a leftover working comment failed:", error);
+    });
   }
-  await writeState(stateFile, state);
+  const body = workingNow(run, state, workingText(step.task));
+  try {
+    const resumed =
+      routed.resumes && (await tracker.updateComment(run.subject, routed.resumes.commentId, body));
+    state.workingComment = resumed ? routed.resumes?.commentId : await tracker.comment(run.subject, body);
+  } catch (error) {
+    console.error("The working comment failed:", error);
+  }
+  await tracker.addLabel(run.subject, WORKING);
+  // A ticket a person started with a task label stays the factory's once that label comes off.
+  if (view.kind === "ticket" && !view.labels.includes("agent")) await tracker.addLabel(run.subject, "agent");
+  await writeState(ctx.stateFile, state);
+  return routed.line;
 }
 
-/** The cleanup's reply, for a run that failed or stopped, or ended without one of its own. */
-function fallbackReply(run: Run, result: Result | undefined): string {
-  if (result === "success") return `I've finished ${workOf(run.task)}.`;
-  const tries = run.try > 1 ? ` after ${String(run.try)} tries` : "";
-  return `I couldn't finish ${workOf(run.task)}${tries}. ${tryAgainOf(run.task)}`;
+/**
+ * How far before its first read a task counts as started. GitHub can answer a read without a
+ * comment saved a moment before it, so input from just before the read isn't counted as handled.
+ */
+export const READ_MARGIN_MS = 5000;
+
+/** The tag that ends each of a task's replies. */
+export const taskTag = (run: Run, task: string, startedAt: string, mark: Mark | null): string =>
+  replyTag({ run: runName(run), startedAt, mark, task, tries: run.try });
+
+/** Starts `step`: its task label on its subject, the others off, and the checklist shows it at work. */
+export async function beginTask(ctx: BaseContext, run: Run, state: RunState, step: Step): Promise<void> {
+  const tracker = ctx.trackers.of(step.subject);
+  const label = labelOf(step.task);
+  const view = await tracker.read(step.subject);
+  for (const other of TASK_LABELS) {
+    if (other !== label && view.labels.includes(other)) await tracker.removeLabel(step.subject, other);
+  }
+  if (!view.labels.includes(label)) await tracker.addLabel(step.subject, label);
+  await showWorking(ctx, run, state, workingText(step.task));
 }
 
-/** How long the end waits before each new try of routing that failed: about 30 s in all. */
-export const ROUTE_RETRY_DELAYS_MS = [5_000, 10_000, 15_000];
-
-export type EndOptions = {
-  /** The git host: the push, the PR, a review thread's comments. */
+/** Where the run's PR delivery goes: the git host, and how to push from the checkout. */
+export type Delivery = {
   gh: GitHub;
-  /** The target repo's ticket trackers: the subject's comments and labels are in its own. */
   trackers: Trackers;
-  factory: FactoryRepo;
-  /** Where the run's end routes its own input-pending and retry, in process, as the receiver does. */
-  router: RouterContext;
-  /** Where the subject's lock is, which the end takes for its working comment and its routing. */
-  redis: Redis;
-  /** How long to wait before each new try of routing that failed; ROUTE_RETRY_DELAYS_MS by default. */
-  routeRetryDelaysMs?: number[];
-  appLogin: string;
-  stateFile: string;
-  /** How run.ts ended; undefined when the job stopped before it finished. */
-  result: Result | undefined;
-  /** The agent's checkout, and how to push from it with the App's full token. */
   workspace: Omit<Push, "subject" | "branch">;
-  /**
-   * The run's factory tool server's journal of writes (lib/tools/), and the file it writes when it
-   * refused a write for a secret: the run has failed then.
-   */
-  tools: { journal: string; failed: string };
 };
 
 /**
- * The run's PR as its ticket's tracker shows it: `#9` on GitHub, which links it there; on Jira,
- * where `#9` is plain text, a link to the PR.
+ * The PR as its ticket's tracker shows it: `#9` on GitHub, which links it there; on Jira, where
+ * `#9` is plain text, a link to the PR.
  */
-function prReference(run: Run, options: EndOptions, number: number): string {
-  if (trackerConfigOf(run.subject).kind !== "jira") return `#${String(number)}`;
-  const path = `${repoPath(run.subject.repo)}#${String(number)}`;
-  return `[${path}](${options.workspace.serverUrl}/${repoPath(run.subject.repo)}/pull/${String(number)})`;
+function prReference(subject: SubjectRef, serverUrl: string, number: number): string {
+  if (trackerConfigOf(subject).kind !== "jira") return `#${String(number)}`;
+  const path = `${repoPath(subject.repo)}#${String(number)}`;
+  return `[${path}](${serverUrl}/${repoPath(subject.repo)}/pull/${String(number)})`;
 }
 
 /**
- * Delivers a successful run's work, which the agent committed but can't push: pushes the run's
- * branch when it has new commits, then, for a task with a PR, opens the PR it staged with `open_pr` or
- * edits the open one's body, and with the task's reply says which.
+ * Delivers a task's work, which the agent committed but can't push: pushes the run's branch when
+ * it has new commits, then, for a task with a PR, opens the PR it staged with `open_pr` or edits
+ * the open one's body, and with the task's reply says which. Returns whether it pushed, and the PR.
  */
-async function deliver(
-  run: Run,
-  state: State,
-  options: EndOptions,
+export async function deliver(
+  step: Step,
+  state: RunState,
+  delivery: Delivery,
+  tag: string,
   file: { title: string; body: string } | undefined,
-): Promise<void> {
-  const { gh } = options;
-  const { repo } = run.subject;
-  const pushed = await pushBranch({ ...options.workspace, subject: run.subject, branch: state.branch });
-  const pr = prOf(run.task);
-  if (!pushed || !pr) return;
+): Promise<{ pushed: boolean; pr?: SubjectRef }> {
+  const { gh } = delivery;
+  const { repo } = step.subject;
+  const pushed = await pushBranch({ ...delivery.workspace, subject: step.subject, branch: state.branch });
+  const pr = prOf(step.task);
+  if (!pushed || !pr) return { pushed };
   const open = (await gh.pullsFrom(repo, state.branch)).find((p) => p.open);
   let reply: string;
+  let number: number;
+  const serverUrl = delivery.workspace.serverUrl;
   if (open) {
-    if (file) await gh.editPullBody({ repo, number: open.number }, file.body);
-    reply = `I updated ${prReference(run, options, open.number)}.`;
+    number = open.number;
+    if (file) await gh.editPullBody({ repo, number }, file.body);
+    reply = `I updated ${prReference(step.subject, serverUrl, number)}.`;
   } else {
-    if (!file) throw new Error(`${run.task} pushed ${state.branch}, but left no PR for it.`);
-    const head = state.branch;
+    if (!file) throw new Error(`${step.task} pushed ${state.branch}, but left no PR for it.`);
     // A ticket's PR names it as its tracker links them: a Jira ticket's key starts the title.
-    const pull = state.kind === "ticket" ? namingTicket(file, run.subject) : file;
-    const number = await gh.openPull(repo, { ...pull, head, base: await gh.defaultBranch(repo) });
-    for (const label of ["agent", "agent:review"]) await gh.addLabel({ repo, number }, label);
-    reply = `I opened ${prReference(run, options, number)}.`;
+    const pull = state.kind === "ticket" ? namingTicket(file, step.subject) : file;
+    number = await gh.openPull(repo, { ...pull, head: state.branch, base: await gh.defaultBranch(repo) });
+    await gh.addLabel({ repo, number }, "agent");
+    reply = `I opened ${prReference(step.subject, serverUrl, number)}.`;
   }
-  if (pr.reply) {
-    await options.trackers
-      .of(run.subject)
-      .comment(run.subject, `${reply}\n\n${runTag(run, state, replyMark(run.task))}`);
-  }
+  if (pr.reply) await delivery.trackers.of(step.subject).comment(step.subject, `${reply}\n\n${tag}`);
+  return { pushed, pr: { repo, key: String(number) } };
 }
 
+/** The fallback reply of a task that ended without its own: it finished, or it couldn't. */
+export function fallbackReply(task: string, result: Result, tries: number): string {
+  if (result === "success") return `I've finished ${workOf(task)}.`;
+  const after = tries > 1 ? ` after ${String(tries)} tries` : "";
+  return `I couldn't finish ${workOf(task)}${after}. ${tryAgainOf(task)}`;
+}
+
+/** A task is over: its label comes off its subject, and the checklist ticks it. */
+export async function endTask(ctx: BaseContext, run: Run, state: RunState, step: Step): Promise<void> {
+  await ctx.trackers.of(step.subject).removeLabel(step.subject, labelOf(step.task));
+  state.checklist.done = state.checklist.steps.length;
+}
+
+/** What the run's end needs beside the base: how to start a run, on its host. */
+export type Host = {
+  /** Starts a run of the factory on `subject`, as try `tryNumber`: a resume, as the router reads it. */
+  startRun: (subject: SubjectRef, tryNumber: number) => Promise<void>;
+};
+
 /**
- * Wraps up a run, after a success, a failure or a cancellation. Each part runs even when an
- * earlier one fails; the errors are returned, so the caller can fail the step.
+ * Ends the run, after a success, a limit, a failure or a cancellation; each part runs even when an
+ * earlier one fails, and the errors are returned, so the caller can fail the step.
+ *
+ * - Done: the working comment goes, the labels come off, and the other subjects a task handed off
+ *   to get their runs.
+ * - A limit: the working comment stays as the note of where the run stopped, the subject gets
+ *   `needs-human`, and the labels come off.
+ * - A failure that isn't the last try: the working comment and the labels stay for the next try,
+ *   which this end starts, and which carries on from the checklist's first step not done.
+ * - The last try's failure, a cancellation, or a retry that can't be started: the working comment
+ *   becomes the fallback reply, which leaves the input unanswered; after a failure, `needs-human`.
  */
-export async function end(run: Run, options: EndOptions): Promise<unknown[]> {
-  const { gh, trackers } = options;
-  const tracker = trackers.of(run.subject);
-  const ticket = run.subject;
-  let { result } = options;
+export async function endRun(ctx: BaseContext, run: Run, host: Host): Promise<unknown[]> {
   const errors: unknown[] = [];
-  /** Runs one part of the wrap-up; on an error, records it and returns `fallback`. */
-  const attempt = async <T>(work: () => Promise<T>, fallback?: T): Promise<T | undefined> => {
+  const attempt = async <T>(work: () => Promise<T>): Promise<T | undefined> => {
     try {
       return await work();
     } catch (error) {
       errors.push(error);
-      return fallback;
+      return undefined;
     }
   };
-
-  // Without state, begin() never got as far as the labels. A working comment it posted is left to
-  // the next run's sweep below.
-  const state = await readState(options.stateFile);
+  const state = await readState(ctx.stateFile);
+  // Without state, the routing step started nothing.
   if (!state) return errors;
-  const refused = existsSync(options.tools.failed)
-    ? (await readFile(options.tools.failed, "utf8")).trim()
-    : undefined;
-  if (refused) {
-    console.error(`The run failed: ${refused}`);
-    result = "failed";
+  const tracker = ctx.trackers.of(run.subject);
+  const end: RunEnd = state.end ?? {
+    kind: "failed",
+    result: "failed",
+    why: "the run stopped without its end",
+  };
+  const step = state.current ?? state.done.at(-1);
+  const comments = commentsOn(tracker, ctx.gh, run.subject);
+
+  const labelsOff = async () => {
+    await attempt(() => tracker.removeLabel(run.subject, WORKING));
+    if (step)
+      await attempt(() => ctx.trackers.of(step.subject).removeLabel(step.subject, labelOf(step.task)));
+  };
+
+  if (end.kind === "done") {
+    if (state.workingComment !== undefined) await attempt(() => comments.delete(state.workingComment ?? 0));
+    await labelsOff();
+    // Input on a ticket's PR since its run's last task boundary waited for agent:working to come
+    // off (lib/router.ts): the PR gets a run of its own for it. Input on the run's own subject that
+    // no task answered came while it worked, and a later try or run may have taken the place of the
+    // run that came for it: the subject gets a new run for it.
+    const pr =
+      state.kind === "ticket" ? await attempt(() => unansweredPr(ctx, run, state.branch)) : undefined;
+    const own = await attempt(() => unanswered(ctx, run.subject));
+    for (const subject of [pr, own ? run.subject : undefined]) {
+      if (subject && !state.starts.some((s) => s.key === subject.key)) state.starts.push(subject);
+    }
+    for (const subject of state.starts) {
+      const started = await attempt(async () => {
+        await host.startRun(subject, 1);
+        return true;
+      });
+      if (started) console.log(`Started a run on ${describeSubject(subject)}.`);
+    }
+    return errors;
   }
-  // A run that signalled completion without the reply its task must write hasn't done its work:
-  // it fails, and tries again, so the cleanup's "I've finished …" never hides it. Then the push,
-  // and the PR, so the reply that names the PR is the run's own.
-  const wroteReply = await attempt(() =>
-    Promise.resolve(readJournal(options.tools.journal).some((done) => done.tool === "reply")),
-  );
-  if (result === "success" && mustReply(run.task) && !wroteReply) {
-    errors.push(new Error(`${run.task} wrote no reply, which its prompt asks for.`));
-    result = "failed";
+
+  if (end.kind === "limit") {
+    const note = `I've stopped here: ${end.why}. Reply to carry on.`;
+    const body = `${note}\n\n${checklistOf(run, state)}\n\n${PAUSE_TAG}`;
+    const kept =
+      state.workingComment !== undefined &&
+      (await attempt(() => tracker.updateComment(run.subject, state.workingComment ?? 0, body)));
+    if (!kept) await attempt(() => tracker.comment(run.subject, body));
+    await attempt(() => tracker.addLabel(run.subject, NEEDS_HUMAN));
+    await labelsOff();
+    return errors;
   }
-  if (result === "success") {
-    const delivered = await attempt(async () => {
-      await deliver(run, state, options, stagedPr(options.tools.journal));
+
+  // A failure: the next try carries on from the checklist, unless this was the last, or the job was cancelled by hand.
+  if (end.why) console.error(`The run failed: ${end.why}`);
+  if (end.result !== "cancelled" && run.try < MAX_TRIES) {
+    const retried = await attempt(async () => {
+      await showWorking(ctx, run, state, "Something went wrong: I'm trying again…");
+      await host.startRun(run.subject, run.try + 1);
       return true;
-    }, false);
-    if (!delivered) result = "failed";
-  }
-  const self = { id: run.runId, attempt: run.attempt };
-  const name = runName(run);
-  /** The router's event for this subject, as every source sends it. */
-  const event = (fields: Record<string, unknown>) => ({
-    repo: repoPath(run.subject.repo),
-    number: run.subject.key,
-    kind: state.kind,
-    action: null,
-    actor: options.appLogin,
-    label: null,
-    comment_id: null,
-    review_id: null,
-    ...fields,
-  });
-
-  /** The runs at work, as the router sees them when there is a `view` of the subject. */
-  const readRuns = (view?: SubjectView): Promise<RunAtWork[]> =>
-    view ? runsAtWork(options.factory, run.subject, view) : activeRuns(options.factory, run.subject);
-  const { workingCommentId, workingCommentThread } = state;
-  const ownRef =
-    workingCommentId === undefined
-      ? undefined
-      : { id: workingCommentId, review: workingCommentThread !== undefined };
-
-  /** Deletes a working comment: one in a review thread is the git host's. */
-  const deleteWorking = (id: number, thread: number | undefined) =>
-    commentsOn(tracker, gh, ticket).delete(id, thread);
-
-  /**
-   * Under the subject's lock, so the router can't hand a working comment to a new run between the
-   * read and the deletion. A lock that stays taken, the end does without.
-   */
-  const locked = <T>(work: () => Promise<T>): Promise<T> =>
-    underLock(options.redis, run.subject, work).catch((error: unknown) => {
-      if (!(error instanceof LockTimeout)) throw error;
-      console.error(`${String(error)}: the end goes on without the lock.`);
-      return work();
     });
-
-  /**
-   * Reads the subject and its runs, and deletes the working comments that are over: the run's
-   * own, unless `decide` says it hands it over (`keeps`), and those whose owner run has ended.
-   * A work run's end takes agent:working off here too, unless `decide` says its retry takes over
-   * (`keepsWorking`), or another work run is at work on the subject, or Actions can't say: the
-   * router takes off a label no work run is behind. Returns what it read, and what `decide`
-   * decided from it.
-   */
-  const readAndClearWorkingComments = async <T extends { keeps: boolean; keepsWorking: boolean }>(
-    decide: (view?: SubjectView, active?: RunAtWork[]) => Promise<T>,
-  ) => {
-    const view = await attempt(() => tracker.read(ticket));
-    const active = await attempt(() => readRuns(view));
-    const decided = await decide(view, active);
-    const { keeps } = decided;
-    const otherWork = active?.some((other) => !isSelf(other, run) && !TASKS[other.task].interruptible);
-    if (!run.interruptible && !decided.keepsWorking && otherWork === false) {
-      await attempt(() => tracker.removeLabel(ticket, WORKING));
+    if (retried) {
+      console.log(`Started try ${String(run.try + 1)} on ${describeSubject(run.subject)}.`);
+      return errors;
     }
-    const comments = view ? workingComments(view) : [];
-    // The run deletes its own while it owns it, also unclaimed; without the subject it deletes it
-    // all the same: a gap beats a comment left behind.
-    const own = comments.find((c) => sameRef(refOf(c), ownRef));
-    const owned = !view || (own !== undefined && (isOwnedBy(own.run, run.runId) || own.run === UNCLAIMED));
-    if (workingCommentId !== undefined && owned && !keeps) {
-      await attempt(() => deleteWorking(workingCommentId, workingCommentThread));
-    }
-    if (view && active) {
-      for (const leftover of comments) {
-        if (!sameRef(refOf(leftover), ownRef) && isOver(leftover, view, active)) {
-          await attempt(() => deleteWorking(leftover.commentId, leftover.thread));
-        }
-      }
-    }
-    return { ...decided, view, active };
-  };
-
-  /**
-   * Whether a working comment other than the run's own is over: its owner run has ended, or is
-   * this run in an earlier attempt, re-run by hand. One no run has claimed is over once it is no
-   * longer young and no run at work was handed it.
-   */
-  const isOver = (comment: WorkingComment, view: SubjectView, active: RunAtWork[]): boolean => {
-    const owner = ownerRunId(comment.run);
-    if (owner === undefined) {
-      return (
-        !isYoungUnclaimed(comment, view.readAt) &&
-        !active.some((other) => sameRef(other.workingComment, refOf(comment)))
-      );
-    }
-    return owner === run.runId || !named(active).some((other) => other.id === owner);
-  };
-
-  // A later run in the same group that is still at work replaces this one: it handles the same
-  // input, and it replies. A run in the other group works beside this one. Without the runs, the
-  // run still replies: better twice than never. A run that new input stopped, a newer run
-  // replaced, or one that tries again has handed its working comment over.
-  const { view, replaced, restarted, replied, retries, nextTry } = await locked(() =>
-    readAndClearWorkingComments(async (view, active) => {
-      // A run in the group that is still starting is later than this one.
-      const replaced = (active ?? []).some(
-        (other) =>
-          groupOf(other.task) === groupOf(run.task) &&
-          !isSelf(other, run) &&
-          (isStarting(other) || (isLater(other, self) && !(view && hasRunReplied(view, other)))),
-      );
-      // New input restarted the run, before or during the agent: the next run handles it all,
-      // and replies. Input never restarts a task that doesn't take it, such as review.
-      const restarted =
-        takesInput(run.task) &&
-        result !== "success" &&
-        result !== "failed" &&
-        result !== "timeout" &&
-        view !== undefined &&
-        hasNewInput(state.seen, view.snapshot);
-      // A run whose agent replied has said its piece, also when it failed after: that reply
-      // stands, with no fallback from the cleanup and no retry, and it handled the input.
-      const replied = view !== undefined && hasReplied(view, name);
-      // A run that failed or ran out of time before its agent replied tries again while the chain
-      // guard allows: each try counts as a run. It posts nothing, and its next try takes over its
-      // working comment. Input that came in meanwhile starts the count of tries afresh, as a
-      // human was there. A task that looks back on a closed PR, or one the guard doesn't count,
-      // tries by its own count: needs-human and the chain count never hold it back.
-      const others = named(active ?? []).filter((other) => !isSelf(other, run));
-      const chainAllows = async (subject: SubjectView) =>
-        afterCloseOf(run.task)
-          ? run.try < CHAIN_LIMIT
-          : !subject.labels.includes(NEEDS_HUMAN) &&
-            ((await attempt(() => chainRuns(gh, run.subject, subject, options.appLogin, others))) ??
-              CHAIN_LIMIT) +
-              run.try <
-              CHAIN_LIMIT;
-      const retries =
-        !replaced &&
-        !replied &&
-        view !== undefined &&
-        isTask(run.task) &&
-        (result === "failed" || result === "timeout") &&
-        (await chainAllows(view));
-      const nextTry = view && hasNewInput(state.seen, view.snapshot) ? 1 : run.try + 1;
-      const keeps = replaced || restarted || retries;
-      return { keeps, keepsWorking: retries, replaced, restarted, replied, retries, nextTry };
-    }),
+  }
+  const task = step?.task ?? "this";
+  const tag = taskTag(run, task, new Date(state.startedAt - READ_MARGIN_MS).toISOString(), "failed");
+  const body = `${fallbackReply(task, end.result === "success" ? "failed" : end.result, run.try)}\n\n${tag}`;
+  if (state.workingComment !== undefined) await attempt(() => comments.delete(state.workingComment ?? 0));
+  await attempt(() =>
+    (step ? ctx.trackers.of(step.subject) : tracker).comment(step?.subject ?? run.subject, body),
   );
-
-  /** The cleanup's reply, when the run has none: the run is over. */
-  const wrapUp = async () => {
-    // Without the subject, only a run that failed or stopped is sure to need the cleanup's reply.
-    // That reply marks the run as failed, so its input stays unhandled for the next run.
-    const failed = result !== "success";
-    if (!replied && (failed || view)) {
-      const tag = runTag(run, state, failed ? "failed" : replyMark(run.task));
-      await attempt(() => tracker.comment(ticket, `${fallbackReply(run, result)}\n\n${tag}`));
-    }
-  };
-  // A run that new input stopped, or a newer run replaced, posts nothing: the next run replies.
-  if (!replaced && !restarted && !retries) await wrapUp();
-
-  // Pending input goes on from the end of the run it waits for; a run that tries again leaves it
-  // to its next try. Read last: until the run has replied, the router still counts it as running
-  // and adds the label.
-  const sends = !run.interruptible;
-  /**
-   * Whether routing the event started a run, or undefined when it failed after its tries, which
-   * is recorded. Its line goes in the job's log.
-   */
-  const send = (fields: Record<string, unknown>) =>
-    attempt(async () => {
-      const delays = options.routeRetryDelaysMs ?? ROUTE_RETRY_DELAYS_MS;
-      const { line, started } = await routeEvent(
-        parseEvent(JSON.stringify(event(fields))),
-        options.router,
-        options.redis,
-        delays,
-      );
-      console.log(line);
-      return started;
-    });
-  // Removing the label is the claim, so two runs that end at once rarely both send the event; when
-  // they do, the second comment response replaces the first in its concurrency group. A route
-  // that still fails after its tries puts the label back and fails the step: the input waits for
-  // the next run's end to send it on.
-  const forwardPending = async () => {
-    if (!sends || !(await attempt(() => tracker.removeLabel(ticket, INPUT_PENDING)))) return;
-    if ((await send({ event: "input-pending" })) === undefined) {
-      await attempt(() => tracker.addLabel(ticket, INPUT_PENDING));
-    }
-  };
-
-  // The retry goes last, so the next try's start can't cancel this cleanup before it's done. One
-  // that starts no run ends the run as its last try would: no working comment, the fallback,
-  // input sent on.
-  if (!retries) {
-    await forwardPending();
-  } else if (!(await send({ event: "retry", task: run.task, try: nextTry }))) {
-    // Read again under the lock: the comment, and agent:working, are still the run's to take off
-    // only if no new run took them over meanwhile.
-    await locked(() =>
-      readAndClearWorkingComments(() => Promise.resolve({ keeps: false, keepsWorking: false })),
-    );
-    await wrapUp();
-    await forwardPending();
-  }
-
+  if (end.result !== "cancelled") await attempt(() => tracker.addLabel(run.subject, NEEDS_HUMAN));
+  await labelsOff();
   return errors;
 }
 
-/** The tag that ends each of a run's replies. */
-export const runTag = (run: Run, state: State, mark: Mark | null): string =>
-  replyTag({ run: runName(run), startedAt: state.startedAt, mark, task: run.task, tries: run.try });
-
 /**
- * Whether `other` is this run: by its ID, or, while Actions hasn't named it to the router, by the
- * working comment the router handed it, which it hasn't claimed yet.
+ * The open PR from a ticket run's branch, when it has human input no reply has handled: input on
+ * that PR waits for the ticket's run, which reads it at each task boundary.
  */
-const isSelf = (other: RunAtWork, run: Run): boolean =>
-  isStarting(other) ? sameRef(other.workingComment, run.workingComment) : other.id === run.runId;
+export async function unansweredPr(
+  ctx: RouterContext,
+  run: Run,
+  branch: string,
+): Promise<SubjectRef | undefined> {
+  const { repo } = run.subject;
+  const open = (await ctx.gh.pullsFrom(repo, branch)).find((p) => p.open);
+  if (!open) return undefined;
+  const pr = { repo, key: String(open.number) };
+  const view = await ctx.trackers.of(pr).read(pr);
+  return changesSince(handledBefore(view), view.snapshot).length ? pr : undefined;
+}
+
+/** Whether an open subject has human input no reply has handled. */
+async function unanswered(ctx: RouterContext, subject: SubjectRef): Promise<boolean> {
+  const view = await ctx.trackers.of(subject).read(subject);
+  return view.open && changesSince(handledBefore(view), view.snapshot).length > 0;
+}
+
+/** The run's checklist as Markdown, nothing at work: for the note of where it stopped. */
+function checklistOf(run: Run, state: RunState): string {
+  const name = nameFor(run);
+  return state.checklist.steps
+    .map((step, i) => `- [${i < state.checklist.done ? "x" : " "}] ${name(step)}`)
+    .join("\n");
+}

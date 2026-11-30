@@ -1,8 +1,6 @@
-// What a task collects for its agent before the agent starts, beside the workspace. Begin runs a
-// task's preparation after the working comment; run.ts passes the prompt arguments it keeps in the
-// run's state on to the prompt. The agent gets no secret from it. Apart from lib/tasks.ts, as the
-// router and the webhook receiver have no use for it.
-import { readState, writeState, type Run } from "./base.ts";
+// What a task collects for its agent before the agent starts, beside the workspace: the runner
+// runs a task's preparation as the task begins, and passes its prompt arguments on to the prompt.
+// The agent gets no secret from it. Apart from lib/tasks.ts, as the router has no use for it.
 import { issueRef, type FactoryRepo, type GitHub } from "./github.ts";
 import { prepareRetro } from "./retro-inputs.ts";
 import type { SubjectRef } from "./subject.ts";
@@ -16,7 +14,10 @@ export type PrepareContext = {
   gh: GitHub;
   /** The target repo's ticket trackers. */
   trackers: Trackers;
-  factory: FactoryRepo;
+  /** Where the factory's runs are, and their logs. */
+  runs: FactoryRepo;
+  /** The factory's own repo, owner/name: a retro files the factory's tickets there. */
+  own: string;
   subject: SubjectRef;
   /** The subject as Begin read it first. */
   view: SubjectView;
@@ -55,15 +56,8 @@ const PREPARATIONS: Partial<Record<TaskName, Preparation>> = {
   review: prepareReview,
 };
 
-/** Runs the task's preparation, if it has one, once begin() has written the run's state. */
-export async function prepareRun(
-  run: Run,
-  context: Omit<PrepareContext, "subject">,
-  stateFile: string,
-): Promise<void> {
-  const preparation = isTask(run.task) ? PREPARATIONS[run.task] : undefined;
-  const state = await readState(stateFile);
-  if (!preparation || !state) return;
-  const { promptArgs } = await preparation({ ...context, subject: run.subject });
-  await writeState(stateFile, { ...state, promptArgs });
+/** The prompt arguments of the task's own preparation, when it has one. */
+export async function prepareTask(task: string, context: PrepareContext): Promise<Record<string, string>> {
+  const preparation = isTask(task) ? PREPARATIONS[task] : undefined;
+  return preparation ? (await preparation(context)).promptArgs : {};
 }

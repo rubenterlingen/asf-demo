@@ -1,4 +1,4 @@
-// The routing table: which task an event starts. The first route that matches wins.
+// The routing table: which task a run on an event starts with. The first route that matches wins.
 import type { Kind } from "./subject.ts";
 import type { TaskName } from "./tasks.ts";
 import { RETRO } from "./labels.ts";
@@ -50,7 +50,7 @@ export const ROUTES: Route[] = [
     task: "plan",
   },
   // On a PR, the event picks the task: a PR that opens, gets `agent` or `agent:review`, or gets a
-  // push, by a human or the App, gets a review.
+  // push gets a review.
   { when: { event: "pull_request", action: "opened", kind: "pr" }, task: "review" },
   { when: { event: "pull_request", action: "labeled", label: "agent:review", kind: "pr" }, task: "review" },
   {
@@ -58,9 +58,6 @@ export const ROUTES: Route[] = [
     task: "review",
   },
   { when: { event: "pull_request", action: "synchronize", kind: "pr" }, task: "review" },
-  // Input that waited for a run's end goes where input goes.
-  { when: { event: "input-pending", kind: "ticket" }, task: "plan" },
-  { when: { event: "input-pending", kind: "pr" }, task: "comment-response" },
   // Human input on a ticket goes to plan, which carries on the grilling; on a PR, to a comment response.
   { when: { input: true, kind: "ticket" }, task: "plan" },
   { when: { input: true, kind: "pr" }, task: "comment-response" },

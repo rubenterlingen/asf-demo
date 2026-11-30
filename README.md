@@ -3,24 +3,27 @@
 A demo of the factory: agents that pick up a repository's tickets, open PRs and answer comments,
 while humans approve plans and merge.
 
-It runs on GitHub Actions for `rubenterlingen/portfolio`. The long-term goal is an App:
-install it on a repository and the factory runs there.
+It runs on the customer's own GitHub Actions, with no hosting: asf-demo is the central factory
+repo, with the reusable workflow `factory.yml`, and each team repo calls it with a few lines (see
+[Team repos](#team-repos)). `rubenterlingen/portfolio` is the first team repo.
 
 ## The GitHub App
 
-The App's repository permissions, on the target repo and on asf-demo:
+The App's repository permissions, on the team repos and on asf-demo:
 
-- Contents: write: a run's end pushes the run's branch.
+- Contents: write: the runner pushes the run's branch.
 - Issues: write: comments, working comments and labels on tickets and PRs.
 - Pull requests: write: opens PRs, and posts the review task's reviews.
 - Metadata: read: who may direct the factory, and who last pushed to a PR's branch.
 - Checks: read and Commit statuses: read, on the target repo: the CI results a retro reads.
+- Actions: write: a run starts its own next try, or another subject's run, with
+  `workflow_dispatch`, and the Jira receiver starts runs in asf-demo.
 
-Begin and end work with the App's full token. A run's agent gets a git credential that only reads
+Begin, the runner and the end work with the App's full token. A run's agent gets a git credential that only reads
 the target repo (Contents: read), so it can't push, and no other token: no `GH_TOKEN`.
 
 The agent's only route out is the run's factory tools (`lib/tools/`): an MCP server named `factory`
-over stdio that Begin sets up, which Claude Code gets with `--mcp-config` and Copilot CLI with
+over stdio that the runner sets up for each task, which Claude Code gets with `--mcp-config` and Copilot CLI with
 `--additional-mcp-config`, with Copilot's own built-in servers off (`--disable-builtin-mcps`). The
 target repo's own MCP servers still load; one it names `factory` loses to the factory's own. The server gets a token
 of its own, with Issues and Pull requests write, the CI results read and Contents read (GraphQL
@@ -39,35 +42,32 @@ sandbox (#74): on Actions the agent runs as the same user, so it can read the se
 in `/proc`, as it can the server's GitHub token. The Jira service account is no admin, and every
 write through the tools is scanned for secrets.
 
-Beside the tools' reads, Begin puts what the agent needs of the ticket tracker in the prompt (the
-conversation, the tickets a reviewed PR closes) or in the retro's inputs. A run of a task whose
-prompt asks for a reply (plan, comment response, retro: `mustReply` in
-`lib/tasks.ts`) that signals completion without one has failed, and it tries again: the end uploads the
-run's journal of writes, and the retry's prompt lists what its earlier tries already did, by run
-tag. A review's reply is its review, through
-`submit_review`. Why:
+Beside the tools' reads, the runner puts what the agent needs of the ticket tracker in each
+task's prompt (the conversation, the tickets a reviewed PR closes) or in the retro's inputs. A task
+whose prompt asks for a reply (plan, comment response, retro: `mustReply` in `lib/tasks.ts`) that
+signals completion without one has failed, and the run tries again. A review's reply is its
+review, through `submit_review`. Why:
 [`docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md`](docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md).
 
-The agent commits; the run's end pushes the run's branch alone, when it has new commits, after a
-run that succeeded. Implement and a retro stage the PR's title and body with `open_pr`; the end
-opens the PR with `agent` and `agent:review`, or puts the body on the open one; for implement, it then replies "I opened #N." or "I updated #N." (on a Jira ticket, a
-link to the PR). Implement's `open_pr` takes its code review's result (`mustReview` in
-`lib/tasks.ts`): a PR without it is refused, so the run fails, and the result goes in the run's
-log. Why:
+The agent commits; after each task that succeeded, the runner pushes the run's branch alone, when
+it has new commits. Implement and a retro stage the PR's title and body with `open_pr`; the runner
+opens the PR with `agent`, or puts the body on the open one; for implement, it then replies "I
+opened #N." or "I updated #N." (on a Jira ticket, a link to the PR), and the run reviews the PR
+next. Implement's `open_pr` takes its code review's result (`mustReview` in `lib/tasks.ts`): a PR
+without it is refused, so the task fails, and the result goes in the run's log. Why:
 [`docs/adr/0001-the-agent-gets-a-narrow-token.md`](docs/adr/0001-the-agent-gets-a-narrow-token.md).
 
 In asf-demo, Issues: write also files the retro tickets: a retro's tool server files them with a
 token for that alone, which no other task's server gets. A target run reads none of asf-demo's
-tickets; another agent or a person combines and prunes them. Actions: write, on asf-demo only, lets the webhook receiver start the task runs with
-`workflow_dispatch`, cancel a comment response a work task replaces, and read which runs are at
-work.
+tickets; another agent or a person combines and prunes them. Actions: write, on each repo the
+factory runs in, lets a run start its own next try, or another subject's run after a hand-off,
+with `workflow_dispatch`, and the Jira receiver start a run in asf-demo.
 
-It subscribes to the Issues, Issue comment, Pull request, Pull request review and Pull
-request review comment events; Pull request's `closed` starts the retros. A PR from a fork
-gets no retro: its words are untrusted, and the factory never ran on it. The labels it uses
-(`agent`, `agent:plan`, `agent:implement`, `agent:review`, `agent:retro`,
-`agent:input-pending`, `agent:working`, `needs-human`, `planned`) must exist in the target
-repo: `gh pr create --label` fails on a missing one. A retro's `file_retro_ticket` makes `retro` where
+The App needs no webhook: each team repo's workflow passes its events on (see [Team
+repos](#team-repos)). A PR from a fork gets no retro: its words are untrusted, and the factory
+never ran on it. The labels it uses (`agent`, `agent:plan`, `agent:implement`, `agent:review`,
+`agent:comment-response`, `agent:retro`, `agent:working`, `needs-human`, `planned`) are made on
+first use. A retro's `file_retro_ticket` makes `retro` where
 it is missing, in the target repo and in asf-demo. A person or a check puts `throwaway` on a PR, or on
 a ticket it closes, that is no real work: that PR gets no retro when it closes, whatever went
 wrong on it, and the router logs "Ignored: … is a throwaway".
@@ -77,8 +77,9 @@ there, one for the factory in asf-demo. It opens one retro PR that closes the ta
 it could make itself. `agent` that the App adds starts no plan, so a retro ticket waits for a
 person's comment or task label.
 
-A retro reads the Sandcastle logs of the runs on a PR from asf-demo's Actions artifacts, with
-the workflow's own token, so it needs no App permission for them.
+A retro reads the Sandcastle logs of the runs on a PR from the Actions artifacts of the repo the
+runs ran in, with the workflow's own token (`actions: read`), so it needs no App permission for
+them.
 
 Each line of a run's log starts with its time. The tool server adds a line for each tool call,
 with its arguments (each string cut to 80 characters, every secret masked), what came of it and
@@ -101,54 +102,87 @@ so a setup from before keeps working.
 The runner enables corepack, so a target repo whose `package.json` names its `packageManager`
 (pnpm, yarn) has it on PATH. A target repo sets itself up for the agent with a `factory:setup` script
 in its `package.json`, such as
-`"factory:setup": "pnpm install && pnpm exec playwright install --with-deps chromium"`: Begin runs it
-in the target checkout before the agent, with that package manager (`pnpm run factory:setup`; npm
+`"factory:setup": "pnpm install && pnpm exec playwright install --with-deps chromium"`: the runner runs it
+in the target checkout once per run, before the first task that may change code, with that package manager (`pnpm run factory:setup`; npm
 without one), and skips it when there is none. A target repo with an `asf:setup` script from before the rename
-renames it to `factory:setup`: Begin runs no other. It runs only for the tasks that may change code and
+renames it to `factory:setup`: the runner runs no other. It runs only for the tasks that may change code and
 run the repo's checks: implement, comment response and retro (`setup` in `lib/tasks.ts`). Plan and
 review skip it, as a setup can take minutes. It runs with the job's environment
-without the factory's secrets (`lib/setup.ts`): no App key or token, no Jira or Redis credentials, no
+without the factory's secrets (`lib/setup.ts`): no App key or token, no Jira credentials, no
 Actions file that sets a later step's environment. Its output goes in the job's log and the run log; a setup that
 fails fails the run before the agent starts. Without one, the agent installs what it needs itself.
 
-## Routing
+## One run per subject
 
-The webhook receiver (`web/`, on Vercel) answers GitHub or Jira at once, then routes the event in
-process: it posts the working comment and starts the task's run. A run's end routes its own
-pending input and retry the same way, from the job. Events for one ticket or PR are routed one
-at a time, under a lock in Upstash Redis; an event that finds the lock taken for a minute is
-logged and dropped. Each routing decision is one line in Vercel's logs, or in the job's log.
+A run does one or more tasks on one ticket or PR, one after the other in one job
+(`.github/workflows/factory.yml`):
 
-The factory has five tasks: plan, implement, review, comment response and retro. The event picks
-the task (`lib/routes.ts`):
+1. **The routing step** (`lib/router.ts`) picks the run's first task from the event, or ends the
+   run (`lib/routes.ts`):
+   - On a ticket, `agent` or `agent:plan` starts plan, and so does a person's input: plan reads
+     the whole conversation and carries the grilling on. `agent:implement` starts implement.
+   - On a PR, opening it, a push, `agent` or `agent:review` starts a review; a person's comment,
+     review or thread reply starts a comment response, which works on PRs only. A person's PR
+     without `agent` gets nothing, unless their input mentions the App as `@<its slug>`.
+   - A PR that closes gets a retro when something went wrong on it, as its own run.
+   - Input an earlier run already answered starts nothing; a run on an event without a route
+     still answers input left unanswered.
+2. **The runner** (`lib/runner.ts`) does each task as a fresh CLI call with its own prompt and its
+   own factory tool server. After each task (`lib/runs.ts`): a `hand_off` goes on in the run;
+   implement's or a retro's PR, and a fix a comment response pushed, get a review; a ticket's run
+   hands input left on its PR to a comment response there before it ends. A reply without a
+   hand-off ends the run. A hand-off to another subject, as from a PR's comment response to plan
+   on its ticket, puts that task's label there, and the run's end starts that subject's run.
+3. **Limits**: each task runs once in a run, but for one review-fix round (a second review after a
+   pushed fix); each task keeps its agent limit (`minutes` in `lib/tasks.ts`); and no task starts
+   after the run's first 60 minutes. On a limit the run stops at the next task boundary, its
+   working comment notes where, and the subject gets `needs-human` until a person writes.
+4. **The end** (`runner/bin/end.ts`, `lib/base.ts`) takes the working comment and `agent:working`
+   off. A run that failed starts its next try, up to 3, which carries on from the first task of
+   the checklist that isn't done; after the third, the working comment gives way to "I couldn't
+   finish …" and `needs-human`.
 
-- On a ticket, `agent` or `agent:plan` starts plan, and so does a person's input: plan reads the
-  whole conversation and carries the grilling on. `agent:implement` starts implement.
-- On a PR, opening it, a push, `agent` or `agent:review` starts a review; a person's comment,
-  review or thread reply starts a comment response, which works on PRs only. A person's PR without
-  `agent` gets nothing, unless their input mentions the App as `@<its slug>`.
-- A PR that closes gets a retro when something went wrong on it.
+People see one working comment per run, with a checklist of its tasks, rewritten at each task's
+start and end; `agent:working` while the run works; and the task label of the task at work. The
+factory keeps no state of its own between runs: the task labels, the working comment's checklist,
+`agent/<key>` and its PR, and the tags on its replies say where a subject stands.
 
-A work task (implement or a retro) isn't interruptible: input waits for its run with
-`agent:input-pending`. The router finds the runs at work from the runs list and from the working
-comments, whose tags name their run and task: it asks Actions about a comment's run by ID, because
-GitHub lists a run it has just created only after a while, and a young comment no run has claimed
-yet counts as its task starting. `agent:working` shows people a work task is at work: the router
-puts it on, under the lock and before the run starts, and the run's end takes it off, unless its
-retry or another work run is at work there. The router takes off a label no work run is behind,
-with a line in the log.
+One run at a time works on a subject: the run's job has a concurrency group per subject, with
+`cancel-in-progress: false`, so a run waits for the one at work, and a newer waiting run takes an
+older one's place; the routing step runs before that group, so an event the factory ignores never
+waits. Runs on a ticket and on its PR can overlap, so a PR run on `agent/<key>` whose ticket has
+`agent:working` posts nothing, and marks the input that started it with 👀; the ticket's run reads
+its PR at each task boundary, and its end starts the PR's run for input that came after.
 
-To set it up:
+## Team repos
 
-1. Add Upstash Redis to the Vercel project from the Vercel Marketplace. It sets
-   `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
-2. Beside them, the Vercel project needs `GITHUB_WEBHOOK_SECRET`, `FACTORY_APP_CLIENT_ID`,
-   `FACTORY_APP_PRIVATE_KEY` and `FACTORY_REPO` (`rubenterlingen/asf-demo`), and `FACTORY_REF` for the
-   branch the runs start from when it isn't `main`. The route may run for 300 s
-   (`web/vercel.json`), which needs Fluid compute.
-3. In asf-demo's Actions secrets, add the same two, `KV_REST_API_URL` and
-   `KV_REST_API_TOKEN`, for the runs' end step.
-4. Give the App Actions: write on asf-demo.
+A team repo calls the central workflow on its events, as asf-demo does in
+`.github/workflows/factory-events.yml`:
+
+```yaml
+on:
+  issues: { types: [opened, edited, labeled] }
+  issue_comment: { types: [created, edited] }
+  pull_request: { types: [opened, edited, labeled, synchronize, closed] }
+  pull_request_review: { types: [submitted, edited] }
+  pull_request_review_comment: { types: [created, edited] }
+  workflow_dispatch:
+    inputs: { repo: { required: true }, number: { required: true }, try: { default: "1" } }
+permissions: { actions: read, contents: read }
+jobs:
+  factory:
+    if: github.event_name == 'workflow_dispatch' || github.event.sender.type != 'Bot'
+    uses: rubenterlingen/asf-demo/.github/workflows/factory.yml@main
+    with: { repo: "${{ inputs.repo }}", number: "${{ inputs.number }}", try: "${{ inputs.try }}" }
+    secrets: inherit
+```
+
+The `if:` keeps the App's own events out, but for the runs the factory starts itself through
+`workflow_dispatch`, which share the subject's concurrency group in the team repo. The factory
+works as the platform team's App, with installation tokens; the App, its variables and secrets
+(`FACTORY_APP_CLIENT_ID`, `FACTORY_APP_PRIVATE_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`) live in the
+team repo or its organization, and the App is installed on the team repo and on asf-demo, in one
+owner. `factory.yml` checks asf-demo out at its `factory-ref` input, `main` by default.
 
 ## Jira
 
@@ -161,7 +195,7 @@ PRs stay on GitHub: a PR names its GitHub ticket with `Closes #42` in its body, 
 with the key at its title's start, `POR-1 Add a page`, as Jira's GitHub integration links them.
 Implement's end puts the key there; review and retro read every ticket a PR names.
 
-On Jira the factory sets the same labels, and never a ticket's status. Begin shows the agent Jira's
+On Jira the factory sets the same labels, and never a ticket's status. The runner shows the agent Jira's
 rich text as Markdown, a mention as `@Display Name`, and the tool server posts the agent's Markdown
 as Jira's (`lib/adf.ts`). A comment's hidden tag is a comment property, `factory`, which people don't see. A
 person directs the factory on a Jira ticket when they wrote on it (its body, a comment, a label
@@ -178,11 +212,13 @@ reads who the service account is.
 
 To set it up:
 
-1. In the Vercel project: `JIRA_API_TOKEN`, `JIRA_EMAIL` (the service account's) and
-   `JIRA_WEBHOOK_SECRET`.
-2. In asf-demo's Actions: the secret `JIRA_API_TOKEN` and the variable `JIRA_EMAIL`, for Begin and
-   the end step, and the run's tool server, whose environment the agent can read until the
-   sandbox (#74).
+1. In the Vercel project: `FACTORY_APP_CLIENT_ID`, `FACTORY_APP_PRIVATE_KEY`, `FACTORY_REPO`
+   (`rubenterlingen/asf-demo`), `FACTORY_REF` when the runs start from another branch than
+   `main`, `JIRA_API_TOKEN`, `JIRA_EMAIL` (the service account's) and `JIRA_WEBHOOK_SECRET`. The
+   receiver starts a run of `factory.yml` in asf-demo per event, with the event as its input; an
+   event of the service account's own starts nothing.
+2. In asf-demo's Actions: the secret `JIRA_API_TOKEN` and the variable `JIRA_EMAIL`, for the run,
+   and its tool server, whose environment the agent can read until the sandbox (#74).
 3. One admin webhook in Jira (System → WebHooks) to the receiver's `/api/jira`, with JQL
    `project = POR`, the events Issue created, Issue updated, Comment created and Comment updated,
    and the secret: the receiver checks its `X-Hub-Signature` (`sha256=<HMAC-SHA256 of the body>`).
@@ -195,12 +231,11 @@ factory on asf-demo, as a person would. It runs weekly, Mondays at 05:13 UTC, an
 `workflow_dispatch`. Each pass opens one throwaway ticket labelled `live-test` and plays four
 scenarios on it, one after the other:
 
-1. A conversation: a vague ticket and `agent` get plan's questions; the test account says go,
-   `agent:implement` follows, implement replies with the PR line alone, and the review posts on
-   the PR.
-2. Input that waits: two comments while implement works wait with `agent:input-pending` and the
-   working comment's "Then I'll read your new comment.", and one plan answers both after
-   implement's reply, none beside it.
+1. A conversation: a vague ticket and `agent` get plan's questions; the test account says go, and
+   the same run goes on: `agent:implement` follows, implement replies with the PR line alone, and
+   the review posts on the PR.
+2. Input that waits: two comments while implement works wait for that run, and one plan answers
+   both once it is over, none beside it.
 3. A thread: a reply to one of the review's inline comments gets its answer in that thread, and
    that run replies nowhere else on the PR. A review without inline comments skips this one.
 4. A retro: the PR closes unmerged, the retro replies on it, and its retro tickets carry `agent`
@@ -209,7 +244,7 @@ scenarios on it, one after the other:
 It is also the factory's smoke test: a pass proves the whole path works with real GitHub, from
 a person's label to the replies. It checks the shape, never the words: which task replied, how often and where, the labels and when
 they changed, no duplicate answers, no working comment left at the end, each working comment
-within 10 s of the event that started its run, and each reply within its task's limit (3 to 5
+within 90 s of the event that started its run, and each reply within its task's limit (3 to 5
 minutes), by GitHub's clock. A failed check fails the run. The job's summary lists each check with
 its time and result, and the conversation's shape: who did what, where, and when.
 

@@ -139,6 +139,11 @@ export class FakeJira {
     return comment;
   }
 
+  /** `actor` edits the ticket's description, as the changelog shows it. */
+  editDescription(key: string, actor: string): JiraHistory {
+    return this.change(this.issue(key), actor, [{ field: "description", fromString: null, toString: null }]);
+  }
+
   /** `actor` adds or removes labels, as the changelog shows it. */
   setLabels(key: string, actor: string, labels: string[]): JiraHistory {
     const issue = this.issue(key);
@@ -156,12 +161,12 @@ export class FakeJira {
       .map((c) => adfToMarkdown(c.body));
   }
 
-  /** The factory's working comments on a ticket, as `<run> <text>`. */
+  /** The factory's working comments on a ticket, as `<run> <line>`, without their checklist. */
   working(key: string): string[] {
     return this.issue(key).comments.flatMap((c) => {
       const ending = readTag(this.tagOf(c) ?? "");
       return c.author === SERVICE_ID && ending.kind === "working"
-        ? [`${ending.run} ${adfToMarkdown(c.body)}`]
+        ? [`${ending.run} ${adfToMarkdown(c.body).split("\n\n")[0] ?? ""}`]
         : [];
     });
   }

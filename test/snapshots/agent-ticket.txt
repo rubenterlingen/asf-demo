@@ -3,16 +3,15 @@
 Ticket #7
 Labels: agent
 
-asf-demo[bot]:
-  Thinking…
-
 ## while plan works
 
 Ticket #7
-Labels: agent
+Labels: agent, agent:working
 
 asf-demo[bot]:
   Thinking…
+
+  - [ ] **Plan**
 
 ## when the runs are over
 
