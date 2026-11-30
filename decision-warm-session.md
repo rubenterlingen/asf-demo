@@ -18,3 +18,6 @@ Vercel first; sandbox seam (getOrCreate, run, extend, stop, readBundle) so ACA d
 
 ## 2026-11-27: build now (Q150–Q156, yes)
 No spike (reverted on the branch, 8645f1e). Slice 1 = smoke on the sandbox route. OIDC in the function, so no Vercel token; Ruben adds COPILOT_GITHUB_TOKEN to the receiver's Vercel env once slice 1 is done. The pass: router-signed per run, a capability not a secret (Vercel: firewall header; Azure: session env). asf = one plain HTTP handler (Vercel Function now, Azure Function/Container App later). Journal and run log → Upstash Redis. No git tools: fetch via brokered read-only credential; push only at hand-back from the function; a `push` tool later when a task needs CI mid-run. Orchestrator later: start_worker / hand_back with narrower passes. All in #80's body.
+
+## 2026-11-30
+Parked (Q160, 2026-11-27). #117 closed unmerged; the work is on branch archive/sandbox-route (8b37843). #80 and #116 are titled [Parked].

@@ -23,3 +23,10 @@ Token use, agreed with Ruben on 2026-11-23 (supersedes the above where they diff
 - Learned on 2026-11-23: don't comment from Ruben's account on a ticket or PR with the `agent` label unless a factory run is wanted: the comment starts a comment response. Put decisions in the ticket body or the PR instead.
 - Setup steps for Ruben (Jira, secrets): written out in chat after the PR merges, not a /wizard (Ruben, 2026-11-23).
 - Implementation happens in this session (Opus subagents), not through ASF's own implement runs (Ruben, 2026-11-24).
+
+## Updates (2026-11-30, supersede the above where they differ)
+- Since 2026-11-26 (Ruben): builders follow /implement in full, including its code-review step (run in the builder's own context, both axes), and /writing-for-agents; I re-run the suite, typecheck and the web build before pushing.
+- Merges: I merge a PR only after CI is green and Ruben's explicit OK for that PR; I watch it with subscribe_pr_activity plus one 50-min safety check-in, not polling.
+- portfolio: issues can be filed from here (portfolio#113, 2026-11-28); code pushes still only to asf-demo's dev branch.
+- GitHub access (2026-11-30): the built-in GitHub MCP tools are retired; `gh api` REST only (no GraphQL, no `gh pr`/`gh issue`). Review threads, auto-merge and draft state are under `repos/{o}/{r}/pulls/{n}/ccr/`.
+- The dev branch is deleted on merge; restart it from origin/main. A closed-unmerged PR's commits are undone with a revert commit, never a force push.

@@ -1,4 +1,4 @@
-# ASF chief-of-staff wiki
+# Factory (ASF) chief-of-staff wiki
 
 Memory of the chief-of-staff session for ASF (`rubenterlingen/asf-demo`). Every claim is dated; claims about code cite a commit. Newer claims supersede older ones; old ones stay, marked superseded.
 
@@ -9,7 +9,7 @@ Memory of the chief-of-staff session for ASF (`rubenterlingen/asf-demo`). Every 
 - [working-agreements](working-agreements.md): how this session runs work, schedules and retros.
 - [preferences](preferences.md): how Ruben likes to work with agents.
 - [open-threads](open-threads.md): what's in flight or waiting.
-- [open-threads-archive](open-threads-archive.md): the dated log up to 2026-11-23.
+- [open-threads-archive](open-threads-archive.md): the dated log up to 2026-11-26.
 
 ## Subsystems
 - [subsystem-run-base](subsystem-run-base.md): begin, run, end; replies and the working comment.
@@ -18,8 +18,6 @@ Memory of the chief-of-staff session for ASF (`rubenterlingen/asf-demo`). Every 
 - [subsystem-receiver](subsystem-receiver.md): the webhook receiver on Vercel.
 
 ## Measurements
-- [decision-kit-pivot](decision-kit-pivot.md): the kit on the customer CI, one run per subject, Jira via workflow_dispatch, rename to factory (2026-11-27).
-- [decision-warm-session](decision-warm-session.md): a warm session per subject, all on Vercel (#80, 2026-11-26).
 - [timings](timings.md): where the time goes from a comment to the working comment and the reply.
 
 ## Specs
@@ -27,6 +25,9 @@ Memory of the chief-of-staff session for ASF (`rubenterlingen/asf-demo`). Every 
 - [spec-pr-review](spec-pr-review.md): review task (#6) and triage on PRs.
 
 ## Decisions
+- [decision-kit-pivot](decision-kit-pivot.md): the kit on the customer CI, platform mode first, one run per subject, Jira via workflow_dispatch, rename to factory (2026-11-27). Current direction.
+- [decision-warm-session](decision-warm-session.md): a warm session per subject, all on Vercel (#80, 2026-11-26). Parked.
+- [decision-tool-set](decision-tool-set.md): the tool set (#79, now the factory tools) design and security rules (2026-11-24).
 - [decision-labels-and-handoff](decision-labels-and-handoff.md): `agent`, `agent:plan`, `agent:implement`, hand-off by label.
 - [decision-agree-box](decision-agree-box.md): answering a round with one click.
 - [decision-pr-comment-kinds](decision-pr-comment-kinds.md): answer, small change, implement or plan.
@@ -45,7 +46,8 @@ Memory of the chief-of-staff session for ASF (`rubenterlingen/asf-demo`). Every 
 
 ## Retros
 - [retro-2026-11-20-skills-install](retro-2026-11-20-skills-install.md): the skills install subagent.
+
+## Research
 - [research-orchestrator-hosting](research-orchestrator-hosting.md): host and sandbox options for #80 (2026-11-24).
 - [research-test-audit-2026-11-24](research-test-audit-2026-11-24.md): test/ audit for cuts (~610 lines now, ~3.2k goes with router/outbox).
 - [research-foundry](research-foundry-2026-11-27.md): what Microsoft Foundry offers ASF (models, BYOK, Entra auth, Agent Service, evals), 2026-11-27.
-- [decision-tool-set](decision-tool-set.md): ASF tool set (#79) design and security rules; orchestrator open questions (2026-11-24).

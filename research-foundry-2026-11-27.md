@@ -127,3 +127,6 @@ Claude Code
 - https://learn.microsoft.com/en-us/azure/foundry/how-to/model-deployment-policy
 - https://learn.microsoft.com/en-us/azure/ai-gateway/overview
 - https://learn.microsoft.com/en-us/azure/developer/github/connect-from-azure-openid-connect
+
+## 2026-11-30
+Foundry is skipped for now (Ruben, 2026-11-27); Q167–Q170 not decided.

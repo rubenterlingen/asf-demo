@@ -35,3 +35,8 @@ Live: a tool acts when called, the outbox and End's posting go (simplicity rule)
 - One PR, task by task in commits, live test per task.
 - Folded in: #105 (comment response runs the repo's checks before committing; #107 closed as its duplicate), #106 (comment response updates the ticket via write_plan after a human's answer).
 - #111 waits until after #80 (supersedes Q53).
+
+## 2026-11-30
+- Built: #115 (merged 2026-11-26). Renamed to the **factory tools**, MCP server `factory` (#121). Token gained Contents: read (#120).
+- The orchestrator section above is superseded: hosted direction parked (see [decision-warm-session](decision-warm-session.md)), then the kit pivot ([decision-kit-pivot](decision-kit-pivot.md)).
+- Planned in #119: no journal artifact (Q179), the runner owns run state (Q199), the scope holds allowed repos (Q198), the agent runs as its own OS user (Q200).

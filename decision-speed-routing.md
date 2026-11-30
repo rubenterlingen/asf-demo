@@ -10,3 +10,6 @@ Grilled with Ruben on 2026-11-22; plan in asf-demo#39, measuring the agent in #4
 - 👀 dropped everywhere; waiting input becomes a line in the working comment.
 - Interruption logic unchanged, under the lock.
 - Also 2026-11-22: `ready-for-human` gets its own label (PR #38, a12ccd4); `needs-human` only the chain guard's.
+
+## 2026-11-30
+Superseded by [decision-kit-pivot](decision-kit-pivot.md) once #119 ships: no receiver, no Redis.

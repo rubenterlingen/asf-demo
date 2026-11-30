@@ -8,3 +8,6 @@ For asf-demo #80, #74. List prices, checked 2026-11-24 by an Opus research agent
 - Ranked: 1. Fly host + Fly Postgres, Vercel Sandbox workers; 2. Fly/Railway host, E2B; 3. all Cloudflare.
 
 Sources: vercel.com/docs/sandbox (pricing, concepts/firewall), e2b.dev/pricing, docs.e2b.dev, daytona.io/pricing, modal.com/pricing, developers.cloudflare.com/sandbox, docs.fly.io/about/pricing, railway.com/pricing, render.com/docs/free, hetzner.com/cloud, docs.aws.amazon.com/apprunner (availability change), code.claude.com/docs/en/agent-sdk (sessions, session-storage, hosting, typescript).
+
+## 2026-11-30
+Context only: the hosted orchestrator is parked (see [decision-kit-pivot](decision-kit-pivot.md)).

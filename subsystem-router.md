@@ -14,3 +14,6 @@ As of `asf-demo@c3d1e1c` (2026-11-20): `.github/workflows/dispatch.yml` → `run
 - Runs at work = the runs list + claimed working comments (by id) + young unclaimed ones (#51). The router sets `agent:working` before a work task starts and clears it when stale.
 - `needs-human` comes only from the chain guard (#38); smoke is exempt from the guard. An `agent` label added by the App starts no triage.
 - No 👀 any more: the working comment is the acknowledgement.
+
+## 2026-11-30
+Planned changes in #119: the routing step runs inside the workflow; one `concurrency` group per subject replaces the Redis lock (Q181); in-run limits (one review-fix round, no repeated phase, 60-min cap) replace the chain guard (Q180, Q184). Not built yet.
