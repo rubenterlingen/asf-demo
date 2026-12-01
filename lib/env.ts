@@ -157,6 +157,15 @@ const agentDir = (): string => set("FACTORY_AGENT_DIR") ?? join(required("RUNNER
 /** The agent's own user, if it has one (FACTORY_AGENT_USER), and its view of the factory's files. */
 export const agentUser = () => agentUserFrom(process.env, FACTORY_ROOT);
 
+/** The own user of a plan beside a working task (FACTORY_PLAN_USER), if it has one, and its view of the factory's files. */
+export const planUser = () => agentUserFrom(process.env, FACTORY_ROOT, "FACTORY_PLAN_USER");
+
+/**
+ * The folder of a plan beside a working task (FACTORY_PLAN_DIR): its copies and its home, which the
+ * agent's user can't reach, nor it the agent's folder (runner/bin/agent-user.sh). In RUNNER_TEMP when unset.
+ */
+const planDir = (): string => set("FACTORY_PLAN_DIR") ?? join(required("RUNNER_TEMP"), "factory-plan");
+
 /**
  * The agent's home folder: one of its own in the agent's folder when it runs as its own OS user
  * (FACTORY_AGENT_USER), the runner's otherwise.
@@ -199,6 +208,8 @@ export function stepFiles() {
     /** The runner's own clone of the target repo, which the agent can't reach (lib/workspace.ts). */
     repo: join(temp, "factory-repo"),
     agent,
+    /** The folder of a plan beside a working task (planDir). */
+    plan: planDir(),
     checkout: join(agent, "target"),
     logFile: join(agent, "run.log"),
     /** The agent's MCP config: the run's factory tool server's URL and bearer (lib/tools/config.ts). */

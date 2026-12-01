@@ -5,16 +5,23 @@
 import { stopAgentUser } from "../../lib/agent-user.ts";
 import { logArtifact, uploadLog } from "../../lib/artifacts.ts";
 import { endRun, runName } from "../../lib/base.ts";
-import { actionsHost, agentUser as agentUserOf, connectFromEnv, readRun, stepFiles } from "../../lib/env.ts";
+import {
+  actionsHost,
+  agentUser as agentUserOf,
+  connectFromEnv,
+  planUser,
+  readRun,
+  stepFiles,
+} from "../../lib/env.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
 
 const run = readRun();
 const { stateFile, logFile } = stepFiles();
 const errors: unknown[] = [];
 
-// Whatever the agent's own user still runs, after a cancelled job too, ends before the run does.
-const agentUser = agentUserOf();
-if (agentUser) await stopAgentUser(agentUser).catch((error: unknown) => errors.push(error));
+// Whatever the agents' own users still run, after a cancelled job too, ends before the run does.
+for (const user of [agentUserOf(), planUser()])
+  if (user) await stopAgentUser(user).catch((error: unknown) => errors.push(error));
 
 try {
   if (!(await uploadLog(logFile, logArtifact(runName(run))))) console.log("No log to upload.");

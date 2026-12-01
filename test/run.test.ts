@@ -144,7 +144,7 @@ test("a reply without a hand-off ends the run, and the working comment's checkli
   assert.deepEqual(world.gh.replies(7), ["Starting.", "It's in place already."]);
 });
 
-test("a ticket's run hands input left on its PR to a comment response there before it ends", async () => {
+test("a ticket's run hands input left on its PR to plan there before it ends", async () => {
   world.branch("agent/7");
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const pr = world.gh.addSubject(8, "pr", "agent/7");

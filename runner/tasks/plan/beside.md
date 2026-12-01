@@ -8,7 +8,7 @@ The conversation on {{KIND}} {{SUBJECT}}, as it is now, comes next. The `<conver
 
 {{CONVERSATION}}
 
-You talk to the {{KIND}} through the `factory` tools alone. Your writes are `reply`, `write_plan` and `direct_run`. Your checkout is a throwaway copy of the working task's: read it to answer, and leave every change you want made to implement, through `direct_run`.
+You talk to the {{KIND}} through the `factory` tools alone. Your writes are `reply`, `write_plan` and `direct_run`. Your checkout is a throwaway copy of the code as the working task started from it, without the work it has done since: read it to answer, and leave every change you want made to implement, through `direct_run`.
 
 Each fact about the repo that a reply states rests on files you opened: open them before you state it. A claim you didn't check carries a short phrase on that claim, such as "(I haven't checked this in the files)".
 

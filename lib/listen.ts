@@ -3,7 +3,8 @@
 // steps (Q287): every 5 s for 5 minutes, then 10 s for 5, then 30 s, with a clock that starts again
 // at the run's start, at each input heard, and at each reply the factory posts. A Jira subject,
 // which takes no conditional reads, every 30 s; and every subject at 30 s while GitHub's rate limit
-// runs low, or not at all while it says to wait (Q289). Only
+// runs low, or after it said to wait, until a probe shows it recovered; not at all while it says to
+// wait (Q289). Only
 // the entries of people who may direct the factory count: the snapshot holds nothing else (not
 // the factory's own comments, nor the edits to its working comment, nor reactions or labels).
 // Each new entry gets 👀 once, through its tracker, and goes to `hear`, which hands it to a plan
@@ -205,6 +206,8 @@ export class Listener {
           const wait = error instanceof GitHubError ? error.retryAfterMs : undefined;
           if (wait !== undefined) {
             this.heldUntil = Date.now() + wait;
+            // Slow after the wait too, until a probe shows the limit recovered.
+            this.low = true;
             console.log(
               `GitHub's rate limit: polling waits ${String(Math.ceil(wait / 1000))} s, as it said.`,
             );

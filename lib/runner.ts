@@ -2,13 +2,17 @@
 // own prompt, against the run's one factory tool server, which the runner starts as itself and
 // hands each task's scope, carrying what the run as a whole knows (lib/tools/server.ts). The same
 // task again right after itself resumes its agent's session (Q229). After each task, the run goes on with the next (lib/runs.ts nextStep) or ends; new human
-// input at a task boundary starts plan (Q277). While implement or review works, the runner listens
+// input at a task boundary starts plan (Q277), before the step that would come next, which follows
+// the plan unless the plan hands off. While implement or review works, the runner listens
 // (lib/listen.ts), and new input starts a plan beside it (Q272, Q274), one at a time, which answers
-// and directs the run: carry on, redirect implement, or stop. A stopped task's work goes to the
-// run's `-wip` branch (Q219). After a normal end, a stop, or a limit's needs-human, the run listens
-// on for a while, and new input there wakes it for its next task (Q222). The agent runs as
-// its own OS user where the job has one (lib/agent-user.ts). Host-agnostic: the entry point hands it
-// its clients, its files and how to mint tokens.
+// and directs the run: carry on, redirect implement, or stop. A plan beside that answers nothing,
+// as when it times out, gives its input back: the next plan beside takes it, and after a second
+// miss the boundary's plan. A stopped task's work goes to the run's `-wip` branch (Q219); on a PR
+// whose head isn't the factory's, the runner pushes nothing (Q283). After a normal end, a stop, or
+// a limit's needs-human, the run listens on for a while, and new input there wakes it for its next
+// task (Q222). The agent runs as its own OS user where the job has one, and a plan beside a
+// working task as another (lib/agent-user.ts). Host-agnostic: the entry point hands it its
+// clients, its files and how to mint tokens.
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -18,6 +22,7 @@ import {
   asAgent,
   asAgentUser,
   runAsAgent,
+  seenBy,
   shareWithAgentUser,
   stopAgentUser,
   type AgentUser,
@@ -87,6 +92,8 @@ import {
   headOf,
   setAgentToken,
   setAsideStoppedWork,
+  snapshotCheckout,
+  writeAgentHome,
   type Push,
   type SetAside,
   wipBranch,
@@ -94,8 +101,9 @@ import {
 
 /**
  * The files of a run on its runner: the runner's own, in `temp` and its clone `repo`, per task a
- * journal of its writes and a mark of a failed write; and in the agent's folder `agent` what the
- * agent works in and reads: its checkout, the MCP config and each task's inputs.
+ * journal of its writes and a mark of a failed write; in the agent's folder `agent` what the
+ * agent works in and reads: its checkout, the MCP config and each task's inputs; and in `plan`
+ * what a plan beside a working task works in and reads, which the agent can't reach.
  */
 export type RunFiles = {
   repo: string;
@@ -104,6 +112,8 @@ export type RunFiles = {
   stateFile: string;
   logFile: string;
   mcpConfig: string;
+  /** The folder of a plan beside a working task: its copies, and its home when it has its own user. */
+  plan: string;
   /** The runner's own folder, which the agent's user can't reach. */
   temp: string;
 };
@@ -148,10 +158,18 @@ export type RunnerContext = BaseContext & {
   host?: Host;
   /** The agent's own OS user; none runs the agent as the runner. */
   agentUser?: AgentUser;
+  /** The own OS user of a plan beside a working task; none runs it as the agent's, or the runner. */
+  planUser?: AgentUser;
 };
 
-/** A person's entry the run heard while a task worked, on its subject. */
-type Entry = { on: Watched; entry: ConversationEntry };
+/**
+ * A person's entry the run heard while a task worked, on its subject; and how many plans beside a
+ * task took it and answered nothing, which timed out or failed: after two, the boundary's plan takes it.
+ */
+type Entry = { on: Watched; entry: ConversationEntry; misses?: number };
+
+/** How many plans beside a task may miss an entry before it waits for the boundary's. */
+const MISSES = 2;
 
 /**
  * A plan beside the last task that redirected or stopped the run (Q272): the latest entry it
@@ -181,6 +199,8 @@ type Ears = {
   queue: Entry[];
   notes: { on: Watched; note: string }[];
   beside?: Promise<void>;
+  /** What comes after the plan that went before it for input left at a boundary. */
+  then?: Next;
 };
 
 /** How long a stopped agent gets to exit before the run goes on without it. */
@@ -298,17 +318,33 @@ async function doTasks(
           : {};
       next = nextStep(ctx.run.subject, done, outcome, { ...pr, elapsedMs });
     }
-    // What plans beside the task left for the next (carry_on), and input no plan took: the next
-    // task gets the notes; a run that would end goes on with plan for them (Q277), counted afresh.
+    // A plan that went before a step, for input left at a boundary: the step comes after it, unless
+    // the plan handed off, as its hand-off takes the step's place.
+    const deferred = ears.then;
+    delete ears.then;
+    if (deferred && "end" in next) next = deferred;
+    // What plans beside the task left for the next (carry_on): the next task gets the notes; a run
+    // that would end goes on with plan for them (Q277), counted afresh.
     const notes = ears.notes.splice(0);
-    const waiting = ears.queue.splice(0);
     const note = notes.map((n) => n.note).join("\n\n") || undefined;
-    const on = waiting[0]?.on ?? notes[0]?.on;
-    if ("end" in next && on) {
-      next = inputStep(on, elapsedMs, note);
-      if ("step" in next) state.woke = state.done.length;
-    } else if ("step" in next && note) {
-      next.step.note = [next.step.note, note].filter(Boolean).join("\n\n");
+    if ("step" in next && note) next.step.note = [next.step.note, note].filter(Boolean).join("\n\n");
+    // Input no plan took, on one subject at a time: plan starts for it before whatever comes next,
+    // which waits for it (Q277); the rest waits for the boundary after that plan.
+    const [first] = ears.queue;
+    const waiting = first ? ears.queue.filter((e) => sameSubject(e.on.ref, first.on.ref)) : [];
+    const on = waiting[0]?.on ?? ("end" in next ? notes[0]?.on : undefined);
+    if (on && "step" in next && next.step.task === "plan" && sameSubject(next.step.subject, on.ref)) {
+      // The plan that comes next is on their subject: it answers them.
+      ears.queue = ears.queue.filter((e) => !waiting.includes(e));
+    } else if (on) {
+      const plan = inputStep(on, elapsedMs, "end" in next ? note : undefined);
+      if ("step" in plan) {
+        ears.queue = ears.queue.filter((e) => !waiting.includes(e));
+        if (!("end" in next)) ears.then = next;
+        state.woke = state.done.length;
+        next = plan;
+      } else if ("end" in next) next = plan;
+      else console.log(`Input on ${subjectName(on.ref.key)} waits: ${"limit" in plan ? plan.limit : ""}`);
     }
     if ("step" in next) {
       state.current = next.step;
@@ -509,6 +545,10 @@ async function doTask(
   const factoryToken = afterCloseOf(step.task) ? await ctx.mint(ctx.own, FACTORY_TOKEN) : undefined;
   const runLogs = join(own.inputs, "logs");
   const tag = taskTag(run, step.task, startedAt, replyMark(step.task));
+  const pull = view.kind === "pr" ? await ctx.gh.pull(issueRef(step.subject)) : undefined;
+  // On a PR whose own head isn't the factory's, the runner pushes nothing, on any path (Q283); a
+  // task after the PR's close works on a branch of its own.
+  const foreign = pull !== undefined && !afterCloseOf(step.task) && !pull.headRef.startsWith("agent/");
   const toolScope = {
     task: step.task,
     run: runScope(ctx, state, index === 0 && state.done.length === 0),
@@ -519,7 +559,7 @@ async function doTask(
     replyTag: tag,
     ...(state.workingComment === undefined ? {} : { workingComment: { id: state.workingComment } }),
     branch: state.branch,
-    ...(view.kind === "pr" ? { head: (await ctx.gh.pull(issueRef(step.subject))).headOid } : {}),
+    ...(pull ? { head: pull.headOid } : {}),
     runLog: files.logFile,
     journal: own.journal,
     failFile: own.failed,
@@ -541,19 +581,28 @@ async function doTask(
   // the task is over, they wait for the boundary.
   let over = false;
   const pump = (): void => {
-    const [first] = ears.queue;
+    const open = (e: Entry) => (e.misses ?? 0) < MISSES;
+    const first = ears.queue.find(open);
     if (over || ears.beside || !first || interrupt.signal.aborted) return;
     if (!BESIDE.beside.includes(step.task)) return;
-    const taken = ears.queue.filter((e) => sameSubject(e.on.ref, first.on.ref));
+    const taken = ears.queue.filter((e) => open(e) && sameSubject(e.on.ref, first.on.ref));
     ears.queue = ears.queue.filter((e) => !taken.includes(e));
     ears.beside = (async () => {
-      const direction = await planBeside(ctx, state, step, taken, tools, ears.listener).catch(
-        (error: unknown) => {
-          console.error("The plan beside the task failed:", error);
-          return undefined;
-        },
-      );
-      await decide(ctx, state, step, ears, interrupt, taken, direction);
+      const heard = await planBeside(ctx, state, step, taken, tools, ears.listener, {
+        commit: head,
+        token,
+      }).catch((error: unknown) => {
+        console.error("The plan beside the task failed:", error);
+        return undefined;
+      });
+      // A plan that neither replied nor directed the run answered nothing: its entries go back to
+      // the queue, for the next plan beside or the boundary's.
+      if (!heard?.replied && !heard?.direction) {
+        console.error(`The plan beside ${step.task} answered nothing: its input waits for the next plan.`);
+        ears.queue.unshift(...taken.map((e) => ({ ...e, misses: (e.misses ?? 0) + 1 })));
+        return;
+      }
+      await decide(ctx, state, step, ears, interrupt, taken, heard.direction, heard.replied);
     })()
       .catch((error: unknown) => {
         console.error("Taking the plan's decision failed:", error);
@@ -626,7 +675,9 @@ async function doTask(
   };
   // The job's own cancel wins: the run doesn't go on to another task under a cancelled job.
   if (result === "cancelled" && interrupt.signal.aborted && ears.heard && !ctx.signal.aborted) {
-    const aside = await setAsideStoppedWork({ ...workspace, subject: step.subject, branch: state.branch });
+    const aside = foreign
+      ? undefined
+      : await setAsideStoppedWork({ ...workspace, subject: step.subject, branch: state.branch });
     if (aside) ears.heard.aside = aside;
     await endTask(ctx, run, state, step);
     const stopped = state.checklist.steps[state.checklist.done - 1];
@@ -638,7 +689,7 @@ async function doTask(
   }
   if (result !== "success") return { result };
   // On a PR whose branch isn't the factory's, plan only answers (Q283): nothing of its goes there.
-  if (view.kind === "pr" && !state.branch.startsWith("agent/")) {
+  if (foreign) {
     await runAsAgent(
       asTheAgent(ctx),
       "git",
@@ -655,17 +706,15 @@ async function doTask(
   if (mustReply(step.task) && !replied) {
     return { result: "failed", why: `${step.task} wrote no reply, which its prompt asks for.` };
   }
-  const delivered = await deliver(
-    step,
-    state,
-    {
-      gh: ctx.gh,
-      trackers: ctx.trackers,
-      workspace,
-    },
-    tag,
-    stagedPr(own.journal),
-  );
+  const delivered = foreign
+    ? { pushed: false }
+    : await deliver(
+        step,
+        state,
+        { gh: ctx.gh, trackers: ctx.trackers, workspace },
+        tag,
+        stagedPr(own.journal),
+      );
   const prLine = delivered.pushed && delivered.pr !== undefined && step.task === "implement";
   if (!replied && !prLine)
     await tracker.comment(step.subject, `${fallbackReply(step.task, "success", 1)}\n\n${tag}`);
@@ -814,12 +863,18 @@ async function watched(ctx: RunnerContext, state: RunState): Promise<Watched[]> 
   return list;
 }
 
+/** The home of a plan beside a working task with a user of its own: in its own folder. */
+export const planHome = (files: Pick<RunFiles, "plan">): string => join(files.plan, "home");
+
 /**
  * The plan beside `step` (Q272, Q286), on the subject of `taken`, the entries it answers: its own
- * bearer and scope, whose writes are reply, write_plan and direct_run; its own throwaway copy of
- * the checkout, made as the agent in a folder of its own in the agent's, and deleted after; at most
- * BESIDE's minutes, inside the job's. What it decided with direct_run; none when it didn't, timed
- * out or failed, which the run takes as carry_on.
+ * bearer and scope, whose writes are reply, write_plan and direct_run; as its own OS user where
+ * the job has one, with its own home, which the working agent can't reach, nor it the agent's
+ * folder; in a throwaway copy of `from.commit`, the working task's start, made from the runner's
+ * own clone, in a folder of its own, and deleted after. At most BESIDE's minutes, inside the job's,
+ * the copy among them; once they're up, its user's processes end at once. What it decided with
+ * direct_run, and whether it replied, before its time ran out or not; none when it failed before
+ * it ran.
  */
 async function planBeside(
   ctx: RunnerContext,
@@ -828,20 +883,50 @@ async function planBeside(
   taken: Entry[],
   tools: ToolHost,
   listener: Listener,
-): Promise<Direction | undefined> {
+  from: { commit: string; token: string },
+): Promise<{ direction?: Direction; replied: boolean } | undefined> {
   const { run, files } = ctx;
   const on = taken[0]?.on;
   if (!on) return undefined;
-  const dir = await mkdtemp(join(files.agent, "plan-beside-"));
+  const user = ctx.planUser;
+  const home = user ? planHome(files) : ctx.home;
+  const as = asAgent(user, home);
+  const ms = Math.min(ctx.besideMs ?? BESIDE.minutes * 60_000, Math.max(0, jobEndsAt(state) - Date.now()));
+  const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(ms)]);
+  const stop = async () => {
+    if (!user) return;
+    try {
+      await stopAgentUser(user);
+    } catch (error) {
+      console.error("Stopping the plan's processes failed:", error);
+    }
+  };
+  // Its time is up: its processes end at once.
+  const stopNow = () => void stop();
+  signal.addEventListener("abort", stopNow);
+  await mkdir(files.plan, { recursive: true });
   await mkdir(join(files.temp, "factory-tasks"), { recursive: true });
+  // Its journal and failure mark, in the runner's own folder: only the tool server writes them.
   const own = await mkdtemp(join(files.temp, "factory-tasks", "beside-"));
+  const dir = await mkdtemp(join(files.plan, "plan-beside-"));
   const journal = join(own, "factory-tools-journal.jsonl");
   const checkout = join(dir, "checkout");
   const mcpConfig = join(dir, "factory-mcp.json");
   try {
-    if (ctx.agentUser) await shareWithAgentUser(ctx.agentUser, [dir]);
-    // As the agent: the runner never reads the agent's checkout through what the agent can change.
-    await runAsAgent(asTheAgent(ctx), "cp", ["-a", `${files.checkout}/.`, checkout], dir);
+    if (user) {
+      if (!existsSync(home)) {
+        await mkdir(home, { recursive: true });
+        await writeAgentHome(home, ctx.factoryRoot, seenBy(user, ctx.factoryRoot));
+      }
+      await shareWithAgentUser(user, [home, dir]);
+    }
+    await snapshotCheckout(
+      { repo: files.repo, serverUrl: ctx.serverUrl, token: from.token },
+      from.commit,
+      as,
+      checkout,
+      signal,
+    );
     const view = await ctx.trackers.of(on.ref).read(on.ref);
     const startedAt = new Date(Date.parse(view.readAt) - READ_MARGIN_MS).toISOString();
     const toolsToken = await ctx.mint(repoPath(on.ref.repo), TOOLS_TOKEN);
@@ -867,11 +952,11 @@ async function planBeside(
       taskTools({ scope, token: toolsToken, secrets, env: ctx.env, onReply }),
       "beside",
     );
+    // In its own folder, which only its user reaches: the working agent can't read its bearer.
     await writeMcpConfig(mcpConfig, ctx.agent.agent, { url: tools.url, bearer: bearer ?? "" });
-    if (ctx.agentUser) await shareWithAgentUser(ctx.agentUser, [mcpConfig]);
-    const ms = Math.min(ctx.besideMs ?? BESIDE.minutes * 60_000, Math.max(0, jobEndsAt(state) - Date.now()));
-    const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(ms)]);
-    // An agent that doesn't stop is left behind: its bearer goes, and its task's end ends it.
+    if (user) await shareWithAgentUser(user, [mcpConfig]);
+    signal.throwIfAborted();
+    // An agent that doesn't stop is left behind: its bearer goes, and stop ends it.
     const left = new Promise<TaskOutcome>((done) => {
       signal.addEventListener("abort", () => {
         setTimeout(() => {
@@ -907,20 +992,29 @@ async function planBeside(
         checkout,
         logFile: files.logFile,
         mcpConfig,
-        home: ctx.home,
+        home,
         signal,
-        ...(runAs(ctx) ? { as: runAs(ctx) } : {}),
+        ...(user ? { as: asAgentUser(user, home) } : {}),
       }),
     ]);
-    if (outcome.result !== "success") {
+    if (outcome.result !== "success")
       console.error(`The plan beside ${step.task} ended as ${outcome.result}: the run carries on.`);
-      return undefined;
-    }
-    return directionOf(journal);
+    // What it did before its time ran out, or it failed, counts.
+    const direction = directionOf(journal);
+    return {
+      replied: readJournal(journal).some((d) => d.tool === "reply"),
+      ...(direction ? { direction } : {}),
+    };
   } finally {
     tools.serve(undefined, "beside");
-    // Nothing it wrote is kept (Q286).
+    signal.removeEventListener("abort", stopNow);
+    await stop();
+    // Nothing it wrote is kept (Q286): its copy, its user's, goes as its user; the rest as the runner.
+    await runAsAgent(as, "rm", ["-rf", checkout], dir).catch((error: unknown) => {
+      console.error("Deleting the plan's copy failed:", error);
+    });
     await rm(dir, { recursive: true, force: true });
+    await rm(own, { recursive: true, force: true });
   }
 }
 
@@ -937,6 +1031,7 @@ async function decide(
   interrupt: AbortController,
   taken: Entry[],
   direction: Direction = { directed: "carry_on" },
+  replied = false,
 ): Promise<void> {
   const last = taken.at(-1);
   if (!last) return;
@@ -944,7 +1039,9 @@ async function decide(
     direction.directed === "carry_on"
       ? direction.note
         ? `after this ${step.task}`
-        : "answered"
+        : replied
+          ? "answered"
+          : "carried on"
       : direction.directed === "stop"
         ? "stopped"
         : "redirected implement";

@@ -78,10 +78,10 @@ test("the agent runs as its own OS user: through sudo, in its own home, with its
   assert.ok(
     calls.some((c) => c.startsWith(`-n -u factory-agent -- env HOME=${home} `) && c.includes(" git -C ")),
   );
-  // After the task, before its delivery; and End's, before it ends the run.
+  // After the task, before its delivery; and End's, before it ends the run, for the plan's user too.
   assert.deepEqual(
     calls.filter((c) => c.includes("pkill")),
-    ["-n pkill -KILL -u factory-agent", "-n pkill -KILL -u factory-agent"],
+    ["-n pkill -KILL -u factory-agent", "-n pkill -KILL -u factory-agent", "-n pkill -KILL -u factory-plan"],
   );
   const shared = job.sudoLog("setfacl");
   for (const path of [job.checkout, home]) assert.ok(shared.includes(path), `${path} is shared`);
@@ -244,10 +244,11 @@ test("no git process runs as the runner with the agent's checkout as its repo th
   );
 });
 
-test("a plan beside a task copies the checkout as the agent user, works in that copy as it, and the copy goes after", async () => {
+test("a plan beside a task runs as factory-plan, in its own folder and home, from the run's start commit: nothing of the agent's, and it all goes after", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const hung = join(world.dir, "hung");
   const seen = join(world.dir, "beside-env");
+  const listed = join(world.dir, "beside-files");
   const job = world.job({
     number: 7,
     task: "implement",
@@ -257,8 +258,13 @@ test("a plan beside a task copies the checkout as the agent user, works in that 
     agentUser: true,
     claude: {
       tasks: {
-        implement: { hangAfter: hung },
-        "plan-beside": { envLog: seen, reply: "Stopping.", direct: { stop: true } },
+        implement: { leave: { file: "draft.md", content: "Half done" }, hangAfter: hung },
+        "plan-beside": {
+          envLog: seen,
+          listFiles: listed,
+          reply: "Stopping.",
+          direct: { stop: true },
+        },
       },
     },
   });
@@ -275,14 +281,83 @@ test("a plan beside a task copies the checkout as the agent user, works in that 
     cwd: string;
     names: string[];
   };
-  assert.equal(home, join(job.agentDir, "home"));
-  assert.ok(cwd.startsWith(join(job.agentDir, "plan-beside-")), cwd);
+  assert.equal(home, join(job.planDir, "home"));
+  assert.ok(cwd.startsWith(join(job.planDir, "plan-beside-")), cwd);
   assert.ok(names.includes("COPILOT_GITHUB_TOKEN"), "its login");
-  assert.equal(existsSync(cwd), false, "gone after it decided");
-  assert.match(
-    job.sudoLog("calls"),
-    /-u factory-agent -- env HOME=\S+ PATH=\S+ cp -a \S+\/target\/\. \S+plan-beside-\S+\/checkout/,
+  assert.ok(existsSync(join(home, ".copilot", "copilot-instructions.md")), "its own instructions");
+  assert.deepEqual(
+    readFileSync(listed, "utf8").split("\n").filter(Boolean),
+    ["README.md"],
+    "the start commit's files alone",
   );
+  assert.equal(existsSync(cwd), false, "its folder goes after it decided");
+  assert.deepEqual(
+    readdirSync(join(job.runner, "temp", "factory-tasks")).filter((d) => d.startsWith("beside-")),
+    [],
+    "its journal goes too",
+  );
+  const calls = job.sudoLog("calls");
+  assert.match(
+    calls,
+    /-n -u factory-plan --preserve-env=COPILOT_GITHUB_TOKEN\S* -- env HOME=\S+ PATH=\S+ copilot /,
+  );
+  assert.doesNotMatch(calls, /cp -a/, "no copy of the live checkout");
+  assert.match(calls, /-n pkill -KILL -u factory-plan/);
+  // Its folder is shared with factory-plan alone; the agent's MCP config with factory-agent alone.
+  const shared = job.sudoLog("setfacl").split("\n");
+  assert.ok(
+    shared.some((l) => l.includes("u:factory-plan:") && l.includes(join(job.planDir, "plan-beside-"))),
+  );
+  assert.ok(!shared.some((l) => l.includes("u:factory-agent:") && l.includes(job.planDir)));
+  assert.ok(!shared.some((l) => l.includes("u:factory-plan:") && l.includes(job.agentDir)));
+  // Every git in its copy, Sandcastle's own among them, ran as factory-plan.
+  const inCopy = world.gitCalls().filter(({ cwd: at }) => at.startsWith(join(job.planDir, "plan-beside-")));
+  assert.ok(inCopy.length > 0, "Sandcastle read its copy");
+  assert.deepEqual(
+    inCopy.filter((c) => c.home !== home),
+    [],
+  );
+});
+
+test("a plan beside whose time is up is killed at once with pkill -u factory-plan, while the task works on", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const paused = join(world.dir, "paused");
+  const release = join(world.dir, "release");
+  const hung = join(world.dir, "beside-hung");
+  const job = world.job({
+    number: 7,
+    task: "implement",
+    pollMs: 200,
+    besideMs: 3000,
+    agentUser: true,
+    claude: {
+      tasks: {
+        implement: { pauseUntil: { started: paused, release } },
+        "plan-beside": { hangAfter: hung, ignoreStop: true },
+        plan: { reply: "Planned." },
+      },
+    },
+  });
+
+  await job.begin();
+  const running = job.run();
+  await until(() => existsSync(paused), "implement to start");
+  const asked = world.gh.comment(7, "ruben", "Also make it red.");
+  await until(() => world.gh.reactions.some((r) => r.id === asked.id), "the entry heard");
+  // The plan beside starts now: its 3 s run from here.
+  const heardAt = Date.now();
+  const started = await until(() => existsSync(hung), "the plan beside to start").catch((e: unknown) => e);
+  const pid = Number(existsSync(hung) ? readFileSync(hung, "utf8") : "0");
+  await until(() => !alive(pid), "the plan beside to end").catch(() => undefined);
+  // At its 3 s, not 2 s later, when a stopped agent's time to exit by itself is up.
+  const killedAfter = Date.now() - heardAt;
+  writeFileSync(release, "");
+  const run = await running;
+  await job.end();
+
+  assert.equal(started, undefined, run.output);
+  assert.ok(killedAfter < 4300, `killed after ${String(killedAfter)} ms`);
+  assert.equal(run.code, 0, run.output);
 });
 
 test("a stopped agent that doesn't exit is killed with pkill -u factory-agent after the grace period", async () => {

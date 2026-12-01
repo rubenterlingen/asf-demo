@@ -3,7 +3,7 @@
 // the directory it runs in.
 import { randomUUID } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 
@@ -24,6 +24,8 @@ export type Scenario = {
   pauseUntil?: { started: string; release: string };
   /** Write this file once started, then hang until killed. */
   hangAfter?: string;
+  /** While it hangs, ignore SIGTERM and SIGINT, as an agent that doesn't stop: only SIGKILL ends it. */
+  ignoreStop?: boolean;
   /** As `hangAfter`, the first time: once the file is there, a later start goes on to its end. */
   hangOnce?: string;
   /**
@@ -36,6 +38,8 @@ export type Scenario = {
   plant?: { marker: string; sign?: boolean };
   /** Write this file and leave it uncommitted, as a stopped agent leaves its work. */
   leave?: { file: string; content: string };
+  /** Write the names of the files in its folder, but .git's, to this file, one line each. */
+  listFiles?: string;
   /** Write the names of the variables it was started with, its HOME and its folder, to this file, as JSON. */
   envLog?: string;
   /** Append the session it worked in, and the one it resumed (`-` for none), to this file, as one line. */
@@ -139,6 +143,13 @@ if (scenario.pauseUntil) {
   const { started, release } = scenario.pauseUntil;
   writeFileSync(started, String(process.pid));
   while (!existsSync(release)) await new Promise((done) => setTimeout(done, 50));
+}
+
+if (scenario.listFiles) {
+  const names = readdirSync(".", { recursive: true, encoding: "utf8" }).filter(
+    (name) => name !== ".git" && !name.startsWith(".git/"),
+  );
+  writeFileSync(scenario.listFiles, `${names.sort().join("\n")}\n`);
 }
 
 if (scenario.read) {
@@ -299,6 +310,8 @@ if (scenario.direct) {
 const hang =
   scenario.hangAfter ?? (scenario.hangOnce && !existsSync(scenario.hangOnce) ? scenario.hangOnce : undefined);
 if (hang) {
+  if (scenario.ignoreStop)
+    for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => undefined);
   writeFileSync(hang, String(process.pid));
   setInterval(() => undefined, 1000);
 } else {

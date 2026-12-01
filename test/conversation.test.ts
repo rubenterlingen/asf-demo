@@ -123,7 +123,7 @@ test("agent on a PR starts its review", async () => {
   matchSnapshot("agent-pr", talk.timeline);
 });
 
-test("fix 1 and 3: a reply to the review starts a comment response", async () => {
+test("fix 1 and 3: a reply to the review starts plan", async () => {
   const talk = pr("agent");
 
   await talk.label("ruben", "agent:review");
@@ -208,7 +208,7 @@ test("after a failed review, try again restarts it", async () => {
   matchSnapshot("review-try-again", talk.timeline);
 });
 
-test("a fix a comment response pushes gets a review in the same run: the one review-fix round", async () => {
+test("a fix plan pushes gets a review in the same run: the one review-fix round", async () => {
   const talk = pr("agent");
 
   await talk.label("ruben", "agent:review");

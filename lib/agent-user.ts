@@ -4,10 +4,12 @@
 // (lib/env.ts stepFiles), and sees the factory's files through a read-only view of them. The runner
 // shares what the agent works in with that user through ACLs, never runs git in the agent's
 // checkout (its config is the agent's), and after each task ends every process of that user, a
-// stopped agent that didn't exit among them. runner/bin/agent-user.sh sets the user up; without
-// one, as in a local run, the agent runs as the runner does. Linux only: sudo, setfacl and pkill.
+// stopped agent that didn't exit among them. A plan beside a working task runs as a second user of
+// its own (Q272), in a folder of its own, so neither agent reads the other's MCP config and its
+// bearer. runner/bin/agent-user.sh sets both users up; without them, as in a local run, the agent
+// runs as the runner does. Linux only: sudo, setfacl and pkill.
 import { execFile } from "node:child_process";
-import { accessSync, constants, statSync } from "node:fs";
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { delimiter, join } from "node:path";
@@ -22,11 +24,16 @@ const exec = promisify(execFile);
 export type AgentUser = { name: string; factory?: { from: string; to: string } };
 
 /**
- * The agent's own user, as FACTORY_AGENT_USER names it, and its view of `factoryRoot`
- * (FACTORY_AGENT_VIEW); none runs the agent as the runner.
+ * The agent's own user, as FACTORY_AGENT_USER names it, or the plan beside a working task's, as
+ * FACTORY_PLAN_USER does (`variable`), and its view of `factoryRoot` (FACTORY_AGENT_VIEW); none
+ * runs the agent as the runner.
  */
-export function agentUserFrom(env: NodeJS.ProcessEnv, factoryRoot?: string): AgentUser | undefined {
-  const name = env.FACTORY_AGENT_USER?.trim();
+export function agentUserFrom(
+  env: NodeJS.ProcessEnv,
+  factoryRoot?: string,
+  variable: "FACTORY_AGENT_USER" | "FACTORY_PLAN_USER" = "FACTORY_AGENT_USER",
+): AgentUser | undefined {
+  const name = env[variable]?.trim();
   if (!name) return undefined;
   const view = env.FACTORY_AGENT_VIEW?.trim();
   return view && factoryRoot ? { name, factory: { from: factoryRoot, to: view } } : { name };
@@ -153,6 +160,23 @@ function onPath(name: string, path: string): string {
   throw new Error(`${name} is not on PATH.`);
 }
 
+/** An OS user's git, as useAgentGit runs it: the user, its home, and its global config. */
+type GitUser = { user: AgentUser; home: string; globalConfig: string };
+
+/** The command that runs the real `git` as `as`, with GIT_PASSED's variables and hostGitEnv's. */
+const gitAs = (as: GitUser, git: string): string =>
+  [
+    "exec sudo -n -u",
+    quote(as.user.name),
+    "-- env",
+    ...Object.entries({ HOME: as.home, PATH: pathFor(as.user), ...hostGitEnv(as.globalConfig) }).map(
+      ([name, value]) => quote(`${name}=${value}`),
+    ),
+    '"${passed[@]}"',
+    quote(git),
+    '"$@"',
+  ].join(" ");
+
 /**
  * No git process runs as the runner with the agent's checkout as its repo (Q228): from here on,
  * `git` on the runner's PATH, which Sandcastle and the shells it starts find, is a script in
@@ -162,34 +186,37 @@ function onPath(name: string, path: string): string {
  * runs as the agent. hostGitEnv stays as a second layer: its identity keeps a name the agent wrote
  * out of the shell Sandcastle hands it to. Its global config, `files.globalConfig`, is the agent's
  * to write, as Sandcastle writes it through that git; it trusts every folder, as the checkout and
- * a question's folder are the runner's. Only PATH changes in the runner's environment: the runner's
- * own git, and the agent's PATH, take runnerPath, which leaves the script out.
+ * a question's folder are the runner's. In `beside.dir`, the folder of the plan beside a working
+ * task, it runs as that plan's own user instead, with its home and a global config of its own.
+ * Only PATH changes in the runner's environment: the runner's own git, and the agent's PATH, take
+ * runnerPath, which leaves the script out.
  */
 export async function useAgentGit(
   user: AgentUser,
   home: string,
   files: { shim: string; globalConfig: string },
+  beside?: { user: AgentUser; home: string; dir: string; globalConfig: string },
 ): Promise<void> {
   const git = onPath("git", runnerPath());
-  await writeFile(files.globalConfig, "[safe]\n\tdirectory = *\n");
-  await shareWithAgentUser(user, [files.globalConfig]);
-  const env = { HOME: home, PATH: pathFor(user), ...hostGitEnv(files.globalConfig) };
+  for (const as of [{ user, ...files }, ...(beside ? [beside] : [])]) {
+    await writeFile(as.globalConfig, "[safe]\n\tdirectory = *\n");
+    await shareWithAgentUser(as.user, [as.globalConfig]);
+  }
   const script = [
     "#!/bin/bash",
-    "# Runs git as the agent's own user (lib/agent-user.ts useAgentGit).",
+    "# Runs git as the agent's own user, or in the plan beside's folder as its (lib/agent-user.ts useAgentGit).",
     "passed=()",
     "while IFS= read -r -d '' entry; do",
     `  case "$entry" in ${GIT_PASSED.join("|")}) passed+=("$entry") ;; esac`,
     "done < <(env -0)",
-    [
-      "exec sudo -n -u",
-      quote(user.name),
-      "-- env",
-      ...Object.entries(env).map(([name, value]) => quote(`${name}=${value}`)),
-      '"${passed[@]}"',
-      quote(git),
-      '"$@"',
-    ].join(" "),
+    ...(beside
+      ? [
+          `case "$(pwd -P)/" in ${quote(`${realpathSync(beside.dir)}/`)}*)`,
+          `  ${gitAs(beside, git)} ;;`,
+          "esac",
+        ]
+      : []),
+    gitAs({ user, home, globalConfig: files.globalConfig }, git),
     "",
   ].join("\n");
   await mkdir(files.shim, { recursive: true });
@@ -235,9 +262,11 @@ export async function runAsAgent(
   command: string,
   args: readonly string[],
   cwd: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   const { file, args: argv, env } = as(command, args);
-  return (await exec(file, argv, { cwd, env, maxBuffer: 64 * 1024 * 1024 })).stdout;
+  return (await exec(file, argv, { cwd, env, maxBuffer: 64 * 1024 * 1024, ...(signal ? { signal } : {}) }))
+    .stdout;
 }
 
 /**

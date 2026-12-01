@@ -351,6 +351,11 @@ export class Job {
     return join(this.runner, "temp", "factory-agent");
   }
 
+  /** The folder of the plan beside a working task (lib/env.ts stepFiles): its copies and its home. */
+  get planDir(): string {
+    return join(this.runner, "temp", "factory-plan");
+  }
+
   get checkout(): string {
     return join(this.agentDir, "target");
   }
@@ -484,6 +489,7 @@ export class Job {
       FACTORY_BESIDE_MS: this.options.besideMs === undefined ? "" : String(this.options.besideMs),
       FACTORY_LISTEN_MINUTES: String(this.options.listenMinutes ?? 0),
       FACTORY_AGENT_USER: this.options.agentUser ? "factory-agent" : "",
+      FACTORY_PLAN_USER: this.options.agentUser ? "factory-plan" : "",
       FAKE_SUDO_DIR: join(this.runner, "sudo"),
       FACTORY_JOB_STARTED: this.options.jobStartedAt === undefined ? "" : String(this.options.jobStartedAt),
       FACTORY_ACTIONS_TOKEN: ACTIONS_TOKEN,

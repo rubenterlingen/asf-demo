@@ -3,7 +3,7 @@
 // answers it and carries on, redirects implement or stops the run; input at a boundary starts plan;
 // and a ticket's run reviews its PR when the PR's head moved.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { AgentName } from "../lib/agent.ts";
@@ -320,9 +320,9 @@ for (const agent of ["claude", "copilot"] as const) {
     const flags = readFileSync(args, "utf8");
     assert.match(flags, /--effort low|"low"/, "its own effort");
     const config = /--(?:additional-)?mcp-config '?@?([^' ]+)/.exec(flags)?.[1] ?? "";
-    assert.ok(config.startsWith(join(job.agentDir, "plan-beside-")), config);
+    assert.ok(config.startsWith(join(job.planDir, "plan-beside-")), config);
     const { cwd } = JSON.parse(readFileSync(env, "utf8")) as { cwd: string };
-    assert.ok(cwd.startsWith(join(job.agentDir, "plan-beside-")), cwd);
+    assert.ok(cwd.startsWith(join(job.planDir, "plan-beside-")), cwd);
     assert.equal(existsSync(cwd), false, "its folder goes once it decided");
     const [handOff] = JSON.parse(readFileSync(calls, "utf8")) as { content: { text: string }[] }[];
     assert.match(
@@ -333,32 +333,176 @@ for (const agent of ["claude", "copilot"] as const) {
   });
 }
 
-test("a plan beside that times out, or ends without direct_run, is carry_on: the entry gets its line, and the run goes on", async () => {
-  for (const mode of ["silent", "hang"]) {
+test("on a PR whose branch the factory didn't make, the runner pushes nothing there: not after a task that commits, nor one that fails, nor its -wip when a plan stops it", async () => {
+  world.branch("feature");
+  for (const end of ["success", "failed", "stopped"] as const) {
     world.gh.subjects.clear();
-    world.gh.reactions.length = 0;
-    const { job, paused, release } = pausedImplement(
-      mode === "hang" ? { hangAfter: hung } : { reply: "Hm." },
-      {
-        ...(mode === "hang" ? { besideMs: 500 } : {}),
+    world.gh.addSubject(8, "pr", "feature").labels.push("agent:review");
+    const paused = join(world.dir, `paused-${end}`);
+    const release = join(world.dir, `release-${end}`);
+    const job = world.job({
+      number: 8,
+      task: "review",
+      pollMs: 200,
+      claude: {
+        tasks: {
+          review: {
+            commit: { file: "fix.md", content: "A fix" },
+            ...(end === "stopped" ? { pauseUntil: { started: paused, release } } : {}),
+            ...(end === "failed" ? { complete: false } : { reply: "Reviewed." }),
+          },
+          "plan-beside": { reply: "Stopping.", direct: { stop: true } },
+        },
       },
-    );
+    });
     await job.begin();
     const running = job.run();
-    await until(() => existsSync(paused), "implement to start");
-    world.gh.comment(7, "ruben", "Also make it red.");
-    const working: string[] = [];
-    const heard = await until(seenWorking(7, "UTC: answered", working), `the ${mode} plan's line`).catch(
-      (error: unknown) => error,
-    );
-    writeFileSync(release, "");
+    if (end === "stopped") {
+      await until(() => existsSync(paused), "review to start");
+      world.gh.comment(8, "ruben", "Stop, we're dropping this.");
+      await until(() => world.gh.replies(8).includes("Stopping."), "the plan's stop").catch(() => undefined);
+      writeFileSync(release, "");
+    }
     const run = await running;
     await job.end();
-    assert.equal(heard, undefined, run.output);
-    assert.equal(run.code, 0, run.output);
-    rmSync(paused);
-    rmSync(release);
+
+    assert.deepEqual(world.filesOn("feature"), ["README.md", "branch.txt"], `${end}: ${run.output}`);
+    assert.equal(world.filesOn("feature-wip"), undefined, end);
+    assert.equal(world.filesOn("agent/8-wip"), undefined, end);
   }
+});
+
+test("a plan beside that replies without direct_run is carry_on: the entry gets its answered line, and the run goes on", async () => {
+  const { job, paused, release } = pausedImplement({ reply: "Hm." });
+  await job.begin();
+  const running = job.run();
+  await until(() => existsSync(paused), "implement to start");
+  world.gh.comment(7, "ruben", "Also make it red.");
+  const working: string[] = [];
+  const heard = await until(seenWorking(7, "UTC: answered", working), "the plan's line").catch(
+    (error: unknown) => error,
+  );
+  writeFileSync(release, "");
+  const run = await running;
+  await job.end();
+  assert.equal(heard, undefined, run.output);
+  assert.equal(run.code, 0, run.output);
+});
+
+test("a plan beside that times out without a reply gives its entries back: the next plan beside gets them, and after a second miss the boundary's plan; no line says answered", async () => {
+  const heard = join(world.dir, "heard");
+  const planPrompt = join(world.dir, "plan-prompt");
+  const { job, paused, release } = pausedImplement(
+    // The first times out without a reply; the second ends without one.
+    { promptLog: heard, hangOnce: hung },
+    { besideMs: 500, plan: { promptLog: planPrompt, reply: "Red it is." } },
+  );
+  await job.begin();
+  const running = job.run();
+  await until(() => existsSync(paused), "implement to start");
+  const asked = world.gh.comment(7, "ruben", "Also make it red.");
+  const twice = await until(
+    () => existsSync(heard) && readFileSync(heard, "utf8").split("You're hearing").length > 2,
+    "a second plan beside",
+  ).catch((error: unknown) => error);
+  // The second plan beside ends at once; let the run take it in before implement ends.
+  await new Promise((done) => setTimeout(done, 1000));
+  writeFileSync(release, "");
+  const run = await running;
+  const state = job.state as { done: { task: string }[] };
+  await job.end();
+
+  assert.equal(twice, undefined, run.output);
+  assert.equal(run.code, 0, run.output);
+  for (const prompt of readFileSync(heard, "utf8").split("You're hearing").slice(1))
+    assert.match(prompt, /Also make it red\./);
+  assert.deepEqual(
+    state.done.map((d) => d.task),
+    ["implement", "plan"],
+  );
+  assert.match(readFileSync(planPrompt, "utf8"), new RegExp(asked.url));
+  assert.ok(
+    !world.gh.checklists(7).some((c) => c.includes("UTC: answered")),
+    "never answered without a reply",
+  );
+  assert.deepEqual(world.gh.replies(7), ["I've finished implementing this.", "Red it is."]);
+});
+
+test("a direct_run a plan beside made before its time ran out counts: its note goes to the next task, and its entries aren't asked again", async () => {
+  const heard = join(world.dir, "heard");
+  const planPrompt = join(world.dir, "plan-prompt");
+  const { job, paused, release } = pausedImplement(
+    { promptLog: heard, reply: "After this build.", direct: { carry_on: "Make it red." }, hangAfter: hung },
+    // Time enough to direct the run, and then it hangs until its time runs out.
+    { besideMs: 4000, plan: { promptLog: planPrompt, reply: "Planned." } },
+  );
+  await job.begin();
+  const running = job.run();
+  await until(() => existsSync(paused), "implement to start");
+  world.gh.comment(7, "ruben", "Also make it red.");
+  const working: string[] = [];
+  const decided = await until(seenWorking(7, "after this implement", working), "the plan's line").catch(
+    (error: unknown) => error,
+  );
+  writeFileSync(release, "");
+  const run = await running;
+  await job.end();
+
+  assert.equal(decided, undefined, run.output);
+  assert.equal(readFileSync(heard, "utf8").split("You're hearing").length - 1, 1, "asked once");
+  assert.match(readFileSync(planPrompt, "utf8"), /Make it red\./);
+});
+
+test("input queued as implement ends reaches plan, before the review that follows, which then runs", async () => {
+  const heard = join(world.dir, "heard");
+  const besideStarted = join(world.dir, "beside-started");
+  const besideGo = join(world.dir, "beside-go");
+  const planPrompt = join(world.dir, "plan-prompt");
+  const paused = join(world.dir, "paused");
+  const release = join(world.dir, "release");
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const job = world.job({
+    number: 7,
+    task: "implement",
+    pollMs: 200,
+    claude: {
+      tasks: {
+        implement: {
+          pauseUntil: { started: paused, release },
+          commit: { file: "page.md", content: "A page" },
+          pr: "Add a page\n\nA page.",
+        },
+        "plan-beside": {
+          promptLog: heard,
+          pauseUntil: { started: besideStarted, release: besideGo },
+          reply: "Noted.",
+          direct: { carry_on: "" },
+        },
+        plan: { promptLog: planPrompt, reply: "Blue it is." },
+        review: { review: { body: "No findings.", comments: [] } },
+      },
+    },
+  });
+  await job.begin();
+  const running = job.run();
+  await until(() => existsSync(paused), "implement to start");
+  world.gh.comment(7, "ruben", "First thought.");
+  await until(() => existsSync(besideStarted), "the plan beside to start");
+  const later = world.gh.comment(7, "ruben", "Make it blue instead.");
+  await until(() => world.gh.reactions.some((r) => r.id === later.id), "the second entry heard");
+  writeFileSync(release, "");
+  writeFileSync(besideGo, "");
+  const run = await running;
+  const state = job.state as { done: { task: string }[] };
+  await job.end();
+
+  assert.equal(run.code, 0, run.output);
+  assert.deepEqual(
+    state.done.map((d) => d.task),
+    ["implement", "plan", "review"],
+  );
+  assert.match(readFileSync(planPrompt, "utf8"), new RegExp(later.url));
+  assert.doesNotMatch(readFileSync(heard, "utf8"), /<entry[^>]*>\s*Make it blue/);
 });
 
 test("one plan at a time: entries in one poll go to one plan, and those that come while it works to the next, which sees them all", async () => {

@@ -238,3 +238,28 @@ test("GitHub's rate headers: the share left, and a 403 or 429's wait by retry-af
   });
   assert.deepEqual(rateOf(headers({}), 404), {});
 });
+
+test("a rate limit's wait also slows polling to 30 s after it, until a probe shows the limit recovered", async () => {
+  const fake = fakeTracker();
+  mock.method(console, "log", () => undefined);
+  const watching = new Listener().watch({
+    subjects: [ticket],
+    trackers: fake.trackers,
+    hear: () => Promise.resolve(true),
+  });
+  await advance(10_000);
+  fake.answer(() => {
+    throw new GitHubError("GET /x: 429 too many requests", 429, 60_000);
+  });
+  await advance(5000);
+  await advance(60_000);
+  fake.polls.length = 0;
+  await advance(90_000);
+  assert.deepEqual([...new Set(gaps(fake.polls))], [30], "slow after the wait");
+  fake.answer(() => ({ changed: false, share: 0.9 }));
+  await advance(35_000);
+  fake.polls.length = 0;
+  await advance(30_000);
+  assert.deepEqual([...new Set(gaps(fake.polls))], [5], "back on the schedule once it recovered");
+  await watching.stop();
+});

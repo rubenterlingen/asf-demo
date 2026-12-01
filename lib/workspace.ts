@@ -161,11 +161,19 @@ export async function prepare(workspace: Workspace): Promise<{ branch: string }>
   // The checkout is the runner's: an agent of its own OS user (lib/agent-user.ts) works in it too.
   await setGlobal("safe.directory", checkout);
 
-  // The same skills and instructions where each agent looks: Claude Code, then Copilot CLI.
-  const skills = join(workspace.factoryRoot, ".agents/skills");
+  await writeAgentHome(home, workspace.factoryRoot, workspace.factoryView);
+  return { branch };
+}
+
+/**
+ * Writes the skills and instructions where each agent looks in `home`: Claude Code's, then
+ * Copilot CLI's, from `factoryRoot`, which the agent sees at `factoryView`.
+ */
+export async function writeAgentHome(home: string, factoryRoot: string, factoryView: string): Promise<void> {
+  const skills = join(factoryRoot, ".agents/skills");
   const instructions = (
-    await readFile(join(workspace.factoryRoot, "runner/action/agent-skills.md"), "utf8")
-  ).replaceAll("{{FACTORY}}", workspace.factoryView);
+    await readFile(join(factoryRoot, "runner/action/agent-skills.md"), "utf8")
+  ).replaceAll("{{FACTORY}}", factoryView);
   for (const [dir, file] of [
     [".claude", "CLAUDE.md"],
     [".copilot", "copilot-instructions.md"],
@@ -176,9 +184,81 @@ export async function prepare(workspace: Workspace): Promise<{ branch: string }>
   for (const dir of [".claude/skills", ".agents/skills"]) {
     await cp(skills, join(home, dir), { recursive: true, dereference: true });
   }
-
-  return { branch };
 }
+
+/**
+ * Makes `checkout`, as `as` and so its own, a git repo of its own holding `commit`'s files from the
+ * runner's own clone `from.repo`, in one commit: nothing of the agent's checkout, neither its
+ * uncommitted work nor its git's config, hooks and history. Stopped by `signal`.
+ */
+export async function snapshotCheckout(
+  from: { repo: string; serverUrl: string; token: string },
+  commit: string,
+  as: AsAgent,
+  checkout: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const cwd = dirname(checkout);
+  await runAsAgent(as, "mkdir", ["-p", checkout], cwd, signal);
+  const archive = spawn(
+    "git",
+    [
+      "--git-dir",
+      join(from.repo, ".git"),
+      "-c",
+      "core.hooksPath=/dev/null",
+      "archive",
+      "--format=tar",
+      commit,
+    ],
+    {
+      cwd: from.repo,
+      env: runnerGitEnv(from.repo, from.serverUrl, from.token),
+      signal,
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  const untar = as("tar", ["-x", "-C", checkout]);
+  const tar = spawn(untar.file, untar.args, {
+    cwd,
+    env: untar.env,
+    signal,
+    stdio: ["pipe", "ignore", "pipe"],
+  });
+  archive.stdout.pipe(tar.stdin);
+  const ended = (child: ReturnType<typeof spawn>, what: string) =>
+    new Promise<void>((done, failed) => {
+      let err = "";
+      child.stderr?.on("data", (chunk: Buffer) => (err += chunk.toString()));
+      child.on("error", failed);
+      child.on("close", (code) => {
+        if (code === 0) done();
+        else failed(new Error(`${what} failed (${String(code)}): ${err.trim()}`));
+      });
+    });
+  await Promise.all([ended(archive, "git archive"), ended(tar, "tar")]);
+  const git = (...args: string[]) => runAsAgent(as, "git", ["-C", checkout, ...args], cwd, signal);
+  await git("init", "-q");
+  await git("add", "-A");
+  await git(
+    "-c",
+    `user.name=${HOST_NAME}`,
+    "-c",
+    `user.email=${HOST_EMAIL}`,
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "-q",
+    "--no-verify",
+    "--allow-empty",
+    "-m",
+    `The files at ${commit}`,
+  );
+}
+
+/** The identity of a snapshot's one commit. */
+const HOST_NAME = "factory";
+const HOST_EMAIL = "factory@localhost";
 
 export type Push = {
   /** The runner's own clone, which it pushes from. */

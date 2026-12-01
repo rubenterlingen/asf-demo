@@ -1215,7 +1215,7 @@ test("review's prompt holds the tickets the PR closes, from the ticket tracker, 
   );
 });
 
-test("a failed review's reply shows in the conversation as one, so a comment response can restart it", async () => {
+test("a failed review's reply shows in the conversation as one, so plan can restart it", async () => {
   factoryPr();
   world.gh.comment(
     8,
@@ -1305,7 +1305,7 @@ test("a review suggests a fix only once it checked the fix holds, against a sour
   assert.match(prompt, /When you couldn't check a fix, the finding says so, and names only the problem\./);
 });
 
-test("a review the App posts is the run's reply, but answers no input: a comment response still sees it", async () => {
+test("a review the App posts is the run's reply, but answers no input: plan still sees it", async () => {
   factoryPr();
   const before = world.gh.comment(8, "ruben", "Please look at this.");
   const review = world.job({

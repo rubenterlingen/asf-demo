@@ -114,10 +114,13 @@ jobs:
     timeout-minutes: 100
     env:
       # The agent's own OS user (lib/agent-user.ts), its folder, and where it sees the factory's
-      # files, which a step below sets up (runner/bin/agent-user.sh).
+      # files; and the user and folder of a plan beside a working task, which a step below sets up
+      # (runner/bin/agent-user.sh).
       FACTORY_AGENT_USER: factory-agent
       FACTORY_AGENT_DIR: /srv/factory-agent
       FACTORY_AGENT_VIEW: /srv/factory-view
+      FACTORY_PLAN_USER: factory-plan
+      FACTORY_PLAN_DIR: /srv/factory-plan
       # How long the run listens after it ends, in minutes (lib/runner.ts): 10 when unset, 0 for never.
       FACTORY_LISTEN_MINUTES: ${{ vars.FACTORY_LISTEN_MINUTES || vars.ASF_LISTEN_MINUTES }}
     steps:
@@ -135,12 +138,15 @@ jobs:
           ref: ${{ inputs.factory-ref || github.event.repository.default_branch }}
           token: ${{ steps.app.outputs.token }}
           persist-credentials: false
-      # The agent runs as a user of its own, without sudo, in a folder of its own, and the runner's
-      # home and RUNNER_TEMP become the runner's alone, so the agent can't read the runner's
-      # environment, its files or its tokens (lib/agent-user.ts).
-      - name: The agent's own user
+      # The agent runs as a user of its own, without sudo, in a folder of its own, and a plan beside
+      # a working task as another, and the runner's home and RUNNER_TEMP become the runner's alone,
+      # so neither can read the runner's environment, its files or its tokens, nor the other's
+      # folder (lib/agent-user.ts).
+      - name: The agents' own users
         shell: bash
-        run: runner/bin/agent-user.sh "$FACTORY_AGENT_USER" "$FACTORY_AGENT_DIR" "$FACTORY_AGENT_VIEW"
+        run: >-
+          runner/bin/agent-user.sh "$FACTORY_AGENT_USER" "$FACTORY_AGENT_DIR" "$FACTORY_AGENT_VIEW"
+          "$FACTORY_PLAN_USER" "$FACTORY_PLAN_DIR"
       - uses: ./runner/action
         with:
           repo: ${{ needs.route.outputs.repo }}

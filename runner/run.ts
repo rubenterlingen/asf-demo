@@ -1,9 +1,10 @@
 // After the install: the run's tasks, one after the other (lib/runner.ts), each through Sandcastle
 // in the target checkout.
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { useAgentGit } from "../lib/agent-user.ts";
 import { connectTrackers } from "../lib/trackers.ts";
-import { runTasks } from "../lib/runner.ts";
+import { planHome, runTasks } from "../lib/runner.ts";
 import {
   agentHome,
   agentUser as agentUserOf,
@@ -16,6 +17,7 @@ import {
   mask,
   mintToken,
   ownRepo,
+  planUser as planUserOf,
   pollMs,
   readAgent,
   readRun,
@@ -49,14 +51,26 @@ const connect = async () => {
 };
 const first = await connect();
 const agentUser = agentUserOf();
+const planUser = planUserOf();
 // What a target's factory:setup gets, before the line below.
 const env = { ...process.env };
-// No git runs as the runner in the agent's checkout: Sandcastle's own git there runs as the agent.
+// No git runs as the runner in the agent's checkout: Sandcastle's own git there runs as the agent,
+// and in the folder of a plan beside a working task as that plan's own user.
+await mkdir(files.plan, { recursive: true });
 if (agentUser)
-  await useAgentGit(agentUser, agentHome(), {
-    shim: join(files.temp, "factory-git-shim"),
-    globalConfig: join(files.agent, "factory-host-gitconfig"),
-  });
+  await useAgentGit(
+    agentUser,
+    agentHome(),
+    { shim: join(files.temp, "factory-git-shim"), globalConfig: join(files.agent, "factory-host-gitconfig") },
+    planUser
+      ? {
+          user: planUser,
+          home: planHome(files),
+          dir: files.plan,
+          globalConfig: join(files.plan, "factory-host-gitconfig"),
+        }
+      : undefined,
+  );
 const end = await runTasks({
   run,
   gh: first.gh,
@@ -83,6 +97,7 @@ const end = await runTasks({
   listenMinutes: listenMinutes(),
   host: actionsHost(),
   ...(agentUser ? { agentUser } : {}),
+  ...(planUser ? { planUser } : {}),
   // A workflow passes an unset input as empty: no shorter limit.
   ...(Number(process.env.FACTORY_AGENT_MINUTES)
     ? { agentMinutes: Number(process.env.FACTORY_AGENT_MINUTES) }

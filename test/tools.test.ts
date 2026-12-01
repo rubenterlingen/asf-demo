@@ -268,6 +268,33 @@ test("on a PR whose branch the factory didn't make, plan only answers: no implem
   assert.match(redirected.text, /isn't the factory's: plan only answers there/);
 });
 
+test("the PR's own head decides whether it is the factory's, not the run's branch: on a foreign PR plan can't hand off to implement, stage a PR or write a plan, beside a task or not", async () => {
+  world.gh.addSubject(7, "ticket");
+  world.gh.addSubject(9, "pr", "feature").closes.push(7);
+  const ask = world.gh.comment(9, "ruben", "Rename it.");
+  // A ticket run on agent/7, whose plan sits on a PR of someone else's branch.
+  tools = await Tools.start(world, { task: "plan", key: "9", branch: "agent/7" });
+  const handed = await tools.call("hand_off", { task: "implement", approval: ask.url });
+  const staged = await tools.call("open_pr", { title: "T", body: "B" });
+  const planned = await tools.call("write_plan", { plan: "Rename it." });
+  const review = await tools.call("hand_off", { task: "review" });
+  await tools.stop();
+  tools = await Tools.start(world, {
+    task: "plan",
+    key: "9",
+    branch: "agent/7",
+    beside: { task: "review", key: "9" },
+    journal: join(world.dir, "beside-journal.jsonl"),
+  });
+  const redirected = await tools.call("direct_run", { redirect_implement: "Rename it." });
+
+  for (const refused of [handed, planned, redirected])
+    assert.match(refused.text, /isn't the factory's: plan only answers there/);
+  // open_pr is never plan's; on a foreign PR, no task's.
+  assert.equal(staged.isError, true, staged.text);
+  assert.equal(review.isError, false, review.text);
+});
+
 test("beside a working task, plan's writes are reply, write_plan and direct_run, which takes exactly one of its three, once", async () => {
   world.gh.addSubject(7, "ticket");
   const beside = { task: "implement", key: "7" };

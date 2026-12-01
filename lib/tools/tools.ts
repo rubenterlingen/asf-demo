@@ -156,8 +156,14 @@ const skipsGate = (view: SubjectView, scope: ToolScope, done: Done[]): boolean =
     return ending.kind === "reply" && ending.tag.task === "plan" && ending.tag.run !== scope.runName;
   });
 
-/** Whether the run's branch is the factory's own: on a PR's that isn't, plan only answers (Q283). */
-const factoryBranch = (scope: ToolScope): boolean => scope.branch.startsWith("agent/");
+/**
+ * Whether the branch the task's work goes to is the factory's own (Q283): a PR's own head, whatever
+ * the run's branch is; a ticket's, the run's; a task after a PR's close, a branch of its own. On a
+ * PR whose head isn't, plan only answers.
+ */
+const factoryBranch = (view: SubjectView, scope: ToolScope): boolean =>
+  afterCloseOf(scope.task) !== undefined ||
+  (view.kind === "pr" ? (view.headRef ?? "") : scope.branch).startsWith("agent/");
 
 const NOT_OURS =
   "This PR's branch isn't the factory's: plan only answers there, and never changes its code. Say so in your reply.";
@@ -355,7 +361,7 @@ const TOOLS: Record<ToolName, Tool> = {
           view.kind === "pr" ? ticketsOfPr(subject.repo, await gh.closingOf(issueRef(subject))) : [];
         if (!closes.some((ticket) => ticket.key === on)) refuse(`${on} isn't a ticket this run's PR closes.`);
       }
-      if (task === "implement" && !factoryBranch(scope)) refuse(NOT_OURS);
+      if (task === "implement" && !factoryBranch(view, scope)) refuse(NOT_OURS);
       if (scope.task === "plan" && task === "implement") {
         const approval = optional(args, "approval");
         if (approval !== undefined || !skipsGate(view, scope, done)) {
@@ -395,21 +401,21 @@ const TOOLS: Record<ToolName, Tool> = {
       stop: { type: "boolean", description: "true: stop the run's work.", optional: true },
     },
     write: true,
-    run: (args, { scope, subject, done }) => {
+    run: async (args, { scope, subject, read, done }) => {
       const given = (["carry_on", "redirect_implement", "stop"] as const).filter(
         (key) => args[key] !== undefined && args[key] !== false,
       );
       if (given.length !== 1)
         refuse("direct_run takes exactly one of carry_on, redirect_implement and stop.");
       if (done.some((d) => d.tool === "direct_run")) refuse("This plan already directed the run.");
-      if (given[0] === "stop") return Promise.resolve({ directed: "stop" });
+      if (given[0] === "stop") return { directed: "stop" };
       if (given[0] === "carry_on") {
         const note = arg(args, "carry_on").trim();
-        return Promise.resolve({ directed: "carry_on", ...(note ? { note } : {}) });
+        return { directed: "carry_on", ...(note ? { note } : {}) };
       }
       const instruction = arg(args, "redirect_implement").trim();
       if (!instruction) refuse("redirect_implement needs the instruction implement starts again with.");
-      if (!factoryBranch(scope)) refuse(NOT_OURS);
+      if (!factoryBranch(await read(), scope)) refuse(NOT_OURS);
       // The working task, stopped, as the run will count it.
       const working = scope.beside;
       const ran = [
@@ -421,7 +427,7 @@ const TOOLS: Record<ToolName, Tool> = {
       const target = { repo: subject.repo, key: working?.key ?? subject.key };
       const repeated = repeatLimit(ran, { task: "implement", subject: target, interrupted: instruction });
       if (repeated) refuse(`${repeated}: carry on or stop instead.`);
-      return Promise.resolve({ directed: "redirect_implement", instruction });
+      return { directed: "redirect_implement", instruction };
     },
   },
 
@@ -456,8 +462,9 @@ const TOOLS: Record<ToolName, Tool> = {
       "Writes the ticket's `## Plan` section, in place of the one it has, or at the end of its body: the rest of the body stays as it is.",
     params: { plan: { type: "string", description: "The plan, in Markdown, without its heading." } },
     write: true,
-    run: async (args, { trackers, subject, read }) => {
+    run: async (args, { scope, trackers, subject, read }) => {
       const view = await read();
+      if (!factoryBranch(view, scope)) refuse(NOT_OURS);
       if (view.kind !== "ticket")
         refuse("write_plan writes a ticket's plan, and this run's subject is a PR.");
       const plan = arg(args, "plan")
@@ -495,8 +502,10 @@ const TOOLS: Record<ToolName, Tool> = {
       if (mustReview(scope.task) && !review) {
         refuse("open_pr takes `review`: the code review's result, each finding and how you fixed it.");
       }
+      const view = await read();
+      if (!factoryBranch(view, scope)) refuse(NOT_OURS);
       if (review) appendFileSync(scope.runLog, `The code review before the PR:\n${review}\n`);
-      if ((await read()).kind !== "ticket") return { staged: { ...pr, head: scope.branch } };
+      if (view.kind !== "ticket") return { staged: { ...pr, head: scope.branch } };
       // A Jira ticket's key starts the title; a GitHub ticket's `Closes` line, the body.
       const { title, body } = namingTicket(pr, subject);
       const naming = prNaming(subject);
