@@ -55,6 +55,7 @@ jobs:
       - name: The agents' own users
         run: |
           for again in 1 2; do
+            echo "Setting up the users, time $again of 2."
             runner/bin/agent-user.sh "$FACTORY_AGENT_USER" "$FACTORY_AGENT_DIR" "$FACTORY_AGENT_VIEW" \
               "$FACTORY_PLAN_USER" "$FACTORY_PLAN_DIR"
           done
