@@ -17,13 +17,16 @@ export const POLL_MS = 30_000;
 export type Watched = { ref: SubjectRef; kind: Kind };
 
 /**
- * Hears one new entry, as the runner sorts it; false when the task at work is over for it, and
- * the listening stops.
+ * Hears one new entry, as the runner sorts it; false when the task at work is over for it (a stop),
+ * and the listening stops. A redirect doesn't stop it: a stop later in the poll still wins.
  */
 export type Hear = (subject: Watched, entry: ConversationEntry) => Promise<boolean>;
 
 /** A subject's entries, by Item key, each with the time it was last changed. */
 type Known = Map<string, string>;
+
+/** A new entry of a subject, with the item that says when it last changed. */
+type Fresh = { entry: ConversationEntry; item: Item };
 
 /**
  * What a run heard so far, across its tasks: the entries it knows on each subject, those it showed
@@ -41,7 +44,7 @@ export class Listener {
    * heard, but it gets its 👀. A subject's first read is what was there before the run listened.
    */
   async absorb(tracker: TicketTracker, subject: SubjectRef, view: SubjectView): Promise<void> {
-    await this.fresh(tracker, subject, view);
+    await this.take(tracker, subject, this.fresh(subject, view));
   }
 
   /** Reads each of `subjects` the run hasn't read yet, before a task starts: what's there then isn't new. */
@@ -50,7 +53,7 @@ export class Listener {
       if (this.known.has(describeSubject(ref))) continue;
       const tracker = trackers.of(ref);
       try {
-        await this.fresh(tracker, ref, await tracker.read(ref));
+        await this.take(tracker, ref, this.fresh(ref, await tracker.read(ref)));
       } catch (error) {
         console.error(`Reading ${describeSubject(ref)} failed:`, error);
       }
@@ -80,14 +83,25 @@ export class Listener {
             since: this.since ?? new Date(0).toISOString(),
             tags: this.tags.get(id) ?? {},
           });
-          this.tags.set(id, probe.tags);
-          if (!probe.changed) continue;
-          for (const entry of await this.fresh(tracker, subject.ref, await tracker.read(subject.ref))) {
-            if (stopped() || !(await hear(subject, entry))) {
+          if (!probe.changed) {
+            this.tags.set(id, probe.tags);
+            continue;
+          }
+          const view = await tracker.read(subject.ref);
+          // An entry is known once it is heard, so a stop leaves the rest of the poll for the next
+          // task, and a read or a hear that throws leaves it for the next poll.
+          for (const fresh of this.fresh(subject.ref, view)) {
+            if (stopped()) return;
+            await this.react(tracker, subject.ref, fresh.item);
+            const going = await hear(subject, fresh.entry);
+            this.know(subject.ref, fresh.item);
+            if (!going) {
               state.over = true;
               return;
             }
           }
+          // Only now the conditional requests move on: after a failed poll, the same entries are still new.
+          this.tags.set(id, probe.tags);
         } catch (error) {
           console.error(`Polling ${id} failed:`, error);
         }
@@ -108,30 +122,43 @@ export class Listener {
 
   /**
    * The entries of `view` the run hasn't heard: new comments, reviews and review comments, and a new
-   * edit of the body; each gets 👀 once. An edited comment isn't new: the next task reads it.
+   * edit of the body. An edited comment isn't new: the next task reads it. Nothing else of the
+   * view counts as known yet; each new entry is known once `take` or `know` says so.
    */
-  private async fresh(
-    tracker: TicketTracker,
-    subject: SubjectRef,
-    view: SubjectView,
-  ): Promise<ConversationEntry[]> {
+  private fresh(subject: SubjectRef, view: SubjectView): Fresh[] {
     const id = describeSubject(subject);
     this.since ??= view.readAt;
     const first = !this.known.has(id);
     const known: Known = this.known.get(id) ?? new Map<string, string>();
     this.known.set(id, known);
-    const heard: ConversationEntry[] = [];
+    const found: Fresh[] = [];
     const sorted = items(view.snapshot).sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt));
     for (const item of sorted) {
       const before = known.get(item.key);
-      known.set(item.key, item.updatedAt);
-      if (first || before === item.updatedAt || (before !== undefined && item.kind !== "body")) continue;
+      if (first || before === item.updatedAt || (before !== undefined && item.kind !== "body")) {
+        known.set(item.key, item.updatedAt);
+        continue;
+      }
       const entry = view.conversation.find((e) => e.url === item.url);
-      if (!entry) continue;
-      await this.react(tracker, subject, item);
-      heard.push(entry);
+      if (!entry) {
+        known.set(item.key, item.updatedAt);
+        continue;
+      }
+      found.push({ entry, item });
     }
-    return heard;
+    return found;
+  }
+
+  /** Takes `fresh` entries as known without hearing them, with their 👀. */
+  private async take(tracker: TicketTracker, subject: SubjectRef, fresh: Fresh[]): Promise<void> {
+    for (const { item } of fresh) {
+      await this.react(tracker, subject, item);
+      this.know(subject, item);
+    }
+  }
+
+  private know(subject: SubjectRef, item: Item): void {
+    this.known.get(describeSubject(subject))?.set(item.key, item.updatedAt);
   }
 
   private async react(tracker: TicketTracker, subject: SubjectRef, item: Item): Promise<void> {

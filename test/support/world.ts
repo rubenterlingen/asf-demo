@@ -81,6 +81,8 @@ export type JobOptions = {
   jobStartedAt?: number;
   /** How often a working task reads its subjects, in ms; by default the runner's own 30 s. */
   pollMs?: number;
+  /** How long the classifier gets for one entry, in ms; by default the runner's own 3 minutes. */
+  classifyMs?: number;
 };
 
 export class World {
@@ -414,6 +416,7 @@ export class Job {
       FACTORY_MODEL: "claude-opus-5-5",
       FACTORY_AGENT_MINUTES: this.options.agentMinutes === undefined ? "" : String(this.options.agentMinutes),
       FACTORY_POLL_MS: this.options.pollMs === undefined ? "" : String(this.options.pollMs),
+      FACTORY_CLASSIFY_MS: this.options.classifyMs === undefined ? "" : String(this.options.classifyMs),
       FACTORY_JOB_STARTED: this.options.jobStartedAt === undefined ? "" : String(this.options.jobStartedAt),
       FACTORY_ACTIONS_TOKEN: ACTIONS_TOKEN,
       FACTORY_ARTIFACT_DIR: this.artifacts,

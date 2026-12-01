@@ -2,7 +2,7 @@
 // works, shows 👀 on a person's new entry, sorts it with one short agent call, and continues,
 // redirects or stops the run; and a ticket's run reviews its PR when the PR's head moved.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { BOT_LOGIN } from "./support/fake-github.ts";
@@ -223,4 +223,115 @@ test("a ticket's run reviews its PR when the PR's head moved since the factory's
       REPO,
     );
   }
+});
+
+/** A run whose plan waits for `release` while a person writes: `started` says it began. */
+function pausedPlan(extra: { verdict?: string; verdicts?: Record<string, string>; hang?: boolean } = {}) {
+  const paused = join(world.dir, "paused");
+  const release = join(world.dir, "release");
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const job = world.job({
+    number: 7,
+    task: "plan",
+    pollMs: 200,
+    ...(extra.hang ? { classifyMs: 500 } : {}),
+    claude: {
+      tasks: {
+        plan: { pauseUntil: { started: paused, release }, reply: "Planned." },
+        classify: extra.hang
+          ? { hangAfter: hung }
+          : { ...(extra.verdict ? { verdict: extra.verdict } : {}), verdicts: extra.verdicts },
+      },
+    },
+  });
+  return { job, paused, release };
+}
+
+test("the classifier's junk answer, or no answer in time, is continue: the entry gets its line, and the run goes on", async () => {
+  for (const mode of ["junk", "hang"]) {
+    world.gh.subjects.clear();
+    world.gh.reactions.length = 0;
+    const { job, paused, release } = pausedPlan(mode === "junk" ? { verdict: "banana" } : { hang: true });
+    await job.begin();
+    const running = job.run();
+    await until(() => existsSync(paused), "the plan to start");
+    world.gh.comment(7, "ruben", "Also make it red.");
+    const working: string[] = [];
+    const heard = await until(seenWorking(7, "continuing", working), `the ${mode} entry heard`).catch(
+      (error: unknown) => error,
+    );
+    writeFileSync(release, "");
+    const run = await running;
+    await job.end();
+    assert.equal(heard, undefined, run.output);
+    assert.equal(run.code, 0, run.output);
+    rmSync(paused);
+    rmSync(release);
+  }
+});
+
+test("a poll whose read fails doesn't lose the entry: the next poll reads it again, with its 👀", async () => {
+  const { job, paused, release } = pausedPlan({ verdict: "continue" });
+  await job.begin();
+  const running = job.run();
+  await until(() => existsSync(paused), "the plan to start");
+  let failed = 0;
+  // The poll's read is a GraphQL call; its probes are REST GETs.
+  world.gh.failCalls = (method, path) => {
+    if (method !== "POST" || path !== "/graphql" || failed > 0) return false;
+    failed++;
+    return true;
+  };
+  const asked = world.gh.comment(7, "ruben", "Also make it red.");
+  const working: string[] = [];
+  const heard = await until(seenWorking(7, "continuing", working), "the entry heard").catch(
+    (error: unknown) => error,
+  );
+  writeFileSync(release, "");
+  const run = await running;
+  await job.end();
+  assert.equal(heard, undefined, run.output);
+  assert.equal(failed, 1, "a read failed");
+  assert.deepEqual(
+    world.gh.reactions.filter((r) => r.content === "eyes").map((r) => r.id),
+    [asked.id],
+  );
+});
+
+test("a redirect and then a stop in one poll end the run with the stop, and the stop's reply leaves later entries unhandled", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const job = world.job({
+    number: 7,
+    task: "implement",
+    pollMs: 1500,
+    agentMinutes: 0.5,
+    claude: {
+      tasks: {
+        implement: { commit: { file: "page.md", content: "A page" }, hangAfter: hung },
+        classify: { verdicts: { "make it red": "redirect", "drop this": "stop" } },
+      },
+    },
+  });
+  await job.begin();
+  const running = job.run();
+  await until(() => existsSync(hung), "implement to start");
+  const redirect = world.gh.comment(7, "ruben", "Wait, make it red instead.");
+  const stop = world.gh.comment(7, "ruben", "Actually, drop this.");
+  const run = await running;
+  const state = job.state as { end: { kind: string } };
+  await job.end();
+
+  assert.equal(run.code, 0, run.output);
+  assert.equal(state.end.kind, "stopped");
+  assert.deepEqual(started(), []);
+  const reply = world.gh
+    .subject(7)
+    .comments.find((c) => c.author === BOT_LOGIN && c.body.includes("I've stopped"));
+  assert.ok(reply, "a stop reply");
+  assert.deepEqual(
+    world.gh.reactions.filter((r) => r.content === "eyes").map((r) => r.id),
+    [redirect.id, stop.id],
+  );
+  const start = /factory-reply \S+ (\S+)/.exec(reply.body)?.[1] ?? "";
+  assert.equal(Date.parse(start), Date.parse(stop.createdAt), "the reply handles up to the stop, no later");
 });

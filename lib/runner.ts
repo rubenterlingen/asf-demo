@@ -102,6 +102,8 @@ export type RunnerContext = BaseContext & {
   agentMinutes?: number;
   /** How often a working task's subjects are read, in ms: POLL_MS by default, 0 for never. */
   pollMs?: number;
+  /** How long the classifier gets for one entry, in ms: CLASSIFY_MS by default. */
+  classifyMs?: number;
 };
 
 /** An entry a person wrote while a task worked that redirected or stopped the run, and what it stopped. */
@@ -303,7 +305,8 @@ async function doTask(
   } finally {
     await listening?.stop();
   }
-  if (result === "cancelled" && interrupt.signal.aborted && ears.heard) {
+  // The job's own cancel wins: the run doesn't go on to another task under a cancelled job.
+  if (result === "cancelled" && interrupt.signal.aborted && ears.heard && !ctx.signal.aborted) {
     await setAsideStoppedWork(files.checkout, head);
     await endTask(ctx, run, state, step);
     const stopped = state.checklist.steps[state.checklist.done - 1];
@@ -446,7 +449,7 @@ async function watched(ctx: RunnerContext, state: RunState): Promise<Watched[]> 
 
 /**
  * Hears a person's new entry while `step` works: the classifier sorts it, the checklist gets a
- * line for it, and a redirect or a stop stops the task. False once the task is over for it.
+ * line for it, and a redirect or a stop stops the task. False once a stop ends the run.
  */
 async function hear(
   ctx: RunnerContext,
@@ -462,9 +465,10 @@ async function hear(
   (state.checklist.heard ??= []).push(heardLine(ctx, step, entry, verdict));
   await showWorking(ctx, ctx.run, state, workingText(step.task));
   if (verdict === "continue") return true;
-  ears.heard = { on, entry, verdict };
-  stopAgent(interrupt, verdict);
-  return false;
+  // A stop wins over a redirect, and over an earlier redirect's task, which is already stopped.
+  if (verdict === "stop" || !ears.heard) ears.heard = { on, entry, verdict };
+  if (!interrupt.signal.aborted) stopAgent(interrupt, verdict);
+  return verdict !== "stop";
 }
 
 /**
@@ -496,7 +500,7 @@ async function classify(
     },
     checkout: ctx.files.checkout,
     logFile: ctx.files.logFile,
-    signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(CLASSIFY_MS)]),
+    signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(ctx.classifyMs ?? CLASSIFY_MS)]),
     tag: "verdict",
   });
   const verdict = answer?.trim().toLowerCase();
@@ -538,8 +542,10 @@ function interruption(ctx: RunnerContext, heard: Heard, last: Step): string {
 async function stopRun(ctx: RunnerContext, state: RunState, heard: Heard): Promise<void> {
   const { run } = ctx;
   const task = (heard.stopped ?? state.done.at(-1))?.task ?? "plan";
-  // Its tag's start is now: it answers the stop, and what came before it.
-  const tag = taskTag(run, task, new Date(Date.now() - READ_MARGIN_MS).toISOString(), null);
+  // Its tag's start is the stop's time: it answers the stop, and what came before it; what a person
+  // wrote after it was never classified, and a run of its own reads it.
+  const at = Math.min(Date.now() - READ_MARGIN_MS, Date.parse(heard.entry.createdAt));
+  const tag = taskTag(run, task, new Date(at).toISOString(), null);
   const body = `I've stopped, as ${heard.entry.author} asked. Where the run got to:\n\n${checklistOf(run, state)}\n\n${tag}`;
   await ctx.trackers.of(heard.on.ref).comment(heard.on.ref, body);
 }

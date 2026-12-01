@@ -204,6 +204,8 @@ export class FakeGitHub {
   failNewComments = false;
   /** Answers every workflow_dispatch with a bare 204, as without the run's ID. */
   startsWithoutRunId = false;
+  /** Makes the calls it returns true for fail, as when GitHub's API errors, given the method and path. */
+  failCalls: ((method: string, path: string) => boolean) | undefined;
   /** Makes every listing of a workflow's runs fail. */
   failRunListings = false;
   /** How many listings of a workflow's runs leave out its newest run, as one GitHub hasn't listed yet. */
@@ -557,7 +559,9 @@ export class FakeGitHub {
     if (this.latencyMs) await new Promise((resolve) => setTimeout(resolve, this.latencyMs));
     this.onRequest?.();
     let reply: Answer;
-    if (credential.split(".").length === 3) {
+    if (this.failCalls?.(method, path)) {
+      reply = { status: 500, body: { message: "Boom" } };
+    } else if (credential.split(".").length === 3) {
       reply = verifyJwt(credential)
         ? this.routeApp(method, path, body)
         : { status: 401, body: { message: "Bad JWT" } };

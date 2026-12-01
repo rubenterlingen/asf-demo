@@ -45,6 +45,8 @@ export type Scenario = {
   tools?: { calls: { name: string; args?: Record<string, unknown> }[]; out?: string };
   /** The classifier's answer: print this in its `<verdict>` tag. */
   verdict?: string;
+  /** The classifier's answer by a part of the entry it is asked about, before `verdict`. */
+  verdicts?: Record<string, string>;
   /** Run `gh` from PATH with these arguments and stdin, and write its stdout, stderr and status to `out`, as JSON. */
   gh?: { args: string[]; stdin: string; out: string };
 };
@@ -205,8 +207,8 @@ if (scenario.hangAfter) {
 } else {
   // The classifier's last message is its verdict, as the CLI's result carries it.
   const result =
-    scenario.verdict !== undefined
-      ? `<verdict>${scenario.verdict}</verdict>`
+    scenario.verdict !== undefined || scenario.verdicts
+      ? `<verdict>${Object.entries(scenario.verdicts ?? {}).find(([part]) => prompt.includes(part))?.[1] ?? scenario.verdict ?? ""}</verdict>`
       : scenario.complete === false
         ? "Done, without the signal."
         : "<promise>COMPLETE</promise>";
