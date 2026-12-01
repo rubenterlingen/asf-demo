@@ -4,7 +4,7 @@
 // (lib/runner.ts) sequences the tasks in between. State passes from step to step of the job through
 // a file on the runner; across runs, everything comes from the ticket tracker and the git host.
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import { commentsOn } from "./comments.ts";
 import type { Event } from "./event.ts";
 import type { GitHub } from "./github.ts";
@@ -73,6 +73,8 @@ export type RunState = {
   retroTickets: number;
   /** The other subjects whose runs this run starts as it ends: a hand-off to a task there. */
   starts: SubjectRef[];
+  /** The keys of `starts` whose runs are started already: at settle (Q267), never again at the end. */
+  started: string[];
   /** Where in `done` new input last woke the run as it listened: its repeat limits count from there. */
   woke?: number;
   end?: RunEnd;
@@ -82,8 +84,11 @@ export async function readState(stateFile: string): Promise<RunState | undefined
   return existsSync(stateFile) ? (JSON.parse(await readFile(stateFile, "utf8")) as RunState) : undefined;
 }
 
+/** Writes the state whole or not at all: a reader never sees a file half written. */
 export async function writeState(stateFile: string, state: RunState): Promise<void> {
-  await writeFile(stateFile, JSON.stringify(state));
+  const temp = `${stateFile}.tmp`;
+  await writeFile(temp, JSON.stringify(state));
+  await rename(temp, stateFile);
 }
 
 /** What the base works with: the router's clients, and where the run's state goes. */
@@ -151,6 +156,7 @@ export async function beginRun(
     current: step,
     retroTickets: 0,
     starts: [],
+    started: [],
   };
   // One run at a time works on a subject, so every working comment there but the one this run
   // carries on from is left over from a run that ended without its end step.
@@ -280,10 +286,17 @@ export type Host = {
  * Shows a run that ended well, or at a limit, as ended, before the runner listens (lib/runner.ts)
  * and again in its end, where it changes nothing more. Done: the working comment goes. A limit: the
  * working comment becomes the note of where the run stopped, and the subject gets `needs-human`.
- * Either way, the labels come off. Each part runs even when an earlier one fails; the errors are
- * returned.
+ * Either way, the labels come off. With a `host`, a done run also starts the runs its hand-offs to
+ * other subjects asked for (Q267): at settle, not after the warm window; one started comes off
+ * `state.starts`, so the end doesn't start it again. Each part runs even when an earlier one
+ * fails; the errors are returned.
  */
-export async function settleRun(ctx: BaseContext, run: Run, state: RunState): Promise<unknown[]> {
+export async function settleRun(
+  ctx: BaseContext,
+  run: Run,
+  state: RunState,
+  host?: Host,
+): Promise<unknown[]> {
   const errors: unknown[] = [];
   const attempt = async <T>(work: () => Promise<T>): Promise<T | undefined> => {
     try {
@@ -313,6 +326,23 @@ export async function settleRun(ctx: BaseContext, run: Run, state: RunState): Pr
   await attempt(() => tracker.removeLabel(run.subject, WORKING));
   const step = state.current ?? state.done.at(-1);
   if (step) await attempt(() => ctx.trackers.of(step.subject).removeLabel(step.subject, labelOf(step.task)));
+  if (host && state.end?.kind === "done") errors.push(...(await startRuns(state, host)));
+  return errors;
+}
+
+/** Starts the runs `state.starts` names that aren't started yet, as try 1; one that fails is tried again by the end. */
+async function startRuns(state: RunState, host: Host): Promise<unknown[]> {
+  const errors: unknown[] = [];
+  for (const subject of state.starts) {
+    if (state.started.includes(subject.key)) continue;
+    try {
+      await host.startRun(subject, 1);
+      state.started.push(subject.key);
+      console.log(`Started a run on ${describeSubject(subject)}.`);
+    } catch (error) {
+      errors.push(error);
+    }
+  }
   return errors;
 }
 
@@ -400,13 +430,7 @@ export async function endRun(ctx: BaseContext, run: Run, host: Host): Promise<un
     for (const subject of [pr, own ? run.subject : undefined]) {
       if (subject && !state.starts.some((s) => s.key === subject.key)) state.starts.push(subject);
     }
-    for (const subject of state.starts) {
-      const started = await attempt(async () => {
-        await host.startRun(subject, 1);
-        return true;
-      });
-      if (started) console.log(`Started a run on ${describeSubject(subject)}.`);
-    }
+    errors.push(...(await startRuns(state, host)));
     return errors;
   }
 

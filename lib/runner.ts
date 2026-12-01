@@ -29,6 +29,7 @@ import {
   wakeRun,
   writeState,
   type BaseContext,
+  type Host,
   type Result,
   type Run,
   type RunState,
@@ -80,6 +81,7 @@ import {
   setAsideStoppedWork,
   type Push,
   type SetAside,
+  wipBranch,
 } from "./workspace.ts";
 
 /**
@@ -131,6 +133,8 @@ export type RunnerContext = BaseContext & {
   classifyMs?: number;
   /** How long the run listens after it ends, in minutes, reset by each new input: 0 for never. */
   listenMinutes?: number;
+  /** Starts the runs a hand-off asks for on other subjects, as the run settles (Q267); none, none start there. */
+  host?: Host;
   /** The agent's own OS user; none runs the agent as the runner. */
   agentUser?: AgentUser;
 };
@@ -271,6 +275,20 @@ async function doTasks(
   return state.end;
 }
 
+/**
+ * A retro on a closed PR deletes the PR's `agent/<key>-wip` branch (Q268), where a stopped task's
+ * work went; one already gone is fine, and a failure only says so: the retro has done its work. A
+ * ticket that ends without a PR gets no retro, so nothing deletes its branch.
+ */
+async function deleteWip(ctx: RunnerContext, subject: SubjectRef): Promise<void> {
+  try {
+    const { headRef } = await ctx.gh.pull(issueRef(subject));
+    await ctx.gh.deleteBranch(subject.repo, wipBranch(headRef, subject.key));
+  } catch (error) {
+    console.error("Deleting the -wip branch failed:", error);
+  }
+}
+
 /** Shares the run's checkout and the agent's home with the agent's own user, when it has one: the agent works in them. */
 async function shareRunFiles(ctx: RunnerContext): Promise<void> {
   if (!ctx.agentUser) return;
@@ -314,7 +332,7 @@ async function listenOn(ctx: RunnerContext, state: RunState, ears: Ears): Promis
   try {
     const { gh, trackers } = await ctx.connect();
     fresh = { ...ctx, gh, trackers };
-    for (const error of await settleRun(fresh, ctx.run, state)) console.error(error);
+    for (const error of await settleRun(fresh, ctx.run, state, ctx.host)) console.error(error);
     await writeState(ctx.stateFile, state);
     const subjects = await watched(fresh, state);
     // What came after the last task read its subject is new, on a PR the run opened as on its own.
@@ -423,7 +441,7 @@ async function doTask(
   // code otherwise runs it with prepare_checkout. A setup that fails before the agent fails the task.
   const setUp = async (): Promise<string> => {
     if (state.setupRan) return `${SETUP_SCRIPT} already ran in this run: the checkout is ready.`;
-    await runSetup(files.checkout, files.logFile, ctx.env);
+    await runSetup(files.checkout, files.logFile, ctx.env, ctx.agentUser ? asTheAgent(ctx) : undefined);
     state.setupRan = true;
     return `${SETUP_SCRIPT} ran: the checkout is ready.`;
   };
@@ -562,6 +580,7 @@ async function doTask(
     await tracker.comment(step.subject, `${fallbackReply(step.task, "success", 1)}\n\n${tag}`);
 
   await endTask(ctx, run, state, step);
+  if (afterCloseOf(step.task)) await deleteWip(ctx, step.subject);
   state.done.push({
     ...step,
     ...(delivered.pushed ? { pushed: true } : {}),

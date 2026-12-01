@@ -121,6 +121,10 @@ without the factory's secrets (`lib/setup.ts`): no App key or token, no Jira cre
 Actions file that sets a later step's environment. Its output goes in the job's log and the run log; a setup that
 fails fails the run before the agent starts. Without one, the agent installs what it needs itself.
 
+When the agent runs as its own user (`FACTORY_AGENT_USER`), so does `factory:setup`: through sudo, in that
+user's home, without the runner's environment and without sudo rights, so it can't install system packages.
+A repo that needs system packages installs them in its caller workflow, before the factory step.
+
 ## One run per subject
 
 A run does one or more tasks on one ticket or PR, one after the other in one job

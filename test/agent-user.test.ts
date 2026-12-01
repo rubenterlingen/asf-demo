@@ -88,6 +88,37 @@ test("the agent runs as its own OS user: through sudo, in its own home, with its
   assert.match(shared, /u:factory-agent:rwX/);
 });
 
+test("factory:setup runs as the agent user, through sudo and never as the runner, in the agent's home and without the factory's secrets", async () => {
+  world.gh.addSubject(7, "ticket");
+  const dump = join(world.dir, "setup-env.json");
+  world.commitToMain({
+    "package.json": JSON.stringify({
+      name: "portfolio",
+      packageManager: "npm@10.9.2",
+      scripts: {
+        "factory:setup": `node -e "require('fs').writeFileSync(process.argv[1], JSON.stringify({ home: process.env.HOME, names: Object.keys(process.env) }))" ${dump}`,
+      },
+    }),
+  });
+  const job = world.job({ number: 7, agentUser: true, claude: { reply: "Done." } });
+
+  const { begin, run } = await job.all();
+
+  assert.equal(begin.code, 0, begin.output);
+  assert.equal(run.code, 0, run.output);
+  const calls = job.sudoLog("calls").split("\n").filter(Boolean);
+  const setup = calls.filter((c) => c.includes("factory:setup"));
+  assert.equal(setup.length, 1);
+  assert.match(
+    setup[0] ?? "",
+    /^-n -u factory-agent -- env HOME=\S+ PATH=\S+ env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 npm run factory:setup$/,
+  );
+  const seen = JSON.parse(readFileSync(dump, "utf8")) as { home: string; names: string[] };
+  assert.equal(seen.home, join(job.agentDir, "home"));
+  for (const name of ["FACTORY_APP_PRIVATE_KEY", "FACTORY_ACTIONS_TOKEN", "JIRA_API_TOKEN", "GH_TOKEN"])
+    assert.ok(!seen.names.includes(name), `${name} stays with the runner`);
+});
+
 test("no token the factory's tools write with is anywhere the agent can read: its MCP config, its environment or its folder", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const seen = join(world.dir, "env");

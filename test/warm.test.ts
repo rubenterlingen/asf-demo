@@ -80,6 +80,45 @@ test("after a normal end the run listens, agent:working off and no working comme
   assert.ok(Date.now() - started_ < 20_000);
 });
 
+test("a hand-off to another subject starts its run when the run settles, before the warm window ends", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const pr = world.gh.addSubject(8, "pr", "agent/7");
+  pr.labels.push("agent");
+  pr.closes.push(7);
+  world.gh.comment(8, "ruben", "Is the plan right?");
+  const job = world.job({
+    number: 8,
+    task: "comment-response",
+    pollMs: 200,
+    listenMinutes: 0.2,
+    claude: {
+      tools: {
+        calls: [
+          { name: "hand_off", args: { task: "plan", on: "7" } },
+          { name: "reply", args: { text: "Handing this to plan on #7." } },
+        ],
+      },
+    },
+  });
+
+  await job.begin();
+  let finished = false;
+  const running = job.run().then((exit) => {
+    finished = true;
+    return exit;
+  });
+  await until(() => started().length > 0, "the hand-off's run");
+  assert.equal(finished, false, "started while the run still listens");
+  assert.deepEqual(started(), ["#7"]);
+  const run = await running;
+  const end = await job.end();
+
+  assert.equal(run.code, 0, run.output);
+  assert.equal(end.code, 0, end.output);
+  assert.deepEqual(started(), ["#7"], "the end starts it no second time");
+});
+
 for (const agent of ["claude", "copilot"] as const) {
   test(`the same task again in the warm window resumes its agent's session; a different task starts afresh (${agent})`, async () => {
     world.gh.addSubject(7, "ticket").labels.push("agent");

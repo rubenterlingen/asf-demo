@@ -3,12 +3,15 @@
 // (`setup` in lib/tasks.ts): before implement's agent, or when the agent calls prepare_checkout. The
 // agent then finds the repo's tools in place, such as its browsers for e2e tests. Plan and review
 // never get it, as a setup can take minutes. The factory knows no repo's tools: the repo names
-// them. The script is target code, run on the runner before the sandbox (#74), like the agent
-// (docs/adr/0001), so it gets the run's environment without the factory's secrets.
+// them. The script is target code, which the agent may have changed by then (plan works in the
+// checkout first), so with an agent user it runs as that user, through sudo like the agent and
+// never as the runner (docs/adr/0001); without one, as the runner, with the run's environment
+// minus the factory's secrets.
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import type { AsAgent } from "./agent-user.ts";
 
 /** The package.json script a target repo sets itself up with. */
 export const SETUP_SCRIPT = "factory:setup";
@@ -42,10 +45,16 @@ function setupCommand(packageManager: unknown): [string, string[]] {
 
 /**
  * Runs the target's `factory:setup` in `checkout`, when its package.json has one, with `env` without
- * The factory's secrets. Its output goes to the job's log and, each line with its time, to the run log
+ * the factory's secrets. With `as`, the agent user's way of running a command, it runs as the
+ * agent user instead, in its home and with its own environment. Its output goes to the job's log and, each line with its time, to the run log
  * `logFile`. A setup that fails throws, which fails Begin: the agent never starts.
  */
-export async function runSetup(checkout: string, logFile: string, env: NodeJS.ProcessEnv): Promise<void> {
+export async function runSetup(
+  checkout: string,
+  logFile: string,
+  env: NodeJS.ProcessEnv,
+  as?: AsAgent,
+): Promise<void> {
   const file = join(checkout, "package.json");
   const pkg = existsSync(file)
     ? (JSON.parse(await readFile(file, "utf8")) as {
@@ -61,10 +70,14 @@ export async function runSetup(checkout: string, logFile: string, env: NodeJS.Pr
   await mkdir(dirname(logFile), { recursive: true });
   stamped(logFile, [`${command} ${args.join(" ")}`]);
   const code = await new Promise<number | null>((done, fail) => {
-    const child = spawn(command, args, {
+    // No prompt to download the package manager: nobody answers it.
+    const noPrompt = { COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" };
+    const run = as
+      ? as("env", ["COREPACK_ENABLE_DOWNLOAD_PROMPT=0", command, ...args])
+      : { file: command, args, env: { ...withoutSecrets(env), ...noPrompt } };
+    const child = spawn(run.file, run.args, {
       cwd: checkout,
-      // No prompt to download the package manager: nobody answers it.
-      env: { ...withoutSecrets(env), COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" },
+      env: run.env,
       stdio: ["ignore", "pipe", "pipe"],
     });
     for (const stream of [child.stdout, child.stderr]) {

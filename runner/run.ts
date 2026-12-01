@@ -8,6 +8,7 @@ import {
   agentHome,
   agentUser as agentUserOf,
   apiUrl,
+  actionsHost,
   connectFromEnv,
   connectRuns,
   FACTORY_ROOT,
@@ -80,6 +81,7 @@ const end = await runTasks({
   env,
   signal: controller.signal,
   listenMinutes: listenMinutes(),
+  host: actionsHost(),
   ...(agentUser ? { agentUser } : {}),
   // A workflow passes an unset input as empty: no shorter limit.
   ...(Number(process.env.FACTORY_AGENT_MINUTES)

@@ -407,6 +407,19 @@ test("a retro PR is a factory PR: agent:review on it starts its review", async (
   assert.match(exit.output, /Starting review on .*#21/);
 });
 
+test("a retro deletes the agent/<key>-wip branch of the PR it looked back on", async () => {
+  const pr = world.gh.addSubject(8, "pr", "agent/7");
+  pr.labels.push("agent:retro");
+  pr.state = "MERGED";
+  const human = humanPr();
+  human.labels.push("agent:retro");
+
+  await world.job({ number: 8, task: "retro", claude: { reply: "Nothing to file." } }).all();
+  await world.job({ number: 20, task: "retro", claude: { reply: "Nothing to file." } }).all();
+
+  assert.deepEqual(world.gh.deletedBranches, ["agent/7-wip", "agent/20-wip"]);
+});
+
 test("a retro's end pushes its branch and opens the retro PR the agent staged, beside its reply", async () => {
   humanPr().labels.push("agent:retro");
   const job = world.job({
