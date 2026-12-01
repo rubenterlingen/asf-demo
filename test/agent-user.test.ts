@@ -321,6 +321,9 @@ test("a plan beside a task runs as factory-plan, in its own folder and home, fro
 
 test("a plan beside whose time is up is killed at once with pkill -u factory-plan, while the task works on", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
+  // Its time takes in making its copy and starting its agent, however slow the machine: what's
+  // timed is only when it's killed, after it.
+  const besideMs = 12_000;
   const paused = join(world.dir, "paused");
   const release = join(world.dir, "release");
   const hung = join(world.dir, "beside-hung");
@@ -328,7 +331,7 @@ test("a plan beside whose time is up is killed at once with pkill -u factory-pla
     number: 7,
     task: "implement",
     pollMs: 200,
-    besideMs: 3000,
+    besideMs,
     agentUser: true,
     claude: {
       tasks: {
@@ -344,19 +347,19 @@ test("a plan beside whose time is up is killed at once with pkill -u factory-pla
   await until(() => existsSync(paused), "implement to start");
   const asked = world.gh.comment(7, "ruben", "Also make it red.");
   await until(() => world.gh.reactions.some((r) => r.id === asked.id), "the entry heard");
-  // The plan beside starts now: its 3 s run from here.
+  // The plan beside starts now: its time runs from here.
   const heardAt = Date.now();
   const started = await until(() => existsSync(hung), "the plan beside to start").catch((e: unknown) => e);
   const pid = Number(existsSync(hung) ? readFileSync(hung, "utf8") : "0");
   await until(() => !alive(pid), "the plan beside to end").catch(() => undefined);
-  // At its 3 s, not 2 s later, when a stopped agent's time to exit by itself is up.
+  // At its time, not 2 s later, when a stopped agent's time to exit by itself is up.
   const killedAfter = Date.now() - heardAt;
   writeFileSync(release, "");
   const run = await running;
   await job.end();
 
   assert.equal(started, undefined, run.output);
-  assert.ok(killedAfter < 4300, `killed after ${String(killedAfter)} ms`);
+  assert.ok(killedAfter < besideMs + 1300, `killed after ${String(killedAfter)} ms`);
   assert.equal(run.code, 0, run.output);
 });
 

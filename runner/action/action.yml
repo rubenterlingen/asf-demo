@@ -18,8 +18,8 @@ inputs:
   try:
     description: Which try of the run this is; a failed try starts the next.
     default: "1"
-  event:
-    description: The event as JSON (lib/event.ts), when it isn't the workflow's own; empty for none.
+  trigger:
+    description: The trigger as JSON (lib/trigger.ts), when it isn't the workflow's own event; empty for none.
     default: ""
   factory-repo:
     description: The factory's own repo, owner/name, where a retro files the factory's tickets.
@@ -93,7 +93,7 @@ runs:
         FACTORY_REPO: ${{ inputs.repo }}
         FACTORY_NUMBER: ${{ inputs.number }}
         FACTORY_TRY: ${{ inputs.try }}
-        FACTORY_EVENT: ${{ inputs.event }}
+        FACTORY_TRIGGER: ${{ inputs.trigger }}
         FACTORY_APP_CLIENT_ID: ${{ inputs.app-client-id }}
         FACTORY_APP_PRIVATE_KEY: ${{ inputs.app-private-key }}
         JIRA_EMAIL: ${{ inputs.jira-email }}

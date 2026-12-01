@@ -6,7 +6,7 @@
 import { existsSync } from "node:fs";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { commentsOn } from "./comments.ts";
-import type { Event } from "./event.ts";
+import type { Trigger } from "./trigger.ts";
 import type { GitHub } from "./github.ts";
 import { NEEDS_HUMAN, WORKING } from "./labels.ts";
 import { changesSince } from "./input.ts";
@@ -23,7 +23,7 @@ import {
 } from "./reply.ts";
 import { route, type RouterContext } from "./router.ts";
 import { attemptName, MAX_TRIES, stepName, type DoneStep, type Step } from "./runs.ts";
-import { describeSubject, repoPath, type Kind, type SubjectRef } from "./subject.ts";
+import { describeSubject, queueOf, repoPath, type Kind, type SubjectRef } from "./subject.ts";
 import type { SubjectView } from "./tracker.ts";
 import { namingTicket, trackerConfigOf, type Trackers } from "./trackers.ts";
 import { pushBranch, type Push } from "./workspace.ts";
@@ -123,7 +123,7 @@ export async function showWorking(ctx: BaseContext, run: Run, state: RunState, l
 }
 
 /**
- * Starts a run on `event`: the routing step, then, when it picked a first step, the workspace
+ * Starts a run on `trigger`: the routing step, then, when it picked a first step, the workspace
  * (`prepare`, which returns the run's branch), the working comment with its checklist, and
  * agent:working. A run the factory started itself carries on from its earlier try's working
  * comment. Writes the run's state, with `startedAt` as when the run began, and returns the router's
@@ -131,12 +131,12 @@ export async function showWorking(ctx: BaseContext, run: Run, state: RunState, l
  */
 export async function beginRun(
   run: Run,
-  event: Event,
+  trigger: Trigger,
   ctx: BaseContext,
   prepare: (step: Step, view: SubjectView) => Promise<string>,
   startedAt = Date.now(),
 ): Promise<string> {
-  const routed = await route(event, ctx);
+  const routed = await route(trigger, ctx);
   const { step } = routed;
   if (!step) return routed.line;
   const tracker = ctx.trackers.of(run.subject);
@@ -278,8 +278,11 @@ export async function endTask(ctx: BaseContext, run: Run, state: RunState, step:
 export type Host = {
   /** Whether a run of the factory is at work on `subject` now, other than this one (Q225). */
   activeRun: (subject: SubjectRef) => Promise<boolean>;
-  /** Starts a run of the factory on `subject`, as try `tryNumber`: a resume, as the router reads it. */
-  startRun: (subject: SubjectRef, tryNumber: number) => Promise<void>;
+  /**
+   * Starts a run of the factory on `subject`, as try `tryNumber`, in the subject's `queue`
+   * (lib/subject.ts queueOf): a resume, as the router reads it.
+   */
+  startRun: (subject: SubjectRef, tryNumber: number, queue: string) => Promise<void>;
 };
 
 /**
@@ -326,17 +329,17 @@ export async function settleRun(
   await attempt(() => tracker.removeLabel(run.subject, WORKING));
   const step = state.current ?? state.done.at(-1);
   if (step) await attempt(() => ctx.trackers.of(step.subject).removeLabel(step.subject, labelOf(step.task)));
-  if (host && state.end?.kind === "done") errors.push(...(await startRuns(state, host)));
+  if (host && state.end?.kind === "done") errors.push(...(await startRuns(ctx, state, host)));
   return errors;
 }
 
 /** Starts the runs `state.starts` names that aren't started yet, as try 1; one that fails is tried again by the end. */
-async function startRuns(state: RunState, host: Host): Promise<unknown[]> {
+async function startRuns(ctx: BaseContext, state: RunState, host: Host): Promise<unknown[]> {
   const errors: unknown[] = [];
   for (const subject of state.starts) {
     if (state.started.includes(subject.key)) continue;
     try {
-      await host.startRun(subject, 1);
+      await host.startRun(subject, 1, await queueFor(ctx, subject));
       state.started.push(subject.key);
       console.log(`Started a run on ${describeSubject(subject)}.`);
     } catch (error) {
@@ -344,6 +347,12 @@ async function startRuns(state: RunState, host: Host): Promise<unknown[]> {
     }
   }
   return errors;
+}
+
+/** The queue `subject`'s runs wait in, as its tracker shows the subject. */
+async function queueFor(ctx: BaseContext, subject: SubjectRef): Promise<string> {
+  const view = await ctx.trackers.of(subject).read(subject);
+  return queueOf(subject, view.kind, view.headRef);
 }
 
 /**
@@ -420,17 +429,16 @@ export async function endRun(ctx: BaseContext, run: Run, host: Host): Promise<un
 
   if (end.kind === "done") {
     errors.push(...(await settleRun(ctx, run, state)));
-    // Input on a ticket's PR since its run's last task boundary waited for agent:working to come
-    // off (lib/router.ts): the PR gets a run of its own for it. Input on the run's own subject that
-    // no task answered came while it worked, and a later try or run may have taken the place of the
-    // run that came for it: the subject gets a new run for it.
+    // Input on a ticket's PR since its run's last task boundary, or on the run's own subject, that
+    // no task answered came while it worked: the run waiting behind this one may find it, but a
+    // safety net starts a run for it all the same.
     const pr =
       state.kind === "ticket" ? await attempt(() => unansweredPr(ctx, run, state.branch)) : undefined;
     const own = await attempt(() => unanswered(ctx, run.subject));
     for (const subject of [pr, own ? run.subject : undefined]) {
       if (subject && !state.starts.some((s) => s.key === subject.key)) state.starts.push(subject);
     }
-    errors.push(...(await startRuns(state, host)));
+    errors.push(...(await startRuns(ctx, state, host)));
     return errors;
   }
 
@@ -439,7 +447,7 @@ export async function endRun(ctx: BaseContext, run: Run, host: Host): Promise<un
   if (end.result !== "cancelled" && run.try < MAX_TRIES) {
     const retried = await attempt(async () => {
       await showWorking(ctx, run, state, "Something went wrong: I'm trying again…");
-      await host.startRun(run.subject, run.try + 1);
+      await host.startRun(run.subject, run.try + 1, await queueFor(ctx, run.subject));
       return true;
     });
     if (retried) {

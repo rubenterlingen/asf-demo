@@ -1105,7 +1105,7 @@ export class FakeGitHub {
       const run = this.workflowRuns.find((r) => r.id === Number(match?.[1]));
       if (!run) return { status: 404, body: { message: "Not Found" } };
       // One job per run, with the run's ID.
-      const job = { id: run.id, name: run.jobName ?? "route", status: run.status };
+      const job = { id: run.id, name: run.jobName ?? "run", status: run.status };
       return { status: 200, body: { total_count: 1, jobs: [job] } };
     }
     if (method === "GET" && (match = /^\/jobs\/(\d+)\/logs$/.exec(path))) {
@@ -1498,7 +1498,11 @@ class GraphView {
       lastEditedAt: subject.lastEditedAt,
       editor: subject.editor ? { login: subject.editor.replace(/\[bot\]$/, "") } : null,
       ...(subject.kind === "pr"
-        ? { headRefName: subject.headRef, isCrossRepository: subject.fromFork ?? false }
+        ? {
+            headRefName: subject.headRef,
+            headRefOid: subject.headOid,
+            isCrossRepository: subject.fromFork ?? false,
+          }
         : {}),
       comments: this.page(subject.comments, undefined, this.comment),
       ...(subject.kind === "pr" ? { reviews: this.page(subject.reviews, undefined, this.review) } : {}),

@@ -1,31 +1,33 @@
-// The routing step, before the run waits for its subject: whether the event starts a run at all,
-// and on which subject, for the run's concurrency group. Begin routes again once the run's turn
-// comes, as the subject may have changed meanwhile.
+// The routing step, the run job's first: whether the subject's state asks for work at all, before
+// the job sets up the agents' users, installs their CLI and mints their token. Its outputs name the
+// subject, and the first task, empty for none, which ends the job at once. A run that waited in
+// another queue than its subject's starts a run in that one instead. Begin routes again once the
+// heavy steps are done, as the subject may have changed meanwhile.
 import { appendFileSync } from "node:fs";
-import { actionsActiveRun, connectFromEnv, connectRuns, readEvent, readRun } from "../../lib/env.ts";
-import { route } from "../../lib/router.ts";
-import { describeSubject, repoPath } from "../../lib/subject.ts";
+import { actionsHost, connectFromEnv, readRun, readTrigger } from "../../lib/env.ts";
+import { route, type Routed } from "../../lib/router.ts";
+import { repoPath } from "../../lib/subject.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
 
 const run = readRun();
 const { gh, login } = await connectFromEnv(run);
-const event = readEvent(run, login);
+const trigger = readTrigger(run, login);
 try {
-  const routed = event
-    ? await route(event, {
+  const queue = process.env.FACTORY_QUEUE;
+  const routed: Routed = trigger
+    ? await route(trigger, {
         gh,
         trackers: connectTrackers(gh),
         appLogin: login,
-        activeRun: (subject) => actionsActiveRun(connectRuns())(subject),
+        ...(queue ? { queue } : {}),
       })
-    : { line: `Ignored: ${process.env.GITHUB_EVENT_NAME ?? "the event"} isn't about a ticket or PR.` };
+    : { line: `Ignored: ${process.env.GITHUB_EVENT_NAME ?? "the trigger"} isn't about a ticket or PR.` };
   console.log(routed.line);
+  if (routed.requeue) await actionsHost().startRun(run.subject, run.try, routed.requeue);
   const outputs = {
     repo: repoPath(run.subject.repo),
     number: run.subject.key,
     task: routed.step?.task ?? "",
-    // The subject the run works on, as its run job's name carries it (lib/env.ts actionsActiveRun).
-    subject: describeSubject(routed.step?.subject ?? run.subject),
   };
   const file = process.env.GITHUB_OUTPUT;
   if (file)

@@ -8,7 +8,7 @@ import type { AgentName, Effort } from "./agent.ts";
 import { agentUserFrom } from "./agent-user.ts";
 import { connect, connectAsApp, type FactoryRepo, type Permissions } from "./github.ts";
 import type { Host, Run } from "./base.ts";
-import { eventFromWebhook, parseEvent, resume, type Event, type Webhook } from "./event.ts";
+import { parseTrigger, resume, triggerFromWebhook, type Trigger, type Webhook } from "./trigger.ts";
 import { describeSubject, parseKey, parseRepo, repoPath, type SubjectRef } from "./subject.ts";
 
 export function required(name: string): string {
@@ -56,15 +56,15 @@ export function readRun(): Run {
 }
 
 /**
- * The event the run starts on: FACTORY_EVENT, the JSON a dispatch passes on, as the receiver does
- * for Jira; the webhook event a team repo's workflow passes on; or, for a run the factory started
- * itself, a resume.
+ * The trigger the run starts on: FACTORY_TRIGGER, the JSON a dispatch passes on, as the receiver
+ * does for Jira; the webhook event a team repo's workflow passes on; or, for a run the factory
+ * started itself, a resume.
  */
-export function readEvent(run: Run, appLogin: string): Event | undefined {
-  const given = set("FACTORY_EVENT");
-  if (given) return parseEvent(given);
+export function readTrigger(run: Run, appLogin: string): Trigger | undefined {
+  const given = set("FACTORY_TRIGGER");
+  if (given) return parseTrigger(given);
   const hook = webhook();
-  if (hook) return eventFromWebhook(hook.name, hook.payload);
+  if (hook) return triggerFromWebhook(hook.name, hook.payload);
   return resume(run.subject, appLogin);
 }
 
@@ -86,9 +86,9 @@ export const ownRepo = (): string => set("FACTORY_OWN_REPO") ?? required("GITHUB
  * Whether a run of the factory is at work on a subject, as Actions shows it (Q225): a run of
  * `runs.repo` other than this one, in progress or waiting its turn, whose name carries the subject,
  * as the workflows' run-name has it, `factory · owner/name#42 · try 1`; or one of whose jobs not yet
- * done does, as factory.yml names its run job for the subject its route picked, `factory ·
- * owner/name#42 · run` (`factory / …` when a caller's workflow runs it), which can be another than
- * the event's. The separator after the subject keeps #4 from matching #42.
+ * done does, as factory.yml names its run job for its trigger's subject, `factory · owner/name#42 ·
+ * run` (`factory / …` when a caller's workflow runs it). The separator after the subject keeps #4
+ * from matching #42.
  */
 export const actionsActiveRun =
   (runs: FactoryRepo, self = process.env.GITHUB_RUN_ID) =>
@@ -105,13 +105,13 @@ export const actionsActiveRun =
 
 /**
  * Starting a run on Actions: a dispatch of the workflow this run runs from, in the repo it runs
- * in, with the App's token, so the new run shares this one's concurrency group per subject.
+ * in, with the App's token, and the subject's queue, which the workflow's concurrency group takes.
  * GITHUB_WORKFLOW_REF names the workflow: a team repo's caller, or factory.yml itself.
  */
 export function actionsHost(): Host {
   return {
     activeRun: (subject) => actionsActiveRun(connectRuns())(subject),
-    startRun: async (subject, tryNumber) => {
+    startRun: async (subject, tryNumber, queue) => {
       const runsIn = required("GITHUB_REPOSITORY");
       const [path = "", ref = ""] = required("GITHUB_WORKFLOW_REF").split("@");
       const file = path.split("/").at(-1) ?? "";
@@ -127,6 +127,7 @@ export function actionsHost(): Host {
           repo: repoPath(subject.repo),
           number: subject.key,
           try: String(tryNumber),
+          queue,
         });
       } finally {
         await gh.revokeToken();

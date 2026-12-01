@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { BOT_LOGIN, INSTALLATION_ID } from "./support/fake-github.ts";
 import { runBin } from "./support/bin.ts";
-import { REPO, World } from "./support/world.ts";
+import { REPO, WORKFLOW_REF, World } from "./support/world.ts";
 
 let world: World;
 beforeEach(async () => {
@@ -304,37 +304,50 @@ test("a team repo's workflow passes its GitHub event on: the run reads it from A
 
   const { begin } = await job.all();
 
-  assert.match(begin.output, /Starting plan on .*#7\./);
+  assert.match(begin.output, /Starting plan on .*#7, for its unanswered input\./);
   assert.deepEqual(world.gh.replies(7), ["Blue it is."]);
 });
 
-test("the routing step outside the run's concurrency names the subject, and the first task when there is one", async () => {
+test("the routing step, the run job's first, names the subject and the first task, or none; a run in the wrong queue starts one in the right one", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   world.gh.addSubject(9, "ticket");
+  world.gh.addSubject(8, "pr", "agent/7").labels.push("agent");
+  const comment = world.gh.comment(8, "ruben", "Why fetchAll?");
   const outputs = (number: number) => join(world.dir, `outputs-${String(number)}`);
-  const env = (number: number) => ({
+  const env = (number: number, queue: string, trigger: object) => ({
     GITHUB_API_URL: world.gh.url,
     GITHUB_OUTPUT: outputs(number),
     GITHUB_EVENT_NAME: "workflow_dispatch",
     GITHUB_REPOSITORY: "rubenterlingen/asf-demo",
+    GITHUB_WORKFLOW_REF: WORKFLOW_REF,
     GITHUB_RUN_ID: "1",
     GITHUB_RUN_ATTEMPT: "1",
     FACTORY_REPO: REPO,
     FACTORY_NUMBER: String(number),
-    FACTORY_EVENT: JSON.stringify(
-      world.payload({ number, event: "issues", action: "labeled", label: "agent" }),
-    ),
+    FACTORY_QUEUE: queue,
+    FACTORY_TRIGGER: JSON.stringify(world.payload({ number, ...trigger })),
     ...world.appEnv,
   });
+  const labeled = { event: "issues", action: "labeled", label: "agent" };
 
-  const routed = await runBin("route.ts", env(7), join(world.dir, "summary-7.md"));
-  const ignored = await runBin("route.ts", env(9), join(world.dir, "summary-9.md"));
+  const routed = await runBin("route.ts", env(7, "agent/7", labeled), join(world.dir, "summary-7.md"));
+  const ignored = await runBin("route.ts", env(9, "agent/9", labeled), join(world.dir, "summary-9.md"));
+  const requeued = await runBin(
+    "route.ts",
+    env(8, "pr-8", { comment_id: comment.id }),
+    join(world.dir, "summary-8.md"),
+  );
 
   assert.equal(routed.code, 0, routed.output);
-  // The subject names the run job (factory.yml), as whether it has a run at work is read from it.
-  assert.equal(readFileSync(outputs(7), "utf8"), `repo=${REPO}\nnumber=7\ntask=plan\nsubject=${REPO}#7\n`);
-  assert.equal(readFileSync(outputs(9), "utf8"), `repo=${REPO}\nnumber=9\ntask=\nsubject=${REPO}#9\n`);
+  assert.equal(readFileSync(outputs(7), "utf8"), `repo=${REPO}\nnumber=7\ntask=plan\n`);
+  assert.equal(readFileSync(outputs(9), "utf8"), `repo=${REPO}\nnumber=9\ntask=\n`);
   assert.match(ignored.output, /isn't a factory ticket or PR/);
+  assert.equal(requeued.code, 0, requeued.output);
+  assert.equal(readFileSync(outputs(8), "utf8"), `repo=${REPO}\nnumber=8\ntask=\n`);
+  assert.deepEqual(
+    world.gh.workflowRuns.map((run) => run.inputs),
+    [{ repo: REPO, number: "8", try: "1", queue: "agent/7" }],
+  );
   assert.deepEqual(world.gh.working(7), [], "it posts nothing");
   assert.equal(
     world.gh.subject(7).comments.some((c) => c.author === BOT_LOGIN),

@@ -112,8 +112,16 @@ _Avoid_: placeholder, status comment
 A comment, review or edit to a ticket or PR by someone allowed to direct the factory there; never the factory's own words.
 _Avoid_: user input, feedback
 
+**Trigger**:
+Whatever starts a run: a GitHub event, a Jira event the webhook receiver passes on, or the factory itself, as for a retry. It only names the subject to look at.
+_Avoid_: event (GitHub's own event is one kind of trigger)
+
+**Queue**:
+Where a subject's runs wait, one at work at a time: a ticket and its PRs share one. A waiting run that a newer one replaces loses nothing.
+_Avoid_: concurrency group, lock
+
 **Router**:
-The routing step at the start of each run: it picks the run's first task from the event, or ends the run.
+The routing step at the start of each run: it picks the run's first task from the subject's state, or ends the run.
 _Avoid_: dispatcher
 
 **Retry**:
@@ -121,7 +129,7 @@ A new try of a run that failed, which the factory starts itself and which carrie
 _Avoid_: re-run (a re-run is started by hand on Actions)
 
 **Webhook receiver**:
-The endpoint where Jira sends its webhook's events, which answers at once and then starts a run for each.
+The endpoint where Jira sends its webhook's events, which answers at once and then starts a run for each, as its trigger.
 _Avoid_: webhook server, listener
 
 **Live test**:

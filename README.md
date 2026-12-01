@@ -139,19 +139,24 @@ A repo that needs system packages installs them in its caller workflow, before t
 A run does one or more tasks on one ticket or PR, one after the other in one job
 (`.github/workflows/factory.yml`):
 
-1. **The routing step** (`lib/router.ts`) picks the run's first task from the event, or ends the
-   run (`lib/routes.ts`):
-   - On a ticket, `agent` or `agent:plan` starts plan, and so does a person's input: plan reads
-     the whole conversation and carries the grilling on. `agent:implement` starts implement.
-   - On a PR, opening it, a push, `agent` or `agent:review` starts a review; a person's comment,
-     review or thread reply starts plan, with the PR's diff and review threads, which answers in
-     the thread written in and decides what runs: implement on the PR's branch with the
-     instruction, a review, or nothing more. On a PR whose branch isn't the factory's, plan only
-     answers. A person's PR without `agent` gets nothing, unless their input mentions the App as
-     `@<its slug>`.
-   - A PR that closes gets a retro when something went wrong on it, as its own run.
-   - Input an earlier run already answered starts nothing; a run on an event without a route
-     still answers input left unanswered.
+1. **The routing step** (`lib/router.ts`), the run job's first, picks the run's first task from
+   the subject's state, or ends the job before any setup. Whatever started the run is its
+   trigger: a GitHub event, a Jira event the receiver passes on, or a run the factory starts
+   itself, as End's next try. The trigger names the subject, and its author must direct the
+   factory; the subject's state decides, in this order:
+   - A failed try's checklist carries on from its first task not done.
+   - A closed PR gets a retro, once, when something went wrong on it.
+   - A task label still on (`agent:plan`, `agent:implement`, `agent:review`) starts its task: it
+     comes off when the task ends.
+   - A person's input no reply has handled starts plan: on a ticket it carries the grilling on;
+     on a PR, with the PR's diff and review threads, it answers in the thread written in and
+     decides what runs: implement on the PR's branch with the instruction, a review, or nothing
+     more. On a PR whose branch isn't the factory's, plan only answers. A person's PR without
+     `agent` gets nothing, unless their input mentions the App as `@<its slug>`.
+   - A factory PR that has no review from the factory, or whose head moved since its last one,
+     gets a review.
+   - A ticket with `agent` that the factory never answered starts plan, but for a retro ticket,
+     which waits for a person.
 2. **The runner** (`lib/runner.ts`) does each task as a CLI call with its own prompt, against the
    run's one factory tool server. The same task again right after itself, as plan after new input
    in the warm window, carries on its agent's session (Sandcastle's `resumeSession`) when the
@@ -183,21 +188,24 @@ start and end; `agent:working` while the run works; and the task label of the ta
 factory keeps no state of its own between runs: the task labels, the working comment's checklist,
 `agent/<key>` and its PR, and the tags on its replies say where a subject stands.
 
-One run at a time works on a subject: the run's job has a concurrency group per subject, with
-`cancel-in-progress: false`, so a run waits for the one at work, and a newer waiting run takes an
-older one's place; the routing step runs before that group, so an event the factory ignores never
-waits. Runs on a ticket and on its PR can overlap, so a PR run on `agent/<key>` whose ticket has a run at
-work posts nothing, and marks the input that started it with 👀; the ticket's run reads its PR at
-each task boundary, and its end starts the PR's run for input that came after. Whether a run is at
-work is read from the host, never from a label: `activeRun(subject)` behind the host adapter
-(`lib/base.ts` `Host`) lists the Actions runs in progress or waiting their turn, whose names carry
-their subject (`factory · owner/name#42 · try 1`), and their jobs, as the run job carries the
-subject its route picked (`factory · owner/name#42 · run`), so a run listening after its tasks,
-and one routed to another subject than its event's, count too.
+One run at a time works on a subject, and on a ticket and its PRs together: the run's job has a
+concurrency group per queue (`lib/subject.ts` `queueOf`), with `cancel-in-progress: false`. A
+ticket's queue is `agent/<key>`, which its PR from `agent/<key>` shares; a PR on another branch has
+`pr-<number>`, and a retro's PR, from `agent/retro-<number>`, its own. The caller builds the queue
+from the trigger; a comment on a PR doesn't say the PR's head, so it waits in `pr-<number>`, and a
+run there for a PR from `agent/` starts a run in the right queue instead. A run waits for the one
+at work, and a newer waiting run takes an older one's place, which loses nothing, as each routes
+from the subject's state. Input that comes while a run works is heard by that run's polling; the
+run waiting behind it then finds nothing open and stops. The end still starts a run for input
+left unanswered. Whether a run is at work is read from the host, never from a label:
+`activeRun(subject)` behind the host adapter (`lib/base.ts` `Host`) lists the Actions runs in
+progress or waiting their turn, whose names carry their subject (`factory · owner/name#42 · try
+1`), and their jobs, as the run job carries its trigger's subject (`factory · owner/name#42 ·
+run`), so a run listening after its tasks counts too.
 
 ## Team repos
 
-A team repo calls the central workflow on its events, as asf-demo does in
+A team repo calls the central workflow on its events, its triggers, as asf-demo does in
 `.github/workflows/factory-events.yml`:
 
 ```yaml
@@ -209,20 +217,32 @@ on:
   pull_request_review: { types: [submitted, edited] }
   pull_request_review_comment: { types: [created, edited] }
   workflow_dispatch:
-    inputs: { repo: { required: true }, number: { required: true }, try: { default: "1" } }
+    inputs:
+      { repo: { required: true }, number: { required: true }, try: { default: "1" }, queue: { required: true } }
 permissions: { actions: read, contents: read }
 jobs:
   factory:
     if: github.event_name == 'workflow_dispatch' || github.event.sender.type != 'Bot'
     uses: rubenterlingen/asf-demo/.github/workflows/factory.yml@main
-    with: { repo: "${{ inputs.repo }}", number: "${{ inputs.number }}", try: "${{ inputs.try }}" }
+    with:
+      repo: ${{ inputs.repo }}
+      number: ${{ inputs.number }}
+      try: ${{ inputs.try }}
+      queue: >-
+        ${{ inputs.queue
+        || (github.event.pull_request && (startsWith(github.event.pull_request.head.ref, 'agent/')
+        && github.event.pull_request.head.ref || format('pr-{0}', github.event.pull_request.number)))
+        || (github.event.issue.pull_request && format('pr-{0}', github.event.issue.number))
+        || format('agent/{0}', github.event.issue.number) }}
     secrets: inherit
 ```
 
 The `run-name` carries the subject: a called workflow's own isn't used, and the factory reads
 whether a subject has a run at work from the names of the runs not yet done, and of their jobs. The `if:` keeps the
 App's own events out, but for the runs the factory starts itself through
-`workflow_dispatch`, which share the subject's concurrency group in the team repo. The factory
+`workflow_dispatch`, which pass the subject's queue. `queue` is the subject's queue, built from the
+trigger with `format()` and `startsWith()`, as expressions can't cut strings: `agent/<number>` for
+an issue, a PR's head when it starts with `agent/`, else `pr-<number>`. The factory
 works as the platform team's App, with installation tokens; the App, its variables and secrets
 (`FACTORY_APP_CLIENT_ID`, `FACTORY_APP_PRIVATE_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`) live in the
 team repo or its organization, and the App is installed on the team repo and on asf-demo, in one
@@ -259,8 +279,8 @@ To set it up:
 1. In the Vercel project: `FACTORY_APP_CLIENT_ID`, `FACTORY_APP_PRIVATE_KEY`, `FACTORY_REPO`
    (`rubenterlingen/asf-demo`), `FACTORY_REF` when the runs start from another branch than
    `main`, `JIRA_API_TOKEN`, `JIRA_EMAIL` (the service account's) and `JIRA_WEBHOOK_SECRET`. The
-   receiver starts a run of `factory.yml` in asf-demo per event, with the event as its input; an
-   event of the service account's own starts nothing.
+   receiver starts a run of `factory.yml` in asf-demo per event, with the event as its trigger and
+   the ticket's queue, `agent/<key>`; an event of the service account's own starts nothing.
 2. In asf-demo's Actions: the secret `JIRA_API_TOKEN` and the variable `JIRA_EMAIL`, for the run
    and its tool server, in the runner's process alone.
 3. One admin webhook in Jira (System → WebHooks) to the receiver's `/api/jira`, with JQL

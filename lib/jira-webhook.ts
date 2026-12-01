@@ -1,8 +1,8 @@
-// Jira's webhook deliveries as the router's events: a ticket's label changes and edits, from its
-// changelog, and its comments, in the names of GitHub's events (lib/event.ts), so the routes are
-// the same for both trackers. Node's own modules only: the webhook receiver uses it.
+// Jira's webhook deliveries as the router's triggers: a ticket's label changes and edits, from its
+// changelog, and its comments, in the names of GitHub's events (lib/trigger.ts), so the router
+// reads them as it reads GitHub's. Node's own modules only: the webhook receiver uses it.
 
-/** The part of a Jira webhook's payload the router's events are made from. */
+/** The part of a Jira webhook's payload the router's triggers are made from. */
 export type JiraWebhook = {
   webhookEvent?: string;
   user?: { accountId?: string };
@@ -15,7 +15,7 @@ export type JiraWebhook = {
   comment?: { id?: string; author?: { accountId?: string }; updateAuthor?: { accountId?: string } };
 };
 
-/** One event for the router, as its JSON has it (lib/event.ts parseEvent), without its repo. */
+/** One trigger for the router, as its JSON has it (lib/trigger.ts parseTrigger), without its repo. */
 export type JiraEvent = {
   number: string;
   kind: "ticket";
@@ -29,7 +29,7 @@ export type JiraEvent = {
 const labelsOf = (text: string | null | undefined): string[] => (text ?? "").split(/\s+/).filter(Boolean);
 
 /**
- * The ticket a delivery is about, with its project and site, and the router's events for it: one
+ * The ticket a delivery is about, with its project and site, and the router's triggers for it: one
  * per label added (`issues labeled`) or taken off (`unlabeled`), one `issues edited` for a change
  * to the title or body, and `issue_comment created` or `edited` for a comment. Undefined for a
  * delivery about no ticket; no events for one that changes nothing the factory reads.

@@ -1,12 +1,13 @@
-// The event a run starts on: a GitHub webhook event that a team repo's workflow passes on as its
-// own (`eventFromWebhook`), a Jira one the receiver passes on as JSON (lib/jira-webhook.ts,
-// `parseEvent`), or `resume`, when the factory itself starts a run: a retry, or a hand-off to
-// another subject. A resume starts where the subject's state on its tracker says.
+// The trigger a run starts on, whatever starts it: a GitHub webhook event that a team repo's workflow
+// passes on as its own (`triggerFromWebhook`), a Jira one the receiver passes on as JSON
+// (lib/jira-webhook.ts, `parseTrigger`), or `resume`, when the factory itself starts a run: a
+// retry, or a hand-off to another subject. A trigger only names the subject to look at, and who
+// caused it: what the run does comes from the subject's state (lib/router.ts).
 import { isKey, parseRepo, type Kind, type SubjectRef } from "./subject.ts";
 
-export type Event = {
+export type Trigger = {
   subject: SubjectRef;
-  /** What the event said the subject is; a resume reads it from the subject. */
+  /** What the trigger said the subject is; a resume reads it from the subject. */
   kind?: Kind;
   /**
    * GitHub's webhook event name, or `resume`. Jira's events come in GitHub's names: a ticket's
@@ -17,12 +18,12 @@ export type Event = {
   action: string | null;
   actor: string;
   label: string | null;
-  /** The comment or review comment the event is about. */
+  /** The comment or review comment the trigger is about. */
   commentId: number | null;
 };
 
-/** The event a run that the factory started itself begins with. */
-export const resume = (subject: SubjectRef, actor: string): Event => ({
+/** The trigger of a run that the factory started itself. */
+export const resume = (subject: SubjectRef, actor: string): Trigger => ({
   subject,
   event: "resume",
   action: null,
@@ -31,7 +32,7 @@ export const resume = (subject: SubjectRef, actor: string): Event => ({
   commentId: null,
 });
 
-/** Events whose sender, when it isn't the App, gives human input. Deleting a comment gives none. */
+/** GitHub's events whose sender, when it isn't the App, gives human input. Deleting a comment gives none. */
 const INPUT_ACTIONS: Record<string, string[]> = {
   issue_comment: ["created", "edited"],
   pull_request_review: ["submitted", "edited"],
@@ -40,30 +41,30 @@ const INPUT_ACTIONS: Record<string, string[]> = {
   pull_request: ["edited"],
 };
 
-export const isInputEvent = (event: Event): boolean =>
-  event.action !== null && (INPUT_ACTIONS[event.event]?.includes(event.action) ?? false);
+export const isInputTrigger = (trigger: Trigger): boolean =>
+  trigger.action !== null && (INPUT_ACTIONS[trigger.event]?.includes(trigger.action) ?? false);
 
-/** Reads an event's payload as JSON. A malformed one throws, naming what's wrong. */
-export function parseEvent(json: string): Event {
+/** Reads a trigger as JSON. A malformed one throws, naming what's wrong. */
+export function parseTrigger(json: string): Trigger {
   const payload = JSON.parse(json) as Record<string, unknown>;
   const text = (name: string): string => {
     const value = payload[name];
-    if (typeof value !== "string" || !value) throw new Error(`The event's ${name} must be a string.`);
+    if (typeof value !== "string" || !value) throw new Error(`The trigger's ${name} must be a string.`);
     return value;
   };
   const optional = (name: string): string | null => (payload[name] == null ? null : text(name));
   const id = (name: string): number => {
     const value = payload[name];
     if (typeof value !== "number" || !Number.isInteger(value))
-      throw new Error(`The event's ${name} must be a number.`);
+      throw new Error(`The trigger's ${name} must be a number.`);
     return value;
   };
   const kind = text("kind");
   if (kind !== "ticket" && kind !== "pr")
-    throw new Error(`The event's kind must be ticket or pr, not '${kind}'.`);
+    throw new Error(`The trigger's kind must be ticket or pr, not '${kind}'.`);
   // A GitHub number comes as a number, a Jira key as a string.
   const key = String(payload.number);
-  if (!isKey(key)) throw new Error("The event's number must be a ticket or PR number, or a Jira key.");
+  if (!isKey(key)) throw new Error("The trigger's number must be a ticket or PR number, or a Jira key.");
   return {
     subject: { repo: parseRepo(text("repo")), key },
     kind,
@@ -75,7 +76,7 @@ export function parseEvent(json: string): Event {
   };
 }
 
-/** The part of a GitHub webhook payload an event is made from. */
+/** The part of a GitHub webhook payload a trigger is made from. */
 export type Webhook = {
   action?: string;
   repository?: { full_name: string };
@@ -95,11 +96,11 @@ const SUBJECT_EVENTS = new Set([
   "pull_request_review_comment",
 ]);
 
-/** The event of GitHub's webhook event `name` with payload `webhook`; undefined when it has no subject. */
-export function eventFromWebhook(name: string, webhook: Webhook): Event | undefined {
+/** The trigger of GitHub's webhook event `name` with payload `webhook`; undefined when it has no subject. */
+export function triggerFromWebhook(name: string, webhook: Webhook): Trigger | undefined {
   const number = webhook.issue?.number ?? webhook.pull_request?.number;
   if (!SUBJECT_EVENTS.has(name) || number === undefined || !webhook.repository) return undefined;
-  return parseEvent(
+  return parseTrigger(
     JSON.stringify({
       repo: webhook.repository.full_name,
       number,

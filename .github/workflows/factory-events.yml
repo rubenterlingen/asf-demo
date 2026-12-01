@@ -1,12 +1,11 @@
 name: Factory events
 
-# asf-demo's own use of the factory, as each team repo uses it: its GitHub events go to the
-# factory's reusable workflow, and a run of the factory starts its next try or another subject's
-# run through workflow_dispatch here, so they share the subject's concurrency group. The App's
-# own events start nothing: no bot's do, but for the dispatches the factory sends itself. The run's
-# name carries its subject, as factory.yml's does: a called workflow's own run-name isn't used, and
-# whether a subject has a run at work is read from the names of the runs not yet done, and of their
-# jobs: factory.yml's run job carries the subject its route picked.
+# asf-demo's own use of the factory, as each team repo uses it: its GitHub events are triggers for
+# the factory's reusable workflow, and a run of the factory starts its next try or another
+# subject's run through workflow_dispatch here, with the subject's queue. The App's own events start
+# nothing: no bot's do, but for the dispatches the factory sends itself. The run's name carries its
+# subject, as factory.yml's does: a called workflow's own run-name isn't used, and whether a subject
+# has a run at work is read from the names of the runs not yet done, and of their jobs.
 run-name: factory · ${{ inputs.repo || github.repository }}#${{ inputs.number || github.event.issue.number || github.event.pull_request.number }} · try ${{ inputs.try || '1' }}
 
 on:
@@ -32,6 +31,9 @@ on:
         description: Which try of the run this is.
         required: false
         default: "1"
+      queue:
+        description: The subject's queue (lib/subject.ts queueOf), as agent/3.
+        required: true
 
 permissions:
   actions: read
@@ -45,6 +47,16 @@ jobs:
       repo: ${{ inputs.repo }}
       number: ${{ inputs.number }}
       try: ${{ inputs.try }}
+      # The queue the run waits in, one run at work at a time (lib/subject.ts queueOf): a ticket's
+      # and its PR's are one, agent/<number>, as the PR's head is agent/<number>; a PR on another
+      # branch has pr-<number>. A comment on a PR doesn't say its head, so it waits in pr-<number>,
+      # and a run there for a PR from agent/ starts one in the right queue instead (lib/router.ts).
+      queue: >-
+        ${{ inputs.queue
+        || (github.event.pull_request && (startsWith(github.event.pull_request.head.ref, 'agent/')
+        && github.event.pull_request.head.ref || format('pr-{0}', github.event.pull_request.number)))
+        || (github.event.issue.pull_request && format('pr-{0}', github.event.issue.number))
+        || format('agent/{0}', github.event.issue.number) }}
       factory-repo: ${{ github.repository }}
       # The default branch, never the event's ref: a PR's own branch must not run with the secrets.
       factory-ref: ${{ github.event.repository.default_branch }}

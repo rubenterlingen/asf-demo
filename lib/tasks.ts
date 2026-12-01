@@ -1,5 +1,5 @@
 // The tasks a run does, one after the other, on one subject. The router picks a run's first task
-// (lib/routes.ts); a hand-off, or the runner's own rules (lib/runs.ts), the next. Each task is a
+// from the subject's state (lib/router.ts); a hand-off, or the runner's own rules (lib/runs.ts), the next. Each task is a
 // CLI call with its prompt (promptOf), and the run's one list of factory tools,
 // whose rules are keyed to the task (lib/tools/tools.ts). What a task collects for its agent before
 // the agent starts is in lib/prepare.ts.

@@ -17,9 +17,8 @@ import { join, resolve } from "node:path";
 import { APP_KEYS, FACTORY_REPO, CLIENT_ID, ACTIONS_TOKEN, FakeGitHub } from "./fake-github.ts";
 import { FakeJira, JIRA_EMAIL, JIRA_SECRET, JIRA_TOKEN } from "./fake-jira.ts";
 import type { AgentName } from "../../lib/agent.ts";
-import { parseEvent } from "../../lib/event.ts";
-import { actionsActiveRun } from "../../lib/env.ts";
-import { connect, connectAsApp } from "../../lib/github.ts";
+import { parseTrigger } from "../../lib/trigger.ts";
+import { connectAsApp } from "../../lib/github.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
 import type { ReceiverConfig } from "../../lib/receiver.ts";
 import { route, type Routed } from "../../lib/router.ts";
@@ -36,7 +35,7 @@ export const WORKFLOW_REF = `${FACTORY_REPO}/.github/workflows/factory-events.ym
 
 export type Exit = { code: number | null; output: string };
 
-/** The event a run starts on, as JSON (lib/event.ts). */
+/** The trigger a run starts on, as JSON (lib/trigger.ts). */
 export type Payload = {
   repo: string;
   /** A GitHub number, or a Jira key. */
@@ -53,7 +52,7 @@ export type JobOptions = {
   /** A GitHub number, or a Jira key. */
   number: number | string;
   /**
-   * The event the run starts on; by default none, as for a run the factory started itself, which
+   * The trigger the run starts on; by default none, as for a run the factory started itself, which
    * resumes where the subject says. With `task`, a person's label for it.
    */
   event?: Partial<Payload>;
@@ -115,6 +114,16 @@ export class World {
   }
 
   async dispose(): Promise<void> {
+    // A fake agent that hangs and that no run killed, as one left behind without an agent user, ends
+    // here, as the job's end ends it on a runner.
+    const hung = join(this.dir, "hung-agents");
+    for (const pid of existsSync(hung) ? readFileSync(hung, "utf8").split("\n").filter(Boolean) : []) {
+      try {
+        process.kill(Number(pid), "SIGKILL");
+      } catch {
+        // Gone already.
+      }
+    }
     await this.gh.stop();
     await this.jira.stop();
     rmSync(this.dir, { recursive: true, force: true });
@@ -186,7 +195,7 @@ export class World {
     };
   }
 
-  /** An event as JSON, with ruben's comment on the subject `payload` names by default. */
+  /** A trigger as JSON, with ruben's comment on the subject `payload` names by default. */
   payload(payload: Partial<Payload> & { number: number | string }): Payload {
     return {
       repo: REPO,
@@ -204,22 +213,22 @@ export class World {
   }
 
   /**
-   * The routing step on one event, in process, as a run's begins with: its line and the step it
+   * The routing step on one trigger, in process, as a run's begins with, in `queue` when given: its line and the step it
    * picked. The exit is 1 when routing threw.
    */
-  async route(payload: Partial<Payload> & { number: number | string }): Promise<Exit & { routed?: Routed }> {
+  async route(
+    payload: Partial<Payload> & { number: number | string },
+    queue?: string,
+  ): Promise<Exit & { routed?: Routed }> {
     const credentials = { apiUrl: this.gh.url, clientId: CLIENT_ID, privateKey: APP_KEYS.privateKey };
     try {
-      const parsed = parseEvent(JSON.stringify(this.payload(payload)));
+      const parsed = parseTrigger(JSON.stringify(this.payload(payload)));
       const target = await connectAsApp({ ...credentials, repo: parsed.subject.repo });
       const routed = await route(parsed, {
         gh: target.gh,
         trackers: connectTrackers(target.gh, this.env),
         appLogin: target.login,
-        activeRun: actionsActiveRun({
-          gh: connect({ apiUrl: this.gh.url, token: ACTIONS_TOKEN }),
-          repo: FACTORY_REPO,
-        }),
+        ...(queue ? { queue } : {}),
       });
       return { code: 0, output: `${routed.line}\n`, routed };
     } catch (error) {
@@ -479,7 +488,7 @@ export class Job {
       FACTORY_REPO: this.options.webhook ? "" : REPO,
       FACTORY_NUMBER: this.options.webhook ? "" : String(number),
       FACTORY_TRY: this.options.try === undefined ? "" : String(this.options.try),
-      FACTORY_EVENT: event ? JSON.stringify(this.world.payload({ number, ...event })) : "",
+      FACTORY_TRIGGER: event ? JSON.stringify(this.world.payload({ number, ...event })) : "",
       FACTORY_APP_CLIENT_ID: CLIENT_ID,
       FACTORY_APP_PRIVATE_KEY: APP_KEYS.privateKey,
       FACTORY_MODEL: "claude-opus-5-5",
@@ -501,6 +510,7 @@ export class Job {
       FACTORY_COPILOT_MODEL: "copilot-fake-model",
       COPILOT_GITHUB_TOKEN: "fake-copilot-token",
       FAKE_CLAUDE: JSON.stringify(this.options.claude ?? {}),
+      FAKE_HUNG_AGENTS: join(this.world.dir, "hung-agents"),
     };
   }
 

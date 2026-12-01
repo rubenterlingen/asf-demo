@@ -35,7 +35,7 @@ const reviewed = (body: string, ...comments: string[]) => ({
 });
 
 test("a question on a PR is answered", async () => {
-  const talk = pr("agent", "agent:review");
+  const talk = pr("agent");
 
   await talk.comment("ruben", "Why is it called fetchAll?");
   await talk.settle({ "plan-pr": [{ reply: "It fetches every page, not just the first." }] });

@@ -313,6 +313,8 @@ if (hang) {
   if (scenario.ignoreStop)
     for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => undefined);
   writeFileSync(hang, String(process.pid));
+  // The test's world ends it, if no run does (test/support/world.ts dispose).
+  if (process.env.FAKE_HUNG_AGENTS) appendFileSync(process.env.FAKE_HUNG_AGENTS, `${String(process.pid)}\n`);
   setInterval(() => undefined, 1000);
 } else {
   const result =

@@ -16,6 +16,8 @@ export type SubjectView = {
   labels: string[];
   /** A PR's head branch. */
   headRef: string | undefined;
+  /** A PR's head commit; none where the tracker doesn't say. */
+  headOid?: string;
   /** A PR whose head branch is in a fork. */
   fromFork: boolean;
   /** The human input on the subject. */

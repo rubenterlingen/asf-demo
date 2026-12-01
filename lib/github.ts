@@ -409,6 +409,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
         open: subject.state === "OPEN",
         labels: subject.labels.nodes.map((label) => label.name),
         headRef: subject.headRefName,
+        ...(subject.headRefOid ? { headOid: subject.headRefOid } : {}),
         fromFork: subject.isCrossRepository ?? false,
         snapshot: {
           subject: {
@@ -1164,6 +1165,7 @@ type SubjectNode = {
   state: "OPEN" | "CLOSED" | "MERGED";
   labels: { nodes: { name: string }[] };
   headRefName?: string;
+  headRefOid?: string;
   isCrossRepository?: boolean;
   title: string;
   body: string;
@@ -1265,7 +1267,7 @@ const SUBJECT_QUERY = `query FactorySubject($owner: String!, $name: String!, $nu
     issueOrPullRequest(number: $number) {
       __typename
       ... on Issue { ${SUBJECT} comments(first: 100) { ${COMMENTS} } }
-      ... on PullRequest { ${SUBJECT} headRefName isCrossRepository
+      ... on PullRequest { ${SUBJECT} headRefName headRefOid isCrossRepository
         comments(first: 100) { ${COMMENTS} } reviews(first: 100) { ${REVIEWS} } }
     }
   }

@@ -2,17 +2,15 @@
 // working comment and agent:working. The runner (runner/run.ts) does the tasks after the install.
 import { beginRun } from "../../lib/base.ts";
 import {
-  actionsActiveRun,
   agentHome,
   agentUser,
   connectFromEnv,
-  connectRuns,
   FACTORY_ROOT,
   jobStarted,
   mask,
   mintToken,
-  readEvent,
   readRun,
+  readTrigger,
   required,
   stepFiles,
 } from "../../lib/env.ts";
@@ -28,20 +26,14 @@ const user = agentUser();
 // everything else it does goes through each task's factory tool server.
 const { gh, token, login } = await connectFromEnv(run);
 const trackers = connectTrackers(gh);
-const event = readEvent(run, login);
-if (!event) {
-  console.log(`Ignored: ${process.env.GITHUB_EVENT_NAME ?? "the event"} isn't about a ticket or PR.`);
+const trigger = readTrigger(run, login);
+if (!trigger) {
+  console.log(`Ignored: ${process.env.GITHUB_EVENT_NAME ?? "the trigger"} isn't about a ticket or PR.`);
 } else {
   const line = await beginRun(
     run,
-    event,
-    {
-      gh,
-      trackers,
-      appLogin: login,
-      stateFile,
-      activeRun: (subject) => actionsActiveRun(connectRuns())(subject),
-    },
+    trigger,
+    { gh, trackers, appLogin: login, stateFile },
     async (step, view) => {
       const agentToken = await mintToken(repoPath(step.subject.repo), { contents: "read" });
       mask(agentToken);

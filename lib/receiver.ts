@@ -1,15 +1,15 @@
 // The webhook receiver, for Jira alone: Jira sends its admin webhook's deliveries to /api/jira
 // (web/app/api/). It checks they come from Jira, answers, and then starts a run of the factory's
-// workflow for each event, with the event as its input: the run's routing step decides what it
-// does. GitHub's events reach the factory through each team repo's own workflow instead.
+// workflow for each event, with it as the run's trigger: the run's routing step decides what it
+// does from the ticket's state. GitHub's events reach the factory through each team repo's own workflow instead.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { connectAsApp } from "./github.ts";
 import { jiraEvents, type JiraWebhook } from "./jira-webhook.ts";
 import { connectTrackers, repoOfJiraProject, trackerConfigOf } from "./trackers.ts";
 import type { JiraConfig } from "./jira.ts";
-import { describeSubject, parseRepo, repoPath } from "./subject.ts";
+import { describeSubject, parseRepo, queueOf, repoPath } from "./subject.ts";
 
-/** The factory's workflow a Jira event starts: it takes the subject and the event as inputs. */
+/** The factory's workflow a Jira event starts: it takes the subject, the trigger and its queue as inputs. */
 export const FACTORY_WORKFLOW = "factory.yml";
 
 export type ReceiverConfig = {
@@ -121,7 +121,9 @@ async function startRuns(
       await gh.startWorkflow(config.factoryRepo, FACTORY_WORKFLOW, config.ref, {
         repo: event.repo,
         number: event.number,
-        event: JSON.stringify(event),
+        trigger: JSON.stringify(event),
+        // A Jira ticket's queue: its PRs, from `agent/<key>`, share it.
+        queue: queueOf({ repo: parseRepo(event.repo), key: event.number }, "ticket", undefined),
       });
       lines.push(`Started a run for ${String(event.event)} ${String(event.action)} on ${what}.`);
     }

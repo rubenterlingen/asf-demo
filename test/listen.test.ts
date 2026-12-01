@@ -3,7 +3,7 @@
 // answers it and carries on, redirects implement or stops the run; input at a boundary starts plan;
 // and a ticket's run reviews its PR when the PR's head moved.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { AgentName } from "../lib/agent.ts";
@@ -395,7 +395,8 @@ test("a plan beside that times out without a reply gives its entries back: the n
   const { job, paused, release } = pausedImplement(
     // The first times out without a reply; the second ends without one.
     { promptLog: heard, hangOnce: hung },
-    { besideMs: 500, plan: { promptLog: planPrompt, reply: "Red it is." } },
+    // Time for the first to start, however slow the machine, before its time runs out.
+    { besideMs: 6000, plan: { promptLog: planPrompt, reply: "Red it is." } },
   );
   await job.begin();
   const running = job.run();
@@ -405,14 +406,19 @@ test("a plan beside that times out without a reply gives its entries back: the n
     () => existsSync(heard) && readFileSync(heard, "utf8").split("You're hearing").length > 2,
     "a second plan beside",
   ).catch((error: unknown) => error);
-  // The second plan beside ends at once; let the run take it in before implement ends.
-  await new Promise((done) => setTimeout(done, 1000));
+  // The second plan beside ends at once: its copy goes when it's over, before implement ends.
+  const over = await until(
+    () =>
+      !existsSync(job.planDir) || !readdirSync(job.planDir).some((name) => name.startsWith("plan-beside-")),
+    "the second plan beside to end",
+  ).catch((error: unknown) => error);
   writeFileSync(release, "");
   const run = await running;
   const state = job.state as { done: { task: string }[] };
   await job.end();
 
   assert.equal(twice, undefined, run.output);
+  assert.equal(over, undefined, run.output);
   assert.equal(run.code, 0, run.output);
   for (const prompt of readFileSync(heard, "utf8").split("You're hearing").slice(1))
     assert.match(prompt, /Also make it red\./);
