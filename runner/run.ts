@@ -11,6 +11,7 @@ import {
   mask,
   mintToken,
   ownRepo,
+  pollMs,
   readAgent,
   readRun,
   required,
@@ -69,6 +70,8 @@ const end = await runTasks({
   ...(Number(process.env.FACTORY_AGENT_MINUTES)
     ? { agentMinutes: Number(process.env.FACTORY_AGENT_MINUTES) }
     : {}),
+  // How often a working task reads its subjects: tests set it short.
+  ...(pollMs("FACTORY_POLL_MS") === undefined ? {} : { pollMs: pollMs("FACTORY_POLL_MS") }),
 });
 // A stopped agent the run went on without would keep the process alive: the job's end ends it.
 process.exit(end?.kind === "failed" ? 1 : 0);

@@ -39,8 +39,12 @@ A task naming the task that comes next, which moves the run on to it in the same
 _Avoid_: handover, delegation
 
 **Run limit**:
-A bound on one run: each task once, but for one review-fix round, and no task starting past the run's hour. A run that reaches one stops at the next task boundary and waits for a human.
+A bound on one run: no task finishes twice, but for one review-fix round; each task restarts at most once, after a person stopped it or redirected the run to it; and no task starts past the run's hour. A run that reaches one stops at the next task boundary and waits for a human.
 _Avoid_: chain guard, loop guard
+
+**Verdict**:
+What one short agent call makes of a person's entry that came in while a task worked: continue (the next task takes it up), redirect (the task stops, and plan on a ticket or a comment response on a PR goes next) or stop (the task stops, and the run ends with a reply). Unsure is continue.
+_Avoid_: interrupt, triage
 
 **Subject**:
 The ticket or PR a run works on.
@@ -81,7 +85,7 @@ The factory's comment, review summary or thread reply that ends a task: the agen
 _Avoid_: status update, response, status comment, intro comment
 
 **Working comment**:
-The factory's one comment per run that it is at work on the subject, with a checklist of the run's tasks. It goes when the run ends, and the replies are comments of their own.
+The factory's one comment per run that it is at work on the subject, with a checklist of the run's tasks, each done, stopped or failed, and a line per verdict. It goes when the run ends, and the replies are comments of their own.
 _Avoid_: placeholder, status comment
 
 **Human input**:

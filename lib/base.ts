@@ -11,6 +11,7 @@ import type { GitHub } from "./github.ts";
 import { NEEDS_HUMAN, WORKING } from "./labels.ts";
 import { changesSince } from "./input.ts";
 import {
+  checklistLines,
   handledBefore,
   PAUSE_TAG,
   replyTag,
@@ -46,7 +47,10 @@ export type Result = "success" | "failed" | "timeout" | "cancelled";
 
 /** How the run ended, for its end step; none while it works, or when it stopped without saying. */
 export type RunEnd =
-  { kind: "done" } | { kind: "limit"; why: string } | { kind: "failed"; result: Result; why?: string };
+  | { kind: "done" }
+  | { kind: "stopped" }
+  | { kind: "limit"; why: string }
+  | { kind: "failed"; result: Result; why?: string };
 
 /** What the run's steps hand each other, through a file on the runner. */
 export type RunState = {
@@ -189,6 +193,9 @@ export async function beginTask(ctx: BaseContext, run: Run, state: RunState, ste
     if (other !== label && view.labels.includes(other)) await tracker.removeLabel(step.subject, other);
   }
   if (!view.labels.includes(label)) await tracker.addLabel(step.subject, label);
+  // A step a failed try left marked starts again.
+  const at = state.checklist.steps[state.checklist.done];
+  if (at?.end === "failed") delete at.end;
   await showWorking(ctx, run, state, workingText(step.task));
 }
 
@@ -306,6 +313,13 @@ export async function endRun(ctx: BaseContext, run: Run, host: Host): Promise<un
       await attempt(() => ctx.trackers.of(step.subject).removeLabel(step.subject, labelOf(step.task)));
   };
 
+  // A person stopped the run, and its reply said what it did: nothing else starts.
+  if (end.kind === "stopped") {
+    if (state.workingComment !== undefined) await attempt(() => comments.delete(state.workingComment ?? 0));
+    await labelsOff();
+    return errors;
+  }
+
   if (end.kind === "done") {
     if (state.workingComment !== undefined) await attempt(() => comments.delete(state.workingComment ?? 0));
     await labelsOff();
@@ -367,21 +381,33 @@ export async function endRun(ctx: BaseContext, run: Run, host: Host): Promise<un
 }
 
 /**
- * The open PR from a ticket run's branch, when it has human input no reply has handled: input on
- * that PR waits for the ticket's run, which reads it at each task boundary.
+ * The open PR from a ticket run's branch, as `unhandled` when it has human input no reply has
+ * handled: input on that PR waits for the ticket's run, which reads it at each task boundary. As
+ * `moved` when its head moved since the factory's last review of it, whoever pushed (Q240).
  */
-export async function unansweredPr(
+export async function prInput(
   ctx: RouterContext,
   run: Run,
   branch: string,
-): Promise<SubjectRef | undefined> {
+): Promise<{ unhandled?: SubjectRef; moved?: SubjectRef }> {
   const { repo } = run.subject;
   const open = (await ctx.gh.pullsFrom(repo, branch)).find((p) => p.open);
-  if (!open) return undefined;
+  if (!open) return {};
   const pr = { repo, key: String(open.number) };
   const view = await ctx.trackers.of(pr).read(pr);
-  return changesSince(handledBefore(view), view.snapshot).length ? pr : undefined;
+  const reviewed = view.conversation.filter((e) => e.kind === "review" && e.byApp && e.commit).at(-1)?.commit;
+  return {
+    ...(changesSince(handledBefore(view), view.snapshot).length ? { unhandled: pr } : {}),
+    ...(reviewed && reviewed !== open.headOid ? { moved: pr } : {}),
+  };
 }
+
+/** The open PR from a ticket run's branch, when it has human input no reply has handled. */
+export const unansweredPr = async (
+  ctx: RouterContext,
+  run: Run,
+  branch: string,
+): Promise<SubjectRef | undefined> => (await prInput(ctx, run, branch)).unhandled;
 
 /** Whether an open subject has human input no reply has handled. */
 async function unanswered(ctx: RouterContext, subject: SubjectRef): Promise<boolean> {
@@ -389,10 +415,6 @@ async function unanswered(ctx: RouterContext, subject: SubjectRef): Promise<bool
   return view.open && changesSince(handledBefore(view), view.snapshot).length > 0;
 }
 
-/** The run's checklist as Markdown, nothing at work: for the note of where it stopped. */
-function checklistOf(run: Run, state: RunState): string {
-  const name = nameFor(run);
-  return state.checklist.steps
-    .map((step, i) => `- [${i < state.checklist.done ? "x" : " "}] ${name(step)}`)
-    .join("\n");
-}
+/** The run's checklist as Markdown, nothing at work: for the note of where it stopped, and a stop's reply. */
+export const checklistOf = (run: Run, state: RunState): string =>
+  checklistLines(state.checklist, nameFor(run), false);

@@ -295,7 +295,7 @@ test("the working comment gets one new line, and keeps its checklist and its tag
   assert.equal(one.isError, false, one.text);
   assert.equal(
     working.body,
-    "Building the page…\n\n- [x] Plan\n- [ ] **Implement**\n\n<!-- factory-working 9001 task=implement steps=plan@7,implement@7 done=1 -->",
+    "Building the page…\n\n- ✓ Plan\n- [ ] **Implement**\n\n<!-- factory-working 9001 task=implement steps=plan@7,implement@7 done=1 -->",
   );
 });
 

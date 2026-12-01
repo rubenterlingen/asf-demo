@@ -165,3 +165,19 @@ export async function pushBranch(push: Push): Promise<boolean> {
   await git("update-ref", `refs/remotes/origin/${push.branch}`, ref);
   return true;
 }
+
+/** The commit the checkout is at. */
+export async function headOf(checkout: string): Promise<string> {
+  return (await exec("git", ["rev-parse", "HEAD"], { cwd: checkout })).stdout.trim();
+}
+
+/**
+ * Sets a stopped task's work aside: its commits and uncommitted changes leave the checkout, which
+ * goes back to `head`, where the task began, so no later push of the run carries them.
+ */
+export async function setAsideStoppedWork(checkout: string, head: string): Promise<void> {
+  const git = (...args: string[]) =>
+    exec("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], { cwd: checkout });
+  await git("reset", "-q", "--hard", head);
+  await git("clean", "-q", "-fd");
+}

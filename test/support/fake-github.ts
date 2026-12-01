@@ -1,6 +1,6 @@
 // A local HTTP server that answers the REST and GraphQL calls the factory makes, from in-memory state.
 // Tests set up tickets and PRs on it, run a job against it, and read the result off it.
-import { createVerify, generateKeyPairSync } from "node:crypto";
+import { createHash, createVerify, generateKeyPairSync } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -185,6 +185,10 @@ export class FakeGitHub {
     [];
   /** The reactions on comments and review comments (`review`), by whom, in order. */
   readonly reactions: { id: number; review: boolean; content: string; by: string }[] = [];
+  /** The reactions on tickets and PRs themselves, by their number. */
+  readonly subjectReactions: { number: number; content: string; by: string }[] = [];
+  /** The GETs answered 304 Not Modified, as a conditional request's ETag still matched, by path. */
+  readonly notModified: string[] = [];
   /** The repo's labels, as its label API knows them. */
   readonly repoLabels = new Set<string>();
   /** The branches deleted through the API, in order. */
@@ -570,6 +574,17 @@ export class FakeGitHub {
     if (reply.raw) {
       res.writeHead(reply.status, { "content-type": reply.contentType ?? "application/zip", date });
       res.end(reply.raw);
+    } else if (method === "GET" && reply.status === 200) {
+      // As GitHub's REST API: an ETag on each answer, and 304 to a request that names it still.
+      const etag = `"${createHash("sha1").update(JSON.stringify(reply.body)).digest("hex")}"`;
+      if (req.headers["if-none-match"] === etag) {
+        this.notModified.push(path);
+        res.writeHead(304, { etag, date });
+        res.end();
+      } else {
+        res.writeHead(200, { "content-type": "application/json", etag, date });
+        res.end(JSON.stringify(reply.body));
+      }
     } else {
       send(res, reply.status, reply.body, date);
     }
@@ -902,6 +917,17 @@ export class FakeGitHub {
       child.parent = parent.number;
       this.writes.push(`sub-issue ${String(child.number)} of ${String(parent.number)}`);
       return { status: 201, body: issue(parent) };
+    }
+    if ((match = at("/issues/(\\d+)")) && method === "GET") {
+      const subject = this.subjects.get(Number(match[1]));
+      return subject ? { status: 200, body: issue(subject) } : { status: 404, body: {} };
+    }
+    if ((match = at("/issues/(\\d+)/reactions")) && method === "POST") {
+      const number = Number(match[1]);
+      if (!this.subjects.has(number)) return { status: 404, body: {} };
+      const { content } = body as { content: string };
+      this.subjectReactions.push({ number, content, by: viewer });
+      return { status: 201, body: { content } };
     }
     if ((match = at("/issues/(\\d+)")) && method === "PATCH") {
       const subject = this.subjects.get(Number(match[1]));

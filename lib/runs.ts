@@ -12,13 +12,23 @@ export const RUN_MINUTES = 60;
 export const MAX_TRIES = 3;
 
 /** One task of a run, on its subject: the run's own, or the PR or ticket a hand-off moved it to. */
-export type Step = { task: TaskName; subject: SubjectRef };
+export type Step = {
+  task: TaskName;
+  subject: SubjectRef;
+  /** A person redirected the run to this step: what they stopped, as its prompt is told. */
+  interrupted?: string;
+};
 
 /** A step the run has done, with what it did. */
 export type DoneStep = Step & {
   /** The task pushed commits: a fix, which a second review may follow. */
   pushed?: boolean;
+  /** A person stopped the task before it finished: it pushed nothing. */
+  stopped?: boolean;
 };
+
+/** What a person's entry asks of the task at work, as the classifier sorts it (Q216). */
+export type Verdict = "continue" | "redirect" | "stop";
 
 /** What a task did, as the runner reads it after the task succeeded. */
 export type Outcome = {
@@ -46,20 +56,46 @@ export const stepName = (step: Step, run: SubjectRef): string =>
 const refOf = (subject: SubjectRef) => (/^\d+$/.test(subject.key) ? `#${subject.key}` : subject.key);
 
 /**
- * Why `step` may not run after `done`, or undefined when it may. Each task runs once in a run, but
- * for one review-fix round: a second review after the first, when a task pushed a fix in between.
+ * Why `step` may not run after `done`, or undefined when it may. No task finishes twice in a run,
+ * and each restarts at most once: after a person stopped it, or redirected the run to it. The one
+ * exception is the review-fix round: a second review after the first, when the PR's head `moved`
+ * since, or a task pushed a fix in between.
  */
-export function repeatLimit(done: readonly DoneStep[], step: Step): string | undefined {
+export function repeatLimit(done: readonly DoneStep[], step: Step, moved = false): string | undefined {
   const runs = done.filter((d) => d.task === step.task);
   const [first] = runs;
   if (!first) return undefined;
-  if (step.task === "review" && runs.length === 1) {
-    const after = done.slice(done.lastIndexOf(first) + 1);
-    if (after.some((d) => d.pushed)) return undefined;
+  if (runs.length > 1) {
+    return step.task === "review" && !runs.some((d) => d.stopped)
+      ? "the run had its one review-fix round"
+      : `${nameOf(step.task)} already restarted once in this run`;
   }
-  return step.task === "review" && runs.length > 1
-    ? "the run had its one review-fix round"
-    : `${nameOf(step.task)} already ran in this run`;
+  if (first.stopped || step.interrupted) return undefined;
+  if (step.task === "review" && (moved || done.slice(done.lastIndexOf(first) + 1).some((d) => d.pushed)))
+    return undefined;
+  return `${nameOf(step.task)} already ran in this run`;
+}
+
+/** `step` as the run's next, unless the run's time is up or `repeatLimit` stops it. */
+function admit(done: readonly DoneStep[], step: Step, elapsedMs: number, moved = false): Next {
+  if (elapsedMs >= RUN_MINUTES * 60_000)
+    return { limit: `the run reached its ${String(RUN_MINUTES)} minutes` };
+  const repeated = repeatLimit(done, step, moved);
+  return repeated ? { limit: repeated } : { step };
+}
+
+/**
+ * Where a person's redirect takes the run: plan on a ticket, a comment response on a PR, on the
+ * subject they wrote on, told what they stopped in `interrupted`.
+ */
+export function redirectStep(
+  done: readonly DoneStep[],
+  on: { ref: SubjectRef; kind: "ticket" | "pr" },
+  interrupted: string,
+  elapsedMs: number,
+): Next {
+  const task: TaskName = on.kind === "ticket" ? "plan" : "comment-response";
+  return admit(done, { task, subject: on.ref, interrupted }, elapsedMs);
 }
 
 /**
@@ -67,6 +103,8 @@ export function repeatLimit(done: readonly DoneStep[], step: Step): string | und
  * - a hand-off goes on in this run;
  * - the PR a task opened or updated, implement's or a retro's, and a fix a comment response
  *   pushed, get a review;
+ * - otherwise a ticket's run reviews its PR when the PR's head `moved` since its last review,
+ *   whoever pushed (Q240);
  * - otherwise a ticket's run hands the input left on its PR, `unhandled`, to a comment response
  *   there before it ends, as the PR's own run waited for it.
  * A next step past the run's time, or one `repeatLimit` stops, is a limit.
@@ -75,7 +113,7 @@ export function nextStep(
   run: SubjectRef,
   done: readonly DoneStep[],
   outcome: Outcome,
-  { unhandled, elapsedMs }: { unhandled?: SubjectRef; elapsedMs: number },
+  { unhandled, moved, elapsedMs }: { unhandled?: SubjectRef; moved?: SubjectRef; elapsedMs: number },
 ): Next {
   const last = done.at(-1);
   if (!last) throw new Error("nextStep needs the task the run just did.");
@@ -86,14 +124,13 @@ export function nextStep(
     step = { task: "review", subject: outcome.pr };
   } else if (last.task === "comment-response" && outcome.pushed) {
     step = { task: "review", subject: last.subject };
+  } else if (moved) {
+    return admit(done, { task: "review", subject: moved }, elapsedMs, true);
   } else if (unhandled && !done.some((d) => d.task === "comment-response")) {
     step = { task: "comment-response", subject: unhandled };
   }
   if (!step) return { end: true };
-  if (elapsedMs >= RUN_MINUTES * 60_000)
-    return { limit: `the run reached its ${String(RUN_MINUTES)} minutes` };
-  const repeated = repeatLimit(done, step);
-  return repeated ? { limit: repeated } : { step };
+  return admit(done, step, elapsedMs);
 }
 
 /** Whether a hand-off to `step` goes on in the run: on the run's own subject, or the last task's. */

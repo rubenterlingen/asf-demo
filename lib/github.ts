@@ -4,7 +4,7 @@ import type { ConversationEntry } from "./conversation.ts";
 import type { Input } from "./input.ts";
 import type { Entry, PrSources } from "./retro.ts";
 import { GITHUB_KEY, repoPath, type SubjectRef, type TargetRepo } from "./subject.ts";
-import type { SubjectView, TicketHistory, TicketQuery, TicketTracker } from "./tracker.ts";
+import type { PollAsk, PollTags, SubjectView, TicketHistory, TicketQuery, TicketTracker } from "./tracker.ts";
 
 export class GitHubError extends Error {
   readonly status: number;
@@ -54,6 +54,28 @@ function api(apiUrl: string, credential: string) {
     return response;
   }
 
+  /**
+   * A conditional GET, which GitHub answers 304 for free when what `etag` names hasn't changed;
+   * with the ETag for the next one.
+   */
+  async function probe(path: string, etag?: string): Promise<{ changed: boolean; etag?: string }> {
+    const response = await fetch(`${apiUrl}${path}`, {
+      headers: {
+        authorization: `Bearer ${credential}`,
+        accept: "application/vnd.github+json",
+        "x-github-api-version": "2022-11-28",
+        ...(etag ? { "if-none-match": etag } : {}),
+      },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (response.status === 304) return { changed: false, ...(etag ? { etag } : {}) };
+    const text = await response.text();
+    if (!response.ok)
+      throw new GitHubError(`GET ${path}: ${String(response.status)} ${text}`, response.status);
+    const next = response.headers.get("etag");
+    return { changed: true, ...(next ? { etag: next } : {}) };
+  }
+
   /** One call, and GitHub's clock when it answered. */
   async function request(
     method: string,
@@ -94,7 +116,7 @@ function api(apiUrl: string, credential: string) {
     return (await graphqlAt(query, variables)).data as T;
   }
 
-  return { call, download, graphql, graphqlAt, request };
+  return { call, download, graphql, graphqlAt, probe, request };
 }
 
 /** A JWT that proves the caller is the App, valid for 9 minutes. */
@@ -181,7 +203,7 @@ export function issueRef(subject: SubjectRef): IssueRef {
 export const subjectOf = (ref: IssueRef): SubjectRef => ({ repo: ref.repo, key: String(ref.number) });
 
 export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
-  const { call, download, graphql, graphqlAt, request } = api(apiUrl, token);
+  const { call, download, graphql, graphqlAt, probe, request } = api(apiUrl, token);
   const issuePath = (subject: IssueRef) =>
     `/repos/${repoPath(subject.repo)}/issues/${String(subject.number)}`;
 
@@ -552,6 +574,39 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       }
     },
 
+    /** Reacts to a ticket or PR itself with 👀, as to an edit of its body. */
+    async reactSeenSubject(ref: IssueRef): Promise<void> {
+      await call("POST", `${issuePath(ref)}/reactions`, { content: "eyes" });
+    },
+
+    /**
+     * Whether a subject may have changed since `tags`: conditional reads of its issue, its comments
+     * updated at or after `since`, and a PR's reviews and review comments. Reviews have no `since`:
+     * past their first 100, a new one shows only at the next task boundary's read.
+     */
+    async changedSince(
+      ref: IssueRef,
+      { kind, since, tags }: PollAsk,
+    ): Promise<{ changed: boolean; tags: PollTags }> {
+      const after = encodeURIComponent(since);
+      const pull = `/repos/${repoPath(ref.repo)}/pulls/${String(ref.number)}`;
+      const paths = [
+        issuePath(ref),
+        `${issuePath(ref)}/comments?since=${after}&per_page=100`,
+        ...(kind === "pr"
+          ? [`${pull}/reviews?per_page=100`, `${pull}/comments?since=${after}&per_page=100`]
+          : []),
+      ];
+      const next: PollTags = {};
+      let changed = false;
+      for (const path of paths) {
+        const answer = await probe(path, tags[path]);
+        if (answer.etag) next[path] = answer.etag;
+        changed ||= answer.changed;
+      }
+      return { changed, tags: next };
+    },
+
     /** Deletes a comment, a review comment's with `thread`; one that's gone already is fine. */
     async deleteComment(repo: TargetRepo, id: number, thread?: number): Promise<void> {
       try {
@@ -898,6 +953,14 @@ export function githubIssues(gh: GitHub): TicketTracker {
   return {
     read: async (ticket) => gh.readSubject(issue(ticket)),
     mayDirect: async (ticket, login) => gh.mayDirect(issue(ticket).repo, login),
+    changed: async (ticket, ask) => gh.changedSince(issue(ticket), ask),
+    // GitHub has no reactions on a review: its 👀 is the next reply.
+    seen: async (ticket, entry) => {
+      const { repo } = issue(ticket);
+      if (entry.kind === "body") await gh.reactSeenSubject(issue(ticket));
+      else if (entry.kind !== "review" && entry.id)
+        await gh.reactSeen(repo, Number(entry.id), entry.kind === "review comment");
+    },
     comment: async (ticket, body) => gh.createComment(issue(ticket), body),
     updateComment: async (ticket, id, body) => gh.updateComment(issue(ticket).repo, id, body),
     deleteComment: async (ticket, id) => gh.deleteComment(issue(ticket).repo, id),

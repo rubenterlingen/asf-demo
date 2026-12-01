@@ -52,6 +52,18 @@ export type TicketHistory = {
   labelHistoryCut: boolean;
 };
 
+/**
+ * What a tracker keeps between two of a run's polls of a subject, as its conditional requests need
+ * it: GitHub's ETag per read. Opaque to the runner.
+ */
+export type PollTags = Record<string, string>;
+
+/** A poll's ask: the subject's kind, what changed at or after `since` counts, and the last poll's tags. */
+export type PollAsk = { kind: Kind; since: string; tags: PollTags };
+
+/** A person's entry the run saw while it worked: its kind as a Change names it, and its ID; none for the body. */
+export type SeenEntry = { kind: "body" | "comment" | "review" | "review comment"; id?: string };
+
 /** An open ticket, as a list of them shows it. */
 export type OpenTicket = { ticket: TicketRef; title: string; body: string; url: string };
 
@@ -73,6 +85,14 @@ export type TicketTracker = {
    * the factory on the ticket: give it human input, and the go.
    */
   mayDirect(ticket: TicketRef, actor: string): Promise<boolean>;
+  /**
+   * Whether the subject may have changed since the last poll's `tags`, by conditional requests
+   * where the tracker takes them, which cost nothing when nothing changed; with the tags for the
+   * next poll. A tracker without them answers `changed` every time, and the runner reads it all.
+   */
+  changed(ticket: TicketRef, ask: PollAsk): Promise<{ changed: boolean; tags: PollTags }>;
+  /** Shows a person that the run saw their entry, with 👀, where the tracker has reactions; once is enough. */
+  seen(ticket: TicketRef, entry: SeenEntry): Promise<void>;
   /** Posts a comment, as a working comment or a reply; returns its ID. */
   comment(ticket: TicketRef, body: string): Promise<number>;
   /** Replaces a comment's body, as the router rewrites a working comment; false when it's gone. */

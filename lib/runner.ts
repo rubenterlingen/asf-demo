@@ -1,14 +1,16 @@
 // The runner: does a run's tasks one after the other, in one job. Each task is a fresh CLI call
 // with its own prompt and its own factory tool server, whose scope carries what the run as a whole
 // knows. After each task, the run goes on with the next (lib/runs.ts nextStep) or ends; new human
-// input is read at each task boundary. Host-agnostic: the entry point hands it its clients, its
-// files and how to mint tokens.
+// input is read at each task boundary. While a task works, the runner listens (lib/listen.ts), and
+// one short agent call sorts each new entry: continue, redirect or stop (Q216). Host-agnostic: the
+// entry point hands it its clients, its files and how to mint tokens.
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { AgentName, Effort } from "./agent.ts";
-import { runTask } from "./agent.ts";
+import { ask, runTask } from "./agent.ts";
 import {
   beginTask,
+  checklistOf,
   deliver,
   endTask,
   fallbackReply,
@@ -22,29 +24,43 @@ import {
   type Result,
   type Run,
   type RunState,
-  unansweredPr,
+  prInput,
 } from "./base.ts";
-import { renderConversation } from "./conversation.ts";
+import { renderConversation, type ConversationEntry } from "./conversation.ts";
 import { issueRef, type FactoryRepo, type GitHub, type Permissions } from "./github.ts";
 import { changesSince, renderChanges } from "./input.ts";
 import { prepareTask } from "./prepare.ts";
 import { handledBefore } from "./reply.ts";
-import { describeStep, nextStep, staysInRun, type Outcome, type Step } from "./runs.ts";
+import { Listener, POLL_MS, type Watched } from "./listen.ts";
+import {
+  describeStep,
+  nextStep,
+  redirectStep,
+  staysInRun,
+  stepName,
+  type Next,
+  type Outcome,
+  type Step,
+  type Verdict,
+} from "./runs.ts";
 import { runSetup, skipSetup } from "./setup.ts";
 import { repoPath, subjectName, type SubjectRef } from "./subject.ts";
 import {
   limitsOf,
+  nameOf,
   mustReply,
   replyMark,
   runsSetup,
   showsConversation,
   toolsOf,
+  workingText,
   type TaskName,
 } from "./tasks.ts";
 import { FACTORY_TOKEN, TOOLS_TOKEN, toolSecrets, writeToolServer } from "./tools/config.ts";
 import { handOffs, readJournal, stagedPr } from "./tools/journal.ts";
 import { prNamingText, type Trackers } from "./trackers.ts";
-import { setAgentToken } from "./workspace.ts";
+import { element, escapeText } from "./xml.ts";
+import { headOf, setAgentToken, setAsideStoppedWork } from "./workspace.ts";
 
 /** The files of a run on its runner: per task, a journal, a mark of a failed write and inputs. */
 export type RunFiles = {
@@ -84,7 +100,15 @@ export type RunnerContext = BaseContext & {
   signal: AbortSignal;
   /** A shorter time limit for every task, in minutes, as for a quick check; none by default. */
   agentMinutes?: number;
+  /** How often a working task's subjects are read, in ms: POLL_MS by default, 0 for never. */
+  pollMs?: number;
 };
+
+/** An entry a person wrote while a task worked that redirected or stopped the run, and what it stopped. */
+type Heard = { on: Watched; entry: ConversationEntry; verdict: Exclude<Verdict, "continue">; stopped?: Step };
+
+/** What the run listens with across its tasks, and the redirect or stop it heard during the last. */
+type Ears = { listener: Listener; heard?: Heard };
 
 /** How long a stopped agent gets to exit before the run goes on without it. */
 const GRACE_MS = 2000;
@@ -104,6 +128,7 @@ export async function runTasks(ctx: RunnerContext): Promise<RunState["end"]> {
   const state = await readState(ctx.stateFile);
   if (!state) return undefined;
   const save = () => writeState(ctx.stateFile, state);
+  const ears: Ears = { listener: new Listener() };
   for (let index = state.done.length; state.current; index++) {
     const step = state.current;
     console.log(`Task ${String(index + 1)}: ${describeStep(step)}.`);
@@ -111,10 +136,11 @@ export async function runTasks(ctx: RunnerContext): Promise<RunState["end"]> {
     let outcome: Outcome | undefined;
     let why: string | undefined;
     let fresh = ctx;
+    delete ears.heard;
     try {
       const { gh, token, trackers } = await ctx.connect();
       fresh = { ...ctx, gh, trackers };
-      ({ result, outcome, why } = await doTask(fresh, token, state, step, index));
+      ({ result, outcome, why } = await doTask(fresh, token, state, step, index, ears));
     } catch (error) {
       console.error(error);
       result = ctx.signal.aborted ? "cancelled" : "failed";
@@ -122,19 +148,34 @@ export async function runTasks(ctx: RunnerContext): Promise<RunState["end"]> {
     }
     if (result !== "success" || !outcome) {
       const ended = `${describeStep(step)} ended as ${result}`;
+      const at = state.checklist.steps[state.checklist.done];
+      if (at) at.end = "failed";
       state.end = { kind: "failed", result, why: why ? `${ended}: ${why}` : ended };
       await save();
       return state.end;
     }
-    const next = nextStep(ctx.run.subject, state.done, outcome, {
-      unhandled: await (
-        state.kind === "ticket" ? unansweredPr(fresh, ctx.run, state.branch) : Promise.resolve(undefined)
-      ).catch((error: unknown) => {
-        console.error("The PR's input is unknown:", error);
-        return undefined;
-      }),
-      elapsedMs: Date.now() - state.startedAt,
-    });
+    const elapsedMs = Date.now() - state.startedAt;
+    const heard = ears.heard as Heard | undefined;
+    if (heard?.verdict === "stop") {
+      await stopRun(fresh, state, heard);
+      delete state.current;
+      state.end = { kind: "stopped" };
+      await save();
+      return state.end;
+    }
+    let next: Next;
+    if (heard) {
+      next = redirectStep(state.done, heard.on, interruption(ctx, heard, step), elapsedMs);
+    } else {
+      const pr =
+        state.kind === "ticket"
+          ? await prInput(fresh, ctx.run, state.branch).catch((error: unknown) => {
+              console.error("The PR's input is unknown:", error);
+              return {};
+            })
+          : {};
+      next = nextStep(ctx.run.subject, state.done, outcome, { ...pr, elapsedMs });
+    }
     if ("step" in next) {
       state.current = next.step;
       state.checklist.steps.push({ task: next.step.task, key: next.step.subject.key });
@@ -147,13 +188,18 @@ export async function runTasks(ctx: RunnerContext): Promise<RunState["end"]> {
   return state.end;
 }
 
-/** Runs one task: its label and checklist, its inputs, its tool server, its agent, its delivery. */
+/**
+ * Runs one task: its label and checklist, its inputs, its tool server, its agent, its delivery.
+ * While its agent works, the runner listens to the run's subjects; a person who redirects or stops
+ * the run stops the task, which then delivers nothing.
+ */
 async function doTask(
   ctx: RunnerContext,
   token: string,
   state: RunState,
   step: Step,
   index: number,
+  ears: Ears,
 ): Promise<{ result: Result; outcome?: Outcome; why?: string }> {
   const { run, files } = ctx;
   const own = taskFiles(files, index);
@@ -169,6 +215,7 @@ async function doTask(
     // How the PR names the ticket, as its tracker links them (lib/trackers.ts prNaming).
     ...(view.kind === "ticket" ? { PR_NAMING: prNamingText(step.subject) } : {}),
     CHANGES: renderChanges(changesSince(handledBefore(view), view.snapshot)),
+    INTERRUPTED: step.interrupted ?? "None.",
     ...(showsConversation(step.task)
       ? { CONVERSATION: renderConversation(view.conversation, view.kind, step.subject.key) }
       : {}),
@@ -236,7 +283,36 @@ async function doTask(
     env: ctx.env,
   });
 
-  const result = await runAgent(ctx, step, promptArgs);
+  await ears.listener.absorb(tracker, step.subject, view);
+  const subjects = await watched(ctx, state);
+  await ears.listener.prime(subjects, ctx.trackers);
+  const interrupt = new AbortController();
+  const head = await headOf(files.checkout);
+  const pollMs = ctx.pollMs ?? POLL_MS;
+  const listening = pollMs
+    ? ears.listener.watch({
+        subjects,
+        trackers: ctx.trackers,
+        intervalMs: pollMs,
+        hear: (on, entry) => hear(ctx, state, step, ears, interrupt, on, entry),
+      })
+    : undefined;
+  let result: Result;
+  try {
+    result = await runAgent(ctx, step, promptArgs, interrupt.signal);
+  } finally {
+    await listening?.stop();
+  }
+  if (result === "cancelled" && interrupt.signal.aborted && ears.heard) {
+    await setAsideStoppedWork(files.checkout, head);
+    await endTask(ctx, run, state, step);
+    const stopped = state.checklist.steps[state.checklist.done - 1];
+    if (stopped) Object.assign(stopped, { end: "stopped", note: stoppedNote(ears.heard) });
+    state.done.push({ ...step, stopped: true });
+    ears.heard.stopped = step;
+    await showWorking(ctx, run, state, "Thinking…");
+    return { result: "success", outcome: { pushed: false } };
+  }
   if (result !== "success") return { result };
   const refused = existsSync(own.failed);
   const journal = readJournal(own.journal);
@@ -290,10 +366,15 @@ async function doTask(
 }
 
 /**
- * Runs the task's agent, stopped by the job's cancellation or at the end of the task's own time.
- * A task's time ends inside the run's: it never starts past it (lib/runs.ts nextStep).
+ * Runs the task's agent, stopped by the job's cancellation, by `interrupt`, or at the end of the
+ * task's own time. A task's time ends inside the run's: it never starts past it (lib/runs.ts nextStep).
  */
-async function runAgent(ctx: RunnerContext, step: Step, promptArgs: Record<string, string>): Promise<Result> {
+async function runAgent(
+  ctx: RunnerContext,
+  step: Step,
+  promptArgs: Record<string, string>,
+  interrupt: AbortSignal,
+): Promise<Result> {
   const own = limitsOf(step.task);
   const { iterations } = own;
   const minutes = ctx.agentMinutes ? Math.min(ctx.agentMinutes, own.minutes) : own.minutes;
@@ -307,6 +388,10 @@ async function runAgent(ctx: RunnerContext, step: Step, promptArgs: Record<strin
     controller.abort(ctx.signal.reason);
   };
   ctx.signal.addEventListener("abort", stop);
+  const interrupted = () => {
+    controller.abort(interrupt.reason);
+  };
+  interrupt.addEventListener("abort", interrupted);
   // Sandcastle waits for a stopped agent to exit by itself: past a grace period, the run goes on
   // without it, and the job's end ends what's left.
   const given = new Promise<{ result: Result; message?: string }>((done) => {
@@ -337,5 +422,124 @@ async function runAgent(ctx: RunnerContext, step: Step, promptArgs: Record<strin
   } finally {
     clearTimeout(timer);
     ctx.signal.removeEventListener("abort", stop);
+    interrupt.removeEventListener("abort", interrupted);
   }
+}
+
+/** How long the classifier may take over one entry, in ms. */
+const CLASSIFY_MS = 3 * 60_000;
+
+/** The subjects a working task listens to: the run's own, and on a ticket, its open PRs. */
+async function watched(ctx: RunnerContext, state: RunState): Promise<Watched[]> {
+  const { subject } = ctx.run;
+  const list: Watched[] = [{ ref: subject, kind: state.kind }];
+  if (state.kind !== "ticket") return list;
+  try {
+    for (const pull of await ctx.gh.pullsFrom(subject.repo, state.branch)) {
+      if (pull.open) list.push({ ref: { repo: subject.repo, key: String(pull.number) }, kind: "pr" });
+    }
+  } catch (error) {
+    console.error("Listening to the ticket's PRs failed:", error);
+  }
+  return list;
+}
+
+/**
+ * Hears a person's new entry while `step` works: the classifier sorts it, the checklist gets a
+ * line for it, and a redirect or a stop stops the task. False once the task is over for it.
+ */
+async function hear(
+  ctx: RunnerContext,
+  state: RunState,
+  step: Step,
+  ears: Ears,
+  interrupt: AbortController,
+  on: Watched,
+  entry: ConversationEntry,
+): Promise<boolean> {
+  const verdict = await classify(ctx, step, on, entry);
+  console.log(`Heard ${entry.url}: ${verdict}.`);
+  (state.checklist.heard ??= []).push(heardLine(ctx, step, entry, verdict));
+  await showWorking(ctx, ctx.run, state, workingText(step.task));
+  if (verdict === "continue") return true;
+  ears.heard = { on, entry, verdict };
+  stopAgent(interrupt, verdict);
+  return false;
+}
+
+/**
+ * Stops the task's agent for a person's redirect or stop, through the abort of its Sandcastle run;
+ * past a grace period, runAgent goes on without an agent that didn't exit.
+ */
+function stopAgent(interrupt: AbortController, verdict: Verdict): void {
+  interrupt.abort(new Error(`A person's ${verdict} stopped the task.`));
+}
+
+/** One short agent call, with no factory tools, that sorts a person's entry: unsure is `continue`. */
+async function classify(
+  ctx: RunnerContext,
+  step: Step,
+  on: Watched,
+  entry: ConversationEntry,
+): Promise<Verdict> {
+  const answer = await ask({
+    agent: ctx.agent.agent,
+    model: ctx.agent.model,
+    name: "classify",
+    promptFile: resolve(ctx.factoryRoot, "runner/classify/prompt.md"),
+    promptArgs: {
+      REPO: repoPath(on.ref.repo),
+      SUBJECT: subjectName(on.ref.key),
+      KIND: on.kind,
+      TASK: `${nameOf(step.task)} on ${subjectName(step.subject.key)}`,
+      ENTRY: element("entry", { kind: entry.kind, author: entry.author }, escapeText(entry.body)),
+    },
+    checkout: ctx.files.checkout,
+    logFile: ctx.files.logFile,
+    signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(CLASSIFY_MS)]),
+    tag: "verdict",
+  });
+  const verdict = answer?.trim().toLowerCase();
+  return verdict === "redirect" || verdict === "stop" ? verdict : "continue";
+}
+
+/** A person's entry as a working comment's line names it, a link with its time: "ruben's comment at 14:02 UTC". */
+function entryName(entry: ConversationEntry): string {
+  const body = entry.kind === "ticket body" || entry.kind === "PR body";
+  const what = body ? `edit of the ${entry.kind === "PR body" ? "PR" : "ticket"}` : entry.kind;
+  // A body's time is when it was written; its edit is about now.
+  const at = (body ? new Date() : new Date(entry.createdAt)).toISOString().slice(11, 16);
+  return `[${entry.author}'s ${what}](${entry.url}) at ${at} UTC`;
+}
+
+/** The checklist's line for an entry the run heard while `step` worked, with what it made of it. */
+function heardLine(ctx: RunnerContext, step: Step, entry: ConversationEntry, verdict: Verdict): string {
+  const name = stepName(step, ctx.run.subject);
+  const what = {
+    continue: `continuing, picked up after ${name}`,
+    redirect: `redirected: ${name} stopped`,
+    stop: `stopping the run: ${name} stopped`,
+  }[verdict];
+  return `${entryName(entry)}: ${what}`;
+}
+
+/** Who stopped a task, and why, as its checklist line says. */
+const stoppedNote = (heard: Heard): string =>
+  `stopped by ${entryName(heard.entry)}, which ${heard.verdict === "stop" ? "stopped the run" : "redirected it"}`;
+
+/** What a redirect stopped, as the next task's prompt is told it. */
+function interruption(ctx: RunnerContext, heard: Heard, last: Step): string {
+  const by = `${heard.entry.author} wrote ${heard.entry.url}`;
+  if (!heard.stopped) return `Nothing: ${stepName(last, ctx.run.subject)} had finished when ${by}.`;
+  return `${stepName(heard.stopped, ctx.run.subject)}, which stopped before it finished, and pushed nothing, when ${by}.`;
+}
+
+/** Ends the run for a person's stop: a reply where they asked, saying where the run got to. */
+async function stopRun(ctx: RunnerContext, state: RunState, heard: Heard): Promise<void> {
+  const { run } = ctx;
+  const task = (heard.stopped ?? state.done.at(-1))?.task ?? "plan";
+  // Its tag's start is now: it answers the stop, and what came before it.
+  const tag = taskTag(run, task, new Date(Date.now() - READ_MARGIN_MS).toISOString(), null);
+  const body = `I've stopped, as ${heard.entry.author} asked. Where the run got to:\n\n${checklistOf(run, state)}\n\n${tag}`;
+  await ctx.trackers.of(heard.on.ref).comment(heard.on.ref, body);
 }

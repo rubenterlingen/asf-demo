@@ -190,7 +190,7 @@ test("a run that reaches a limit stops at the next task boundary, notes where in
   assert.match(reply ?? "", /^I wrote the plan/);
   assert.equal(
     note ?? "",
-    "I've stopped here: the run reached its 60 minutes. Reply to carry on.\n\n- [x] Plan\n\n<!-- factory-paused -->",
+    "I've stopped here: the run reached its 60 minutes. Reply to carry on.\n\n- ✓ Plan\n\n<!-- factory-paused -->",
   );
   assert.deepEqual(world.gh.subject(7).labels, ["agent", "planned", "needs-human"]);
   assert.deepEqual(started(), []);
@@ -274,8 +274,8 @@ test("a failed task's next try carries on from the checklist: the tasks done sta
 
   assert.deepEqual(started(), ["#7 try 2"]);
   assert.deepEqual(trying, [`${first.runId} Something went wrong: I'm trying again…`]);
-  assert.deepEqual(checklist, ["- [x] Plan\n- [ ] **Implement**"]);
-  assert.deepEqual(resumed, ["- [x] Plan\n- [ ] **Implement**"], "the next try took the comment over");
+  assert.deepEqual(checklist, ["- ✓ Plan\n- ✗ Implement"]);
+  assert.deepEqual(resumed, ["- ✓ Plan\n- [ ] **Implement**"], "the next try took the comment over");
   assert.deepEqual(world.gh.working(7), []);
   assert.deepEqual(world.gh.replies(7), [
     "I wrote the plan, and I'm starting without a go: it was clear.",

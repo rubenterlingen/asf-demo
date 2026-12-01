@@ -1,7 +1,7 @@
 // A run's sequence of tasks and its limits (lib/runs.ts), as pure decisions.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nextStep, repeatLimit, staysInRun, stepName, type DoneStep } from "../lib/runs.ts";
+import { nextStep, redirectStep, repeatLimit, staysInRun, stepName, type DoneStep } from "../lib/runs.ts";
 import { parseRepo } from "../lib/subject.ts";
 
 const repo = parseRepo("rubenterlingen/portfolio");
@@ -120,4 +120,71 @@ test("the checklist names a step on another subject by it", () => {
   assert.equal(stepName({ task: "review", subject: pr }, ticket), "Review on #8");
   assert.equal(stepName({ task: "plan", subject: ticket }, ticket), "Plan");
   assert.equal(stepName({ task: "plan", subject: { repo, key: "POR-1" } }, other), "Plan on POR-1");
+});
+
+test("a task a person stopped restarts once; a second stop leaves it stopped", () => {
+  const implement = { task: "implement", subject: ticket } as const;
+  const stopped: DoneStep[] = [{ ...implement, stopped: true }];
+
+  assert.equal(repeatLimit(stopped, implement), undefined);
+  assert.equal(
+    repeatLimit([...stopped, { ...implement, stopped: true }], implement),
+    "Implement already restarted once in this run",
+  );
+});
+
+test("no task finishes twice, but a person's redirect restarts a finished one once", () => {
+  const plan: DoneStep[] = [{ task: "plan", subject: ticket }];
+  const implement: DoneStep[] = [...plan, { task: "implement", subject: ticket, stopped: true }];
+
+  assert.equal(repeatLimit(plan, { task: "plan", subject: ticket }), "Plan already ran in this run");
+  assert.deepEqual(redirectStep(implement, { ref: ticket, kind: "ticket" }, "Implement, stopped.", 60_000), {
+    step: { task: "plan", subject: ticket, interrupted: "Implement, stopped." },
+  });
+  assert.deepEqual(
+    redirectStep(
+      [...implement, { task: "plan", subject: ticket }],
+      { ref: ticket, kind: "ticket" },
+      "",
+      60_000,
+    ),
+    { limit: "Plan already restarted once in this run" },
+  );
+});
+
+test("a redirect on a PR goes to a comment response there, inside the run's time", () => {
+  const review: DoneStep[] = [{ task: "review", subject: pr, stopped: true }];
+
+  assert.deepEqual(redirectStep(review, { ref: pr, kind: "pr" }, "Review, stopped.", 60_000), {
+    step: { task: "comment-response", subject: pr, interrupted: "Review, stopped." },
+  });
+  assert.deepEqual(redirectStep(review, { ref: pr, kind: "pr" }, "", 61 * 60_000), {
+    limit: "the run reached its 60 minutes",
+  });
+});
+
+test("a ticket's run reviews its PR when the PR's head moved since its last review, whoever pushed", () => {
+  const reviewed: DoneStep[] = [
+    { task: "plan", subject: ticket },
+    { task: "review", subject: pr },
+  ];
+
+  assert.deepEqual(
+    nextStep(ticket, [{ task: "plan", subject: ticket }], { pushed: false }, { ...soon, moved: pr }),
+    {
+      step: { task: "review", subject: pr },
+    },
+  );
+  assert.deepEqual(nextStep(ticket, reviewed, { pushed: false }, { ...soon, moved: pr }), {
+    step: { task: "review", subject: pr },
+  });
+  assert.deepEqual(
+    nextStep(
+      ticket,
+      [...reviewed, { task: "review", subject: pr }],
+      { pushed: false },
+      { ...soon, moved: pr },
+    ),
+    { limit: "the run had its one review-fix round" },
+  );
 });

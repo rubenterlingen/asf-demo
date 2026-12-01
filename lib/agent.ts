@@ -1,6 +1,6 @@
 // Runs a task's prompt through Sandcastle, on Claude Code or GitHub Copilot CLI, in the target checkout.
 import { readFile } from "node:fs/promises";
-import { claudeCode, copilot, run } from "@ai-hero/sandcastle";
+import { claudeCode, copilot, Output, run } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import type { Result } from "./base.ts";
 import { openRunLog } from "./run-log.ts";
@@ -103,6 +103,46 @@ export async function runTask(task: Task): Promise<{ result: Result; message?: s
   } catch (error) {
     if (task.signal.aborted) return { result: "cancelled" };
     return { result: "failed", message: String(error) };
+  } finally {
+    log.close();
+  }
+}
+
+/** A short call that answers with one word in an XML tag: the agent, its prompt and where it runs. */
+export type Question = Pick<
+  Task,
+  "agent" | "name" | "promptFile" | "promptArgs" | "model" | "checkout" | "logFile" | "signal"
+> & {
+  /** The tag the answer comes in, which the prompt names. */
+  tag: string;
+};
+
+/**
+ * Asks the agent one short question, with no factory tools and a low effort: what it printed in
+ * `question.tag`, or undefined when it printed none, failed or was stopped.
+ */
+export async function ask(question: Question): Promise<string | undefined> {
+  const log = openRunLog(question.logFile);
+  try {
+    const outcome = await run({
+      name: question.name,
+      agent:
+        question.agent === "copilot"
+          ? copilot(question.model, { captureSessions: false, effort: "low" })
+          : claudeCode(question.model, { effort: "low" }),
+      sandbox: noSandbox(),
+      cwd: question.checkout,
+      promptFile: question.promptFile,
+      promptArgs: referencedArgs(await readFile(question.promptFile, "utf8"), question.promptArgs),
+      maxIterations: 1,
+      logging: { type: "file", path: log.sandcastleLog },
+      signal: question.signal,
+      output: Output.string({ tag: question.tag }),
+    });
+    return outcome.output;
+  } catch (error) {
+    if (!question.signal.aborted) console.error(`${question.name} failed:`, error);
+    return undefined;
   } finally {
     log.close();
   }

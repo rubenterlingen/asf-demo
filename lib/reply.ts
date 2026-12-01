@@ -34,14 +34,19 @@ export const replyTag = ({ run, startedAt, mark, task, tries }: Tag): string =>
 /** The hidden line that ends a run's note that it stopped to wait for a human: it isn't a reply. */
 export const PAUSE_TAG = "<!-- factory-paused -->";
 
-/** A step of a run's checklist, as its working comment's tag keeps it: a task, on a subject by its key. */
-export type ChecklistStep = { task: string; key: string };
+/**
+ * A step of a run's checklist, as its working comment's tag keeps it: a task, on a subject by its
+ * key, and how it ended when that wasn't by finishing: stopped by a person, or failed. `note` says
+ * who stopped it and why; the tag doesn't keep it.
+ */
+export type ChecklistStep = { task: string; key: string; end?: "stopped" | "failed"; note?: string };
 
 /**
- * A run's checklist: its steps so far, of which the first `done` are done. The step at `done`, when
- * there is one, is the one at work, or the one a retry starts at.
+ * A run's checklist: its steps so far, of which the first `done` are over. The step at `done`, when
+ * there is one, is the one at work, or the one a retry starts at. `heard` has a line per entry a
+ * person wrote while a task worked, with what the run made of it; the tag doesn't keep them.
  */
-export type Checklist = { steps: ChecklistStep[]; done: number };
+export type Checklist = { steps: ChecklistStep[]; done: number; heard?: string[] };
 
 /**
  * The hidden line that ends a working comment, naming the run that owns it (its ID), the task at
@@ -49,22 +54,29 @@ export type Checklist = { steps: ChecklistStep[]; done: number };
  * and starts at the checklist's first step that isn't done. A tag from before checklists has none.
  */
 export const workingTag = (run: string, task?: string, checklist?: Checklist): string => {
-  const steps = checklist?.steps.map((step) => `${step.task}@${step.key}`).join(",");
+  const steps = checklist?.steps
+    .map((step) => `${step.task}@${step.key}${step.end ? `!${step.end}` : ""}`)
+    .join(",");
   return `<!-- factory-working ${run}${task ? ` task=${task}` : ""}${steps ? ` steps=${steps} done=${String(checklist?.done ?? 0)}` : ""} -->`;
 };
 
-/** Each step of a checklist as a line, by `name`: ticked when done, in bold while at work. */
+/**
+ * Each step of a checklist as a line, by `name`: ✓ done, ⏹ stopped, ✗ failed, in bold while at
+ * work; then a line per entry the run heard.
+ */
 export function checklistLines(
   checklist: Checklist,
   name: (step: ChecklistStep) => string,
   working = true,
 ): string {
-  return checklist.steps
-    .map((step, i) => {
-      if (i < checklist.done) return `- [x] ${name(step)}`;
-      return i === checklist.done && working ? `- [ ] **${name(step)}**` : `- [ ] ${name(step)}`;
-    })
-    .join("\n");
+  const steps = checklist.steps.map((step, i) => {
+    if (step.end === "stopped") return `- ⏹ ${name(step)}${step.note ? `: ${step.note}` : ""}`;
+    if (step.end === "failed") return `- ✗ ${name(step)}`;
+    if (i < checklist.done) return `- ✓ ${name(step)}`;
+    return i === checklist.done && working ? `- [ ] **${name(step)}**` : `- [ ] ${name(step)}`;
+  });
+  const heard = checklist.heard?.length ? `\n\n${checklist.heard.map((line) => `- ${line}`).join("\n")}` : "";
+  return `${steps.join("\n")}${heard}`;
 }
 
 /**
@@ -97,8 +109,9 @@ export type Ending = { text: string } & (
 function parseChecklist(steps: string, done: string): Checklist {
   return {
     steps: steps.split(",").map((step) => {
-      const [task = "", key = ""] = step.split("@");
-      return { task, key };
+      const [task = "", at = ""] = step.split("@");
+      const [key = "", end] = at.split("!");
+      return { task, key, ...(end === "stopped" || end === "failed" ? { end } : {}) };
     }),
     done: Number(done),
   };

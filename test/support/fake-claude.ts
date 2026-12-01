@@ -2,7 +2,7 @@
 // prints that CLI's JSON lines and acts out the scenario in FAKE_CLAUDE (JSON, see Scenario), in
 // the directory it runs in.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -18,6 +18,8 @@ export type Scenario = {
   codeReview?: string | null;
   /** Emit the completion signal (default true). */
   complete?: boolean;
+  /** Write `started` once started, then wait for `release` to exist before doing the rest. */
+  pauseUntil?: { started: string; release: string };
   /** Write this file once started, then hang until killed. */
   hangAfter?: string;
   /** Append the prompt it received to this file. */
@@ -41,6 +43,8 @@ export type Scenario = {
    * environment alone.
    */
   tools?: { calls: { name: string; args?: Record<string, unknown> }[]; out?: string };
+  /** The classifier's answer: print this in its `<verdict>` tag. */
+  verdict?: string;
   /** Run `gh` from PATH with these arguments and stdin, and write its stdout, stderr and status to `out`, as JSON. */
   gh?: { args: string[]; stdin: string; out: string };
 };
@@ -56,6 +60,7 @@ const TASK_OPENINGS: [string, string][] = [
   ["You're reviewing", "review"],
   ["You're answering", "comment-response"],
   ["You're looking back", "retro"],
+  ["You're sorting", "classify"],
 ];
 const task = TASK_OPENINGS.find(([opening]) => prompt.startsWith(opening))?.[1] ?? "";
 /**
@@ -81,6 +86,12 @@ const say = (text: string) => {
 
 if (scenario.promptLog) appendFileSync(scenario.promptLog, prompt);
 if (scenario.argsLog) appendFileSync(scenario.argsLog, `${process.argv.slice(2).join(" ")}\n`);
+
+if (scenario.pauseUntil) {
+  const { started, release } = scenario.pauseUntil;
+  writeFileSync(started, String(process.pid));
+  while (!existsSync(release)) await new Promise((done) => setTimeout(done, 50));
+}
 
 if (scenario.read) {
   const file = resolve(scenario.read.file.replace(/^~\//, `${homedir()}/`));
@@ -192,7 +203,13 @@ if (scenario.hangAfter) {
   writeFileSync(scenario.hangAfter, String(process.pid));
   setInterval(() => undefined, 1000);
 } else {
-  const result = scenario.complete === false ? "Done, without the signal." : "<promise>COMPLETE</promise>";
+  // The classifier's last message is its verdict, as the CLI's result carries it.
+  const result =
+    scenario.verdict !== undefined
+      ? `<verdict>${scenario.verdict}</verdict>`
+      : scenario.complete === false
+        ? "Done, without the signal."
+        : "<promise>COMPLETE</promise>";
   say(result);
   if (!copilot) console.log(JSON.stringify({ type: "result", result }));
 }
