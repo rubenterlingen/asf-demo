@@ -78,3 +78,8 @@ What's in flight or waiting. Older entries: [open-threads-archive](open-threads-
 - Q290–Q294 yes: tracking page gets the flow diagram (four tasks), one card per task, a 'how to talk to the factory' sheet, per-run limits (token logging ticket filed), no decision log or code internals. Waiting on the fact-finding agent (tasks-map.md).
 - Slice 4 373cc67 (Opus ~460k, 282 tests, all checks) pushed to #125. Four tasks; plan beside a task (own bearer, cp -a copy, direct_run); polling steps + rate guard. Builder kept re-notifying (stray background work), stopped it. Sonnet reviewer on 373cc67. Open for Ruben: Q299 (redirect_implement beside review), Q300 (leftover notes start plan).
 - Slice 4 review: HIGH queued input dropped at a boundary; HIGH beside-plan input lost on error/timeout; MED bearers readable across the two agents (same OS user) → beside plan gets its own user factory-plan; MED Q283 only partly enforced; MED cp -a race → copy from runner's clone at the task's start commit. Opus fixer launched. Q299/Q300 still Ruben's (built as recommended).
+
+## 2026-12-01 daily check (19:04 UTC)
+- Failed runs in 24 h: CI on #125 at 14:05 (state-file race, fixed in eded17f); Factory events at 07:15 on #122 (route module missing on main before the merge, expected). No portfolio failures. No factory task runs at all: portfolio isn't connected yet (setup steps pending).
+- Waiting on Ruben: setup steps after #122, tester token, portfolio PRs #112 and #97, #87 needs-human, Q299/Q300.
+- Slice 4 fixer hit the 5-hour usage limit at the start (nothing written); resumed 19:04.
