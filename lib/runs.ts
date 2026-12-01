@@ -8,6 +8,12 @@ import { nameOf, type TaskName } from "./tasks.ts";
 /** How long a whole run may take, in minutes: a task starts only inside it, and stops at its end. */
 export const RUN_MINUTES = 60;
 
+/**
+ * How long the job may take, in minutes, the run's tasks and its listening after them (lib/runner.ts)
+ * included: none starts past it, and its end gets the rest of the job's time (factory.yml's 100).
+ */
+export const JOB_MINUTES = 90;
+
 /** How many tries a run gets: a failed one starts the next itself, until the last. */
 export const MAX_TRIES = 3;
 
@@ -23,7 +29,7 @@ export type Step = {
 export type DoneStep = Step & {
   /** The task pushed commits: a fix, which a second review may follow. */
   pushed?: boolean;
-  /** A person stopped the task before it finished: it pushed nothing. */
+  /** A person stopped the task before it finished: its work, if any, went to `agent/<key>-wip`, never the run's branch. */
   stopped?: boolean;
 };
 
@@ -94,9 +100,22 @@ export function redirectStep(
   interrupted: string,
   elapsedMs: number,
 ): Next {
-  const task: TaskName = on.kind === "ticket" ? "plan" : "comment-response";
-  return admit(done, { task, subject: on.ref, interrupted }, elapsedMs);
+  return admit(done, { ...inputOn(on), interrupted }, elapsedMs);
 }
+
+/**
+ * Where new input takes a run that listens after it ended (lib/runner.ts): as a redirect does, plan
+ * on a ticket, a comment response on a PR, on the subject the input is on. Input wakes the run as it
+ * would start one: its repeat limits count afresh from here, and only the run's time holds it back.
+ */
+export const inputStep = (on: { ref: SubjectRef; kind: "ticket" | "pr" }, elapsedMs: number): Next =>
+  admit([], inputOn(on), elapsedMs);
+
+/** The task human input on a subject goes to, as the router picks it. */
+const inputOn = (on: { ref: SubjectRef; kind: "ticket" | "pr" }): Step => ({
+  task: on.kind === "ticket" ? "plan" : "comment-response",
+  subject: on.ref,
+});
 
 /**
  * The run's next move after its last task in `done` succeeded with `outcome`:

@@ -22,6 +22,10 @@ export type Scenario = {
   pauseUntil?: { started: string; release: string };
   /** Write this file once started, then hang until killed. */
   hangAfter?: string;
+  /** Write this file and leave it uncommitted, as a stopped agent leaves its work. */
+  leave?: { file: string; content: string };
+  /** Write the names of the variables it was started with, and its HOME, to this file, as JSON. */
+  envLog?: string;
   /** Append the prompt it received to this file. */
   promptLog?: string;
   /** Append the arguments the CLI was started with to this file, as one line. */
@@ -87,6 +91,9 @@ const say = (text: string) => {
 };
 
 if (scenario.promptLog) appendFileSync(scenario.promptLog, prompt);
+if (scenario.envLog) {
+  writeFileSync(scenario.envLog, JSON.stringify({ names: Object.keys(process.env), home: process.env.HOME }));
+}
 if (scenario.argsLog) appendFileSync(scenario.argsLog, `${process.argv.slice(2).join(" ")}\n`);
 
 if (scenario.pauseUntil) {
@@ -172,6 +179,11 @@ if (scenario.strayCommit) {
   execFileSync("git", ["commit", "-qm", `Add ${file}`]);
   execFileSync("git", ["checkout", "-q", "-"]);
   say(`Committed ${file} on ${branch}.`);
+}
+
+if (scenario.leave) {
+  writeFileSync(scenario.leave.file, scenario.leave.content);
+  say(`Wrote ${scenario.leave.file}.`);
 }
 
 const codeReview =

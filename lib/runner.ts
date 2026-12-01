@@ -2,12 +2,16 @@
 // with its own prompt and its own factory tool server, whose scope carries what the run as a whole
 // knows. After each task, the run goes on with the next (lib/runs.ts nextStep) or ends; new human
 // input is read at each task boundary. While a task works, the runner listens (lib/listen.ts), and
-// one short agent call sorts each new entry: continue, redirect or stop (Q216). Host-agnostic: the
-// entry point hands it its clients, its files and how to mint tokens.
-import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import type { AgentName, Effort } from "./agent.ts";
+// one short agent call sorts each new entry: continue, redirect or stop (Q216). A stopped task's work
+// goes to the run's `-wip` branch (Q219). After a normal end, or a limit's needs-human, the run
+// listens on for a while, and new input there wakes it for its next task (Q222). The agent runs as
+// its own OS user where the job has one (lib/agent-user.ts). Host-agnostic: the entry point hands it
+// its clients, its files and how to mint tokens.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import type { AgentName, Effort, RunAs } from "./agent.ts";
 import { ask, runTask } from "./agent.ts";
+import { asAgentUser, shareWithAgentUser, stopAgentUser, type AgentUser } from "./agent-user.ts";
 import {
   beginTask,
   checklistOf,
@@ -17,8 +21,10 @@ import {
   READ_MARGIN_MS,
   readState,
   runName,
+  settleRun,
   showWorking,
   taskTag,
+  wakeRun,
   writeState,
   type BaseContext,
   type Result,
@@ -34,6 +40,8 @@ import { handledBefore } from "./reply.ts";
 import { Listener, POLL_MS, type Watched } from "./listen.ts";
 import {
   describeStep,
+  inputStep,
+  JOB_MINUTES,
   nextStep,
   redirectStep,
   staysInRun,
@@ -60,7 +68,7 @@ import { FACTORY_TOKEN, TOOLS_TOKEN, toolSecrets, writeToolServer } from "./tool
 import { handOffs, readJournal, stagedPr } from "./tools/journal.ts";
 import { prNamingText, type Trackers } from "./trackers.ts";
 import { element, escapeText } from "./xml.ts";
-import { headOf, setAgentToken, setAsideStoppedWork } from "./workspace.ts";
+import { headOf, setAgentToken, setAsideStoppedWork, type Push } from "./workspace.ts";
 
 /** The files of a run on its runner: per task, a journal, a mark of a failed write and inputs. */
 export type RunFiles = {
@@ -104,10 +112,23 @@ export type RunnerContext = BaseContext & {
   pollMs?: number;
   /** How long the classifier gets for one entry, in ms: CLASSIFY_MS by default. */
   classifyMs?: number;
+  /** How long the run listens after it ends, in minutes, reset by each new input: 0 for never. */
+  listenMinutes?: number;
+  /** The agent's own OS user; none runs the agent as the runner. */
+  agentUser?: AgentUser;
 };
 
-/** An entry a person wrote while a task worked that redirected or stopped the run, and what it stopped. */
-type Heard = { on: Watched; entry: ConversationEntry; verdict: Exclude<Verdict, "continue">; stopped?: Step };
+/**
+ * An entry a person wrote while a task worked that redirected or stopped the run, what it stopped,
+ * and the branch the stopped task's work went to.
+ */
+type Heard = {
+  on: Watched;
+  entry: ConversationEntry;
+  verdict: Exclude<Verdict, "continue">;
+  stopped?: Step;
+  wip?: string;
+};
 
 /** What the run listens with across its tasks, and the redirect or stop it heard during the last. */
 type Ears = { listener: Listener; heard?: Heard };
@@ -115,12 +136,18 @@ type Ears = { listener: Listener; heard?: Heard };
 /** How long a stopped agent gets to exit before the run goes on without it. */
 const GRACE_MS = 2000;
 
+/** The folder of the tasks' journals and failure marks, which the agent's user shares. */
+const tasksDir = (files: RunFiles) => join(files.temp, "factory-tasks");
+
 /** A task's own files, by its place in the run. */
 const taskFiles = (files: RunFiles, index: number) => ({
-  journal: join(files.temp, `factory-tools-journal-${String(index)}.jsonl`),
-  failed: join(files.temp, `factory-tools-failed-${String(index)}`),
+  journal: join(tasksDir(files), `factory-tools-journal-${String(index)}.jsonl`),
+  failed: join(tasksDir(files), `factory-tools-failed-${String(index)}`),
   inputs: join(files.temp, `inputs-${String(index)}`),
 });
+
+/** When the job's time is up, in ms: the run's tasks and its listening end there, so End gets the rest. */
+const jobEndsAt = (state: RunState) => state.startedAt + JOB_MINUTES * 60_000;
 
 /**
  * Runs the run's tasks from the state Begin wrote, until the run ends, reaches a limit or a task
@@ -131,8 +158,19 @@ export async function runTasks(ctx: RunnerContext): Promise<RunState["end"]> {
   if (!state) return undefined;
   const save = () => writeState(ctx.stateFile, state);
   const ears: Ears = { listener: new Listener() };
-  for (let index = state.done.length; state.current; index++) {
+  mkdirSync(tasksDir(ctx.files), { recursive: true });
+  await shareRunFiles(ctx);
+  while (state.current || (await listenOn(ctx, state, ears))) {
     const step = state.current;
+    if (!step) break;
+    // The job's time is the end's too: past it, no task starts.
+    if (Date.now() >= jobEndsAt(state)) {
+      delete state.current;
+      state.end = { kind: "limit", why: `the job reached its ${String(JOB_MINUTES)} minutes` };
+      await save();
+      break;
+    }
+    const index = state.done.length;
     console.log(`Task ${String(index + 1)}: ${describeStep(step)}.`);
     let result: Result;
     let outcome: Outcome | undefined;
@@ -165,9 +203,11 @@ export async function runTasks(ctx: RunnerContext): Promise<RunState["end"]> {
       await save();
       return state.end;
     }
+    // Repeat limits count from where new input last woke the run.
+    const done = state.done.slice(state.woke ?? 0);
     let next: Next;
     if (heard) {
-      next = redirectStep(state.done, heard.on, interruption(ctx, heard, step), elapsedMs);
+      next = redirectStep(done, heard.on, interruption(ctx, heard, step), elapsedMs);
     } else {
       const pr =
         state.kind === "ticket"
@@ -176,7 +216,7 @@ export async function runTasks(ctx: RunnerContext): Promise<RunState["end"]> {
               return {};
             })
           : {};
-      next = nextStep(ctx.run.subject, state.done, outcome, { ...pr, elapsedMs });
+      next = nextStep(ctx.run.subject, done, outcome, { ...pr, elapsedMs });
     }
     if ("step" in next) {
       state.current = next.step;
@@ -188,6 +228,112 @@ export async function runTasks(ctx: RunnerContext): Promise<RunState["end"]> {
     await save();
   }
   return state.end;
+}
+
+/**
+ * Shares the run's checkout, the agent's home, the tasks' folder and the run log with the agent's
+ * own user, when it has one: the agent works in them, and its tool server writes to them.
+ */
+async function shareRunFiles(ctx: RunnerContext): Promise<void> {
+  if (!ctx.agentUser) return;
+  const { files } = ctx;
+  mkdirSync(dirname(files.logFile), { recursive: true });
+  appendFileSync(files.logFile, "");
+  await shareWithAgentUser(ctx.agentUser, [files.checkout, ctx.home, tasksDir(files), files.logFile]);
+}
+
+/** How a CLI runs as the agent's own user, if it has one. */
+const runAs = (ctx: RunnerContext): RunAs | undefined =>
+  ctx.agentUser ? asAgentUser(ctx.agentUser, ctx.home) : undefined;
+
+/**
+ * Ends every process of the agent's own user, after its task: a stopped agent that didn't exit by
+ * the end of its grace period, and what any agent left running. Nothing without one.
+ */
+async function stopAgent(ctx: RunnerContext): Promise<void> {
+  if (!ctx.agentUser) return;
+  try {
+    await stopAgentUser(ctx.agentUser);
+  } catch (error) {
+    console.error("Stopping the agent's processes failed:", error);
+  }
+}
+
+/**
+ * The warm window (Q222): after a normal end, or a limit's needs-human, the run shows as ended
+ * (settleRun), agent:working off and no working comment, and listens on for `listenMinutes`, never
+ * past the job's time. The first new input on its subjects wakes it: true, with its next step
+ * current. False when the window closes on nothing, or the run can't take the input, as past its
+ * time; the input then waits for a run of its own.
+ */
+async function listenOn(ctx: RunnerContext, state: RunState, ears: Ears): Promise<boolean> {
+  if (state.end?.kind !== "done" && state.end?.kind !== "limit") return false;
+  const minutes = ctx.listenMinutes ?? 0;
+  const pollMs = ctx.pollMs ?? POLL_MS;
+  const closesAt = Math.min(Date.now() + minutes * 60_000, jobEndsAt(state));
+  if (!minutes || !pollMs || closesAt <= Date.now() || ctx.signal.aborted) return false;
+  let fresh: RunnerContext;
+  try {
+    const { gh, trackers } = await ctx.connect();
+    fresh = { ...ctx, gh, trackers };
+    for (const error of await settleRun(fresh, ctx.run, state)) console.error(error);
+    await writeState(ctx.stateFile, state);
+    const subjects = await watched(fresh, state);
+    await ears.listener.prime(subjects, fresh.trackers);
+    console.log(`Listening for new input until ${new Date(closesAt).toISOString()}.`);
+    const on = await firstInput(fresh, ears.listener, subjects, closesAt - Date.now());
+    if (!on) return false;
+    const next = inputStep(on, Date.now() - state.startedAt);
+    if (!("step" in next)) {
+      const why = "limit" in next ? `: ${next.limit}` : "";
+      console.log(`New input on ${subjectName(on.ref.key)} waits for a run of its own${why}.`);
+      return false;
+    }
+    delete state.end;
+    state.woke = state.done.length;
+    state.current = next.step;
+    state.checklist.steps.push({ task: next.step.task, key: next.step.subject.key });
+    await wakeRun(fresh, ctx.run, state);
+    await writeState(ctx.stateFile, state);
+    return true;
+  } catch (error) {
+    console.error("Listening after the run failed:", error);
+    return false;
+  }
+}
+
+/** The subject of the first new input on `subjects` within `ms`, or undefined. */
+async function firstInput(
+  ctx: RunnerContext,
+  listener: Listener,
+  subjects: Watched[],
+  ms: number,
+): Promise<Watched | undefined> {
+  let heard: (on: Watched | undefined) => void = () => undefined;
+  const first = new Promise<Watched | undefined>((done) => (heard = done));
+  const listening = listener.watch({
+    subjects,
+    trackers: ctx.trackers,
+    intervalMs: ctx.pollMs ?? POLL_MS,
+    hear: (on) => {
+      heard(on);
+      return Promise.resolve(false);
+    },
+  });
+  const timer = setTimeout(() => {
+    heard(undefined);
+  }, ms);
+  const cancelled = () => {
+    heard(undefined);
+  };
+  ctx.signal.addEventListener("abort", cancelled);
+  try {
+    return await first;
+  } finally {
+    clearTimeout(timer);
+    ctx.signal.removeEventListener("abort", cancelled);
+    await listening.stop();
+  }
 }
 
 /**
@@ -284,6 +430,10 @@ async function doTask(
     secrets: [gitToken],
     env: ctx.env,
   });
+  if (ctx.agentUser) {
+    const inputs = existsSync(own.inputs) ? [own.inputs] : [];
+    await shareWithAgentUser(ctx.agentUser, [files.mcpConfig, files.toolsScope, ...inputs]);
+  }
 
   await ears.listener.absorb(tracker, step.subject, view);
   const subjects = await watched(ctx, state);
@@ -301,13 +451,26 @@ async function doTask(
     : undefined;
   let result: Result;
   try {
-    result = await runAgent(ctx, step, promptArgs, interrupt.signal);
+    result = await runAgent(ctx, step, promptArgs, interrupt.signal, jobEndsAt(state));
   } finally {
     await listening?.stop();
+    // Nothing of the agent's outlives its task: its delivery, or its work set aside, comes after.
+    await stopAgent(ctx);
   }
+  const workspace: Omit<Push, "subject" | "branch"> = {
+    checkout: files.checkout,
+    serverUrl: ctx.serverUrl,
+    token,
+    home: ctx.home,
+    secrets: [token, ...ctx.secrets, ...toolSecrets(files.mcpConfig)],
+  };
   // The job's own cancel wins: the run doesn't go on to another task under a cancelled job.
   if (result === "cancelled" && interrupt.signal.aborted && ears.heard && !ctx.signal.aborted) {
-    await setAsideStoppedWork(files.checkout, head);
+    const wip = await setAsideStoppedWork(
+      { ...workspace, subject: step.subject, branch: state.branch },
+      head,
+    );
+    if (wip) ears.heard.wip = wip;
     await endTask(ctx, run, state, step);
     const stopped = state.checklist.steps[state.checklist.done - 1];
     if (stopped) Object.assign(stopped, { end: "stopped", note: stoppedNote(ears.heard) });
@@ -332,13 +495,7 @@ async function doTask(
     {
       gh: ctx.gh,
       trackers: ctx.trackers,
-      workspace: {
-        checkout: files.checkout,
-        serverUrl: ctx.serverUrl,
-        token,
-        home: ctx.home,
-        secrets: [token, ...ctx.secrets, ...toolSecrets(files.mcpConfig)],
-      },
+      workspace,
     },
     tag,
     stagedPr(own.journal),
@@ -370,17 +527,23 @@ async function doTask(
 
 /**
  * Runs the task's agent, stopped by the job's cancellation, by `interrupt`, or at the end of the
- * task's own time. A task's time ends inside the run's: it never starts past it (lib/runs.ts nextStep).
+ * task's own time, which ends inside the job's. A task's time ends inside the run's: it never starts
+ * past it (lib/runs.ts nextStep).
  */
 async function runAgent(
   ctx: RunnerContext,
   step: Step,
   promptArgs: Record<string, string>,
   interrupt: AbortSignal,
+  jobEndsAt: number,
 ): Promise<Result> {
   const own = limitsOf(step.task);
   const { iterations } = own;
-  const minutes = ctx.agentMinutes ? Math.min(ctx.agentMinutes, own.minutes) : own.minutes;
+  const minutes = Math.min(
+    ctx.agentMinutes ?? own.minutes,
+    own.minutes,
+    Math.max(0, (jobEndsAt - Date.now()) / 60_000),
+  );
   const controller = new AbortController();
   const outOfTime = new Error(`Ran out of its ${String(minutes)} minutes`);
   const timer = setTimeout(() => {
@@ -396,7 +559,7 @@ async function runAgent(
   };
   interrupt.addEventListener("abort", interrupted);
   // Sandcastle waits for a stopped agent to exit by itself: past a grace period, the run goes on
-  // without it, and the job's end ends what's left.
+  // without it, and stopAgent ends what's left.
   const given = new Promise<{ result: Result; message?: string }>((done) => {
     controller.signal.addEventListener("abort", () => {
       setTimeout(() => {
@@ -417,6 +580,7 @@ async function runAgent(
         logFile: ctx.files.logFile,
         mcpConfig: ctx.files.mcpConfig,
         signal: controller.signal,
+        ...(runAs(ctx) ? { as: runAs(ctx) } : {}),
       }),
     ]);
     if (message) console.error(message);
@@ -467,15 +631,15 @@ async function hear(
   if (verdict === "continue") return true;
   // A stop wins over a redirect, and over an earlier redirect's task, which is already stopped.
   if (verdict === "stop" || !ears.heard) ears.heard = { on, entry, verdict };
-  if (!interrupt.signal.aborted) stopAgent(interrupt, verdict);
+  if (!interrupt.signal.aborted) interruptTask(interrupt, verdict);
   return verdict !== "stop";
 }
 
 /**
  * Stops the task's agent for a person's redirect or stop, through the abort of its Sandcastle run;
- * past a grace period, runAgent goes on without an agent that didn't exit.
+ * past a grace period, runAgent goes on without an agent that didn't exit, and stopAgent kills it.
  */
-function stopAgent(interrupt: AbortController, verdict: Verdict): void {
+function interruptTask(interrupt: AbortController, verdict: Verdict): void {
   interrupt.abort(new Error(`A person's ${verdict} stopped the task.`));
 }
 
@@ -502,6 +666,7 @@ async function classify(
     logFile: ctx.files.logFile,
     signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(ctx.classifyMs ?? CLASSIFY_MS)]),
     tag: "verdict",
+    ...(runAs(ctx) ? { as: runAs(ctx) } : {}),
   });
   const verdict = answer?.trim().toLowerCase();
   return verdict === "redirect" || verdict === "stop" ? verdict : "continue";
@@ -535,7 +700,9 @@ const stoppedNote = (heard: Heard): string =>
 function interruption(ctx: RunnerContext, heard: Heard, last: Step): string {
   const by = `${heard.entry.author} wrote ${heard.entry.url}`;
   if (!heard.stopped) return `Nothing: ${stepName(last, ctx.run.subject)} had finished when ${by}.`;
-  return `${stepName(heard.stopped, ctx.run.subject)}, which stopped before it finished, and pushed nothing, when ${by}.`;
+  const name = stepName(heard.stopped, ctx.run.subject);
+  if (!heard.wip) return `${name}, which stopped before it finished, and pushed nothing, when ${by}.`;
+  return `${name}, which stopped before it finished when ${by}: its work so far is on the branch \`${heard.wip}\`.`;
 }
 
 /** Ends the run for a person's stop: a reply where they asked, saying where the run got to. */
@@ -546,6 +713,10 @@ async function stopRun(ctx: RunnerContext, state: RunState, heard: Heard): Promi
   // wrote after it was never classified, and a run of its own reads it.
   const at = Math.min(Date.now() - READ_MARGIN_MS, Date.parse(heard.entry.createdAt));
   const tag = taskTag(run, task, new Date(at).toISOString(), null);
-  const body = `I've stopped, as ${heard.entry.author} asked. Where the run got to:\n\n${checklistOf(run, state)}\n\n${tag}`;
+  const wip =
+    heard.stopped && heard.wip
+      ? ` ${stepName(heard.stopped, run.subject)}'s work so far is on the branch \`${heard.wip}\`.`
+      : "";
+  const body = `I've stopped, as ${heard.entry.author} asked.${wip} Where the run got to:\n\n${checklistOf(run, state)}\n\n${tag}`;
   await ctx.trackers.of(heard.on.ref).comment(heard.on.ref, body);
 }

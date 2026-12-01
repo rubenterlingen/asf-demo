@@ -73,6 +73,8 @@ export type RunState = {
   retroTickets: number;
   /** The other subjects whose runs this run starts as it ends: a hand-off to a task there. */
   starts: SubjectRef[];
+  /** Where in `done` new input last woke the run as it listened: its repeat limits count from there. */
+  woke?: number;
   end?: RunEnd;
 };
 
@@ -273,13 +275,72 @@ export type Host = {
 };
 
 /**
+ * Shows a run that ended well, or at a limit, as ended, before the runner listens (lib/runner.ts)
+ * and again in its end, where it changes nothing more. Done: the working comment goes. A limit: the
+ * working comment becomes the note of where the run stopped, and the subject gets `needs-human`.
+ * Either way, the labels come off. Each part runs even when an earlier one fails; the errors are
+ * returned.
+ */
+export async function settleRun(ctx: BaseContext, run: Run, state: RunState): Promise<unknown[]> {
+  const errors: unknown[] = [];
+  const attempt = async <T>(work: () => Promise<T>): Promise<T | undefined> => {
+    try {
+      return await work();
+    } catch (error) {
+      errors.push(error);
+      return undefined;
+    }
+  };
+  const tracker = ctx.trackers.of(run.subject);
+  if (state.end?.kind === "limit") {
+    const note = `I've stopped here: ${state.end.why}. Reply to carry on.`;
+    const body = `${note}\n\n${checklistOf(run, state)}\n\n${PAUSE_TAG}`;
+    const kept =
+      state.workingComment !== undefined &&
+      (await attempt(() => tracker.updateComment(run.subject, state.workingComment ?? 0, body)));
+    if (!kept) state.workingComment = await attempt(() => tracker.comment(run.subject, body));
+    await attempt(() => tracker.addLabel(run.subject, NEEDS_HUMAN));
+  } else if (state.workingComment !== undefined) {
+    const id = state.workingComment;
+    const deleted = await attempt(async () => {
+      await commentsOn(tracker, ctx.gh, run.subject).delete(id);
+      return true;
+    });
+    if (deleted) delete state.workingComment;
+  }
+  await attempt(() => tracker.removeLabel(run.subject, WORKING));
+  const step = state.current ?? state.done.at(-1);
+  if (step) await attempt(() => ctx.trackers.of(step.subject).removeLabel(step.subject, labelOf(step.task)));
+  return errors;
+}
+
+/**
+ * Wakes a settled run for its next step, on new input while it listened: `needs-human` comes off,
+ * as the input lifts it (lib/router.ts), and agent:working and a working comment go back on.
+ */
+export async function wakeRun(ctx: BaseContext, run: Run, state: RunState): Promise<void> {
+  const tracker = ctx.trackers.of(run.subject);
+  const view = await tracker.read(run.subject);
+  if (view.labels.includes(NEEDS_HUMAN)) await tracker.removeLabel(run.subject, NEEDS_HUMAN);
+  const task = state.current?.task;
+  try {
+    state.workingComment = await tracker.comment(
+      run.subject,
+      workingNow(run, state, task ? workingText(task) : ""),
+    );
+  } catch (error) {
+    console.error("The working comment failed:", error);
+    delete state.workingComment;
+  }
+  await tracker.addLabel(run.subject, WORKING);
+}
+
+/**
  * Ends the run, after a success, a limit, a failure or a cancellation; each part runs even when an
  * earlier one fails, and the errors are returned, so the caller can fail the step.
  *
- * - Done: the working comment goes, the labels come off, and the other subjects a task handed off
- *   to get their runs.
- * - A limit: the working comment stays as the note of where the run stopped, the subject gets
- *   `needs-human`, and the labels come off.
+ * - Done: settled (settleRun), and the other subjects a task handed off to get their runs.
+ * - A limit: settled.
  * - A failure that isn't the last try: the working comment and the labels stay for the next try,
  *   which this end starts, and which carries on from the checklist's first step not done.
  * - The last try's failure, a cancellation, or a retry that can't be started: the working comment
@@ -320,9 +381,13 @@ export async function endRun(ctx: BaseContext, run: Run, host: Host): Promise<un
     return errors;
   }
 
+  if (end.kind === "limit") {
+    errors.push(...(await settleRun(ctx, run, state)));
+    return errors;
+  }
+
   if (end.kind === "done") {
-    if (state.workingComment !== undefined) await attempt(() => comments.delete(state.workingComment ?? 0));
-    await labelsOff();
+    errors.push(...(await settleRun(ctx, run, state)));
     // Input on a ticket's PR since its run's last task boundary waited for agent:working to come
     // off (lib/router.ts): the PR gets a run of its own for it. Input on the run's own subject that
     // no task answered came while it worked, and a later try or run may have taken the place of the
@@ -340,18 +405,6 @@ export async function endRun(ctx: BaseContext, run: Run, host: Host): Promise<un
       });
       if (started) console.log(`Started a run on ${describeSubject(subject)}.`);
     }
-    return errors;
-  }
-
-  if (end.kind === "limit") {
-    const note = `I've stopped here: ${end.why}. Reply to carry on.`;
-    const body = `${note}\n\n${checklistOf(run, state)}\n\n${PAUSE_TAG}`;
-    const kept =
-      state.workingComment !== undefined &&
-      (await attempt(() => tracker.updateComment(run.subject, state.workingComment ?? 0, body)));
-    if (!kept) await attempt(() => tracker.comment(run.subject, body));
-    await attempt(() => tracker.addLabel(run.subject, NEEDS_HUMAN));
-    await labelsOff();
     return errors;
   }
 

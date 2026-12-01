@@ -103,8 +103,14 @@ jobs:
     concurrency:
       group: factory-${{ needs.route.outputs.repo }}-${{ needs.route.outputs.number }}
       cancel-in-progress: false
-    # The run's 60 minutes, the last task's own limit, and room for the install and the end.
+    # The job's 90 minutes (lib/runs.ts JOB_MINUTES), its tasks and its listening after them,
+    # which the runner never goes past, and room for the end.
     timeout-minutes: 100
+    env:
+      # The agent's own OS user (lib/agent-user.ts), which a step below creates.
+      FACTORY_AGENT_USER: factory-agent
+      # How long the run listens after it ends, in minutes (lib/runner.ts): 10 when unset, 0 for never.
+      FACTORY_LISTEN_MINUTES: ${{ vars.FACTORY_LISTEN_MINUTES || vars.ASF_LISTEN_MINUTES }}
     steps:
       - name: The App's token for the factory's repo
         id: app
@@ -120,6 +126,20 @@ jobs:
           ref: ${{ inputs.factory-ref || github.event.repository.default_branch }}
           token: ${{ steps.app.outputs.token }}
           persist-credentials: false
+      # The agent runs as a user of its own, without sudo, so it can't read the runner's environment
+      # and its tokens (lib/agent-user.ts). It may pass through the runner's folders to the factory's
+      # files, the checkout and its home in RUNNER_TEMP, and list none of them.
+      - name: The agent's own user
+        shell: bash
+        run: |
+          sudo useradd --no-create-home --shell /usr/sbin/nologin "$FACTORY_AGENT_USER"
+          command -v setfacl > /dev/null || sudo apt-get install -y -qq acl
+          for dir in "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do
+            while [ "$dir" != / ]; do
+              dir=$(dirname "$dir")
+              sudo setfacl -m "u:$FACTORY_AGENT_USER:x" "$dir"
+            done
+          done
       - uses: ./runner/action
         with:
           repo: ${{ needs.route.outputs.repo }}

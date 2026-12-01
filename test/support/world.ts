@@ -83,6 +83,10 @@ export type JobOptions = {
   pollMs?: number;
   /** How long the classifier gets for one entry, in ms; by default the runner's own 3 minutes. */
   classifyMs?: number;
+  /** How long the run listens after it ends, in minutes (FACTORY_LISTEN_MINUTES): by default 0, off. */
+  listenMinutes?: number;
+  /** Run the agent as its own OS user, `factory-agent`, through the fake `sudo` (test/support/fake-sudo.ts). */
+  agentUser?: boolean;
 };
 
 export class World {
@@ -237,6 +241,13 @@ export class World {
       );
       chmodSync(bin, 0o755);
     }
+    // sudo, for a job whose agent runs as its own user; setfacl logs what the run shares with it.
+    writeFileSync(
+      join(this.bin, "sudo"),
+      `#!/bin/sh\nexec "${process.execPath}" "${ROOT}/test/support/fake-sudo.ts" "$@"\n`,
+    );
+    writeFileSync(join(this.bin, "setfacl"), `#!/bin/sh\necho "$*" >> "$FAKE_SUDO_DIR/setfacl"\n`);
+    for (const name of ["sudo", "setfacl"]) chmodSync(join(this.bin, name), 0o755);
   }
 
   /** The factory's Actions artifacts, one folder per artifact: every job uploads its log here. */
@@ -272,7 +283,8 @@ export class Job {
     this.runId = options.runId ?? String(9000 + run);
     // A fresh runner per attempt, as on Actions.
     this.runner = join(world.dir, `runner-${this.runId}-${String(options.attempt ?? 1)}`);
-    for (const dir of ["temp", "workspace", "home"]) mkdirSync(join(this.runner, dir), { recursive: true });
+    for (const dir of ["temp", "workspace", "home", "sudo"])
+      mkdirSync(join(this.runner, dir), { recursive: true });
   }
 
   get artifacts(): string {
@@ -296,6 +308,12 @@ export class Job {
 
   get checkout(): string {
     return join(this.runner, "temp", "target");
+  }
+
+  /** What the fake `sudo` and `setfacl` were asked, by file: `calls`, `setfacl`. */
+  sudoLog(file: "calls" | "setfacl"): string {
+    const path = join(this.runner, "sudo", file);
+    return existsSync(path) ? readFileSync(path, "utf8") : "";
   }
 
   /** The run's state on the runner, as Begin wrote it and the runner keeps it. */
@@ -417,6 +435,9 @@ export class Job {
       FACTORY_AGENT_MINUTES: this.options.agentMinutes === undefined ? "" : String(this.options.agentMinutes),
       FACTORY_POLL_MS: this.options.pollMs === undefined ? "" : String(this.options.pollMs),
       FACTORY_CLASSIFY_MS: this.options.classifyMs === undefined ? "" : String(this.options.classifyMs),
+      FACTORY_LISTEN_MINUTES: String(this.options.listenMinutes ?? 0),
+      FACTORY_AGENT_USER: this.options.agentUser ? "factory-agent" : "",
+      FAKE_SUDO_DIR: join(this.runner, "sudo"),
       FACTORY_JOB_STARTED: this.options.jobStartedAt === undefined ? "" : String(this.options.jobStartedAt),
       FACTORY_ACTIONS_TOKEN: ACTIONS_TOKEN,
       FACTORY_ARTIFACT_DIR: this.artifacts,

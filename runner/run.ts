@@ -1,13 +1,15 @@
 // After the install: the run's tasks, one after the other (lib/runner.ts), each through Sandcastle
 // in the target checkout.
-import { homedir } from "node:os";
+import { agentUserFrom } from "../lib/agent-user.ts";
 import { connectTrackers } from "../lib/trackers.ts";
 import { runTasks } from "../lib/runner.ts";
 import {
+  agentHome,
   apiUrl,
   connectFromEnv,
   connectRuns,
   FACTORY_ROOT,
+  listenMinutes,
   mask,
   mintToken,
   ownRepo,
@@ -43,6 +45,7 @@ const connect = async () => {
   return { gh, token, login, trackers: connectTrackers(gh) };
 };
 const first = await connect();
+const agentUser = agentUserFrom(process.env);
 const end = await runTasks({
   run,
   gh: first.gh,
@@ -56,7 +59,7 @@ const end = await runTasks({
   apiUrl: apiUrl(),
   serverUrl: required("GITHUB_SERVER_URL"),
   factoryRoot: FACTORY_ROOT,
-  home: homedir(),
+  home: agentHome(),
   mint: async (repo, permissions) => {
     const token = await mintToken(repo, permissions);
     mask(token);
@@ -66,6 +69,8 @@ const end = await runTasks({
   secrets: secrets.filter(Boolean),
   env: process.env,
   signal: controller.signal,
+  listenMinutes: listenMinutes(),
+  ...(agentUser ? { agentUser } : {}),
   // A workflow passes an unset input as empty: no shorter limit.
   ...(Number(process.env.FACTORY_AGENT_MINUTES)
     ? { agentMinutes: Number(process.env.FACTORY_AGENT_MINUTES) }

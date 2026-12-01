@@ -86,10 +86,13 @@ export async function prepare(workspace: Workspace): Promise<{ branch: string }>
     exec("git", ["config", "--global", key, value], { cwd: workspace.home, env });
 
   // Global config, so the agent's own commits and fetches use the same identity and its token.
+  await mkdir(workspace.home, { recursive: true });
   const { login, id } = workspace.app;
   await setGlobal("user.name", login);
   await setGlobal("user.email", `${String(id)}+${login}@users.noreply.github.com`);
   await setGlobal(...credential(workspace.serverUrl, workspace.agentToken));
+  // The checkout is the runner's: an agent of its own OS user (lib/agent-user.ts) works in it too.
+  await setGlobal("safe.directory", workspace.checkout);
 
   const url = cloneUrl(workspace.serverUrl, workspace.subject);
   // Blobless rather than shallow: the agent needs history, as implement's review against origin/main does.
@@ -172,12 +175,56 @@ export async function headOf(checkout: string): Promise<string> {
 }
 
 /**
- * Sets a stopped task's work aside: its commits and uncommitted changes leave the checkout, which
- * goes back to `head`, where the task began, so no later push of the run carries them.
+ * Where a stopped task's work goes: beside the run's branch, `agent/<key>-wip`, never on it; for a PR
+ * whose branch isn't the factory's, `agent/<PR number>-wip`.
  */
-export async function setAsideStoppedWork(checkout: string, head: string): Promise<void> {
-  const git = (...args: string[]) =>
-    exec("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], { cwd: checkout });
-  await git("reset", "-q", "--hard", head);
-  await git("clean", "-q", "-fd");
+export const wipBranch = (branch: string, key: string): string =>
+  branch.startsWith("agent/") ? `${branch}-wip` : `agent/${key}-wip`;
+
+/**
+ * Sets a stopped task's work aside (Q219): its commits, and a WIP commit of its uncommitted changes,
+ * go to the run's `-wip` branch (wipBranch), replacing what an earlier stop left there; the checkout
+ * goes back to `head`, where the task began, so no later push of the run carries them. Returns that
+ * branch, or undefined when the task left no work, or its work couldn't be pushed: a push whose
+ * commits hold a secret is refused, as the run's own is.
+ */
+export async function setAsideStoppedWork(push: Push, head: string): Promise<string | undefined> {
+  const env = { HOME: push.home, PATH: process.env.PATH, ...withToken(push.serverUrl, push.token) };
+  const git = async (...args: string[]) =>
+    (
+      await exec("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
+        cwd: push.checkout,
+        env,
+        maxBuffer: 256 * 1024 * 1024,
+      })
+    ).stdout.trim();
+  const wip = wipBranch(push.branch, push.subject.key);
+  try {
+    await git("add", "-A");
+    if (await git("status", "--porcelain")) {
+      await git("commit", "-q", "--no-verify", "-m", "WIP: what the stopped task left uncommitted");
+    }
+    if ((await git("rev-list", "--count", `${head}..HEAD`)) === "0") return undefined;
+    const added = (await git("log", "-p", "--format=%B", `${head}..HEAD`))
+      .split("\n")
+      .map((line) => line.replace(/^\+/, ""))
+      .join("\n");
+    const secret = findSecret(added, push.secrets);
+    if (secret) throw new Error(`The factory refused the push of ${wip}: its commits hold ${secret}.`);
+    await git(
+      "push",
+      "--no-verify",
+      "-q",
+      "--force",
+      cloneUrl(push.serverUrl, push.subject),
+      `HEAD:refs/heads/${wip}`,
+    );
+    return wip;
+  } catch (error) {
+    console.error("Setting the stopped task's work aside failed:", error);
+    return undefined;
+  } finally {
+    await git("reset", "-q", "--hard", head);
+    await git("clean", "-q", "-fd");
+  }
 }

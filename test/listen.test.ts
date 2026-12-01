@@ -112,7 +112,7 @@ test("a working ticket run hears a person's new entries on the ticket and its PR
   assert.deepEqual(started(), ["#7 try 1"]);
 });
 
-test("a redirect stops the task at work, which pushes nothing, and the run goes on with plan, told what stopped", async () => {
+test("a redirect stops the task at work, whose work goes to agent/<key>-wip, and the run goes on with plan, told what stopped and where its work is", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const planPrompt = join(world.dir, "plan-prompt");
   const job = world.job({
@@ -123,7 +123,11 @@ test("a redirect stops the task at work, which pushes nothing, and the run goes 
     agentMinutes: 0.5,
     claude: {
       tasks: {
-        implement: { commit: { file: "page.md", content: "A page" }, hangAfter: hung },
+        implement: {
+          commit: { file: "page.md", content: "A page" },
+          leave: { file: "notes.md", content: "Half a thought" },
+          hangAfter: hung,
+        },
         classify: { verdict: "redirect" },
         plan: { promptLog: planPrompt, reply: "Back to the plan: red it is." },
       },
@@ -154,10 +158,12 @@ test("a redirect stops the task at work, which pushes nothing, and the run goes 
   assert.match(
     readFileSync(planPrompt, "utf8"),
     new RegExp(
-      `Implement, which stopped before it finished, and pushed nothing, when ruben wrote ${redirect.url}`,
+      `Implement, which stopped before it finished when ruben wrote ${redirect.url}: its work so far is on the branch \`agent/7-wip\`\\.`,
     ),
   );
-  assert.ok(!(world.filesOn("agent/7") ?? []).includes("page.md"), "the stopped task pushed nothing");
+  assert.equal(world.filesOn("agent/7"), undefined, "nothing on the run's own branch");
+  // Its commits, and a WIP commit of what it left uncommitted.
+  assert.deepEqual(world.filesOn("agent/7-wip")?.sort(), ["README.md", "notes.md", "page.md"]);
   assert.deepEqual(world.gh.replies(7), ["Back to the plan: red it is."]);
   assert.equal(world.gh.reactions.filter((r) => r.id === redirect.id).length, 1);
 });
@@ -192,12 +198,47 @@ test("a stop ends the run with a reply saying where it got to, and starts nothin
   const [reply = ""] = world.gh.replies(7);
   assert.match(
     reply,
-    /^I've stopped, as ruben asked\. Where the run got to:\n\n- ⏹ Implement: stopped by .+, which stopped the run\n\n- .+: stopping the run: Implement stopped$/,
+    /^I've stopped, as ruben asked\. Implement's work so far is on the branch `agent\/7-wip`\. Where the run got to:\n\n- ⏹ Implement: stopped by .+, which stopped the run\n\n- .+: stopping the run: Implement stopped$/,
   );
   assert.deepEqual(world.gh.working(7), []);
   assert.deepEqual(world.gh.subject(7).labels, ["agent"]);
   assert.deepEqual(started(), []);
-  assert.ok(!(world.filesOn("agent/7") ?? []).includes("page.md"));
+  assert.equal(world.filesOn("agent/7"), undefined);
+  assert.deepEqual(world.filesOn("agent/7-wip")?.sort(), ["README.md", "page.md"]);
+});
+
+test("a redirect that stops a task with no work yet pushes nothing, and the next task is told so", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const planPrompt = join(world.dir, "plan-prompt");
+  const job = world.job({
+    number: 7,
+    task: "implement",
+    pollMs: 200,
+    agentMinutes: 0.5,
+    claude: {
+      tasks: {
+        implement: { hangAfter: hung },
+        classify: { verdict: "redirect" },
+        plan: { promptLog: planPrompt, reply: "Red it is." },
+      },
+    },
+  });
+
+  await job.begin();
+  const running = job.run();
+  await until(() => existsSync(hung), "implement to start");
+  const redirect = world.gh.comment(7, "ruben", "Wait, make it red instead.");
+  const run = await running;
+  await job.end();
+
+  assert.equal(run.code, 0, run.output);
+  assert.match(
+    readFileSync(planPrompt, "utf8"),
+    new RegExp(
+      `Implement, which stopped before it finished, and pushed nothing, when ruben wrote ${redirect.url}`,
+    ),
+  );
+  assert.equal(world.filesOn("agent/7-wip"), undefined);
 });
 
 test("a ticket's run reviews its PR when the PR's head moved since the factory's last review, and not when it didn't", async () => {

@@ -1,8 +1,8 @@
 // Before the agents: the routing step, then, when it picked a first task, the workspace, the
 // working comment and agent:working. The runner (runner/run.ts) does the tasks after the install.
-import { homedir } from "node:os";
 import { beginRun } from "../../lib/base.ts";
 import {
+  agentHome,
   connectFromEnv,
   FACTORY_ROOT,
   jobStarted,
@@ -44,7 +44,7 @@ if (!event) {
         agentToken,
         app: { login, id: await gh.userId(login) },
         checkout,
-        home: homedir(),
+        home: agentHome(),
         factoryRoot: FACTORY_ROOT,
       });
       console.log(`${describeSubject(run.subject)}, branch ${branch}.`);

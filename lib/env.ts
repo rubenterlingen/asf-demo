@@ -2,8 +2,10 @@
 // and does what only Actions does: start a run. Only the entry points use this: the router,
 // runner, tools and trackers know nothing of the host.
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { AgentName, Effort } from "./agent.ts";
+import { agentUserFrom } from "./agent-user.ts";
 import { connect, connectAsApp, type FactoryRepo, type Permissions } from "./github.ts";
 import type { Host, Run } from "./base.ts";
 import { eventFromWebhook, parseEvent, resume, type Event, type Webhook } from "./event.ts";
@@ -119,6 +121,16 @@ export function pollMs(variable: string): number | undefined {
   const value = process.env[variable];
   return value ? Number(value) : undefined;
 }
+
+/** How long a run listens after it ends, in minutes (FACTORY_LISTEN_MINUTES): 10 when unset, 0 for never. */
+export const listenMinutes = (): number => Number(set("FACTORY_LISTEN_MINUTES") ?? 10);
+
+/**
+ * The agent's home folder: one of its own in RUNNER_TEMP when it runs as its own OS user
+ * (FACTORY_AGENT_USER), the runner's otherwise.
+ */
+export const agentHome = (): string =>
+  agentUserFrom(process.env) ? join(required("RUNNER_TEMP"), "factory-agent-home") : homedir();
 
 const isEffort = (level: string): level is Effort => ["low", "medium", "high"].includes(level);
 

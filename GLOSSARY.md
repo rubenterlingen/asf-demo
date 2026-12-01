@@ -39,12 +39,24 @@ A task naming the task that comes next, which moves the run on to it in the same
 _Avoid_: handover, delegation
 
 **Run limit**:
-A bound on one run: no task finishes twice, but for one review-fix round; each task restarts at most once, after a person stopped it or redirected the run to it; and no task starts past the run's hour. A run that reaches one stops at the next task boundary and waits for a human.
+A bound on one run: no task finishes twice, but for one review-fix round; each task restarts at most once, after a person stopped it or redirected the run to it; no task starts past the run's hour; and nothing of the run, its warm window included, goes past the job's 90 minutes. A run that reaches one stops at the next task boundary and waits for a human. New input in the warm window counts the first two afresh.
 _Avoid_: chain guard, loop guard
 
 **Verdict**:
 What one short agent call makes of a person's entry that came in while a task worked: continue (the next task takes it up), redirect (the task stops, and plan on a ticket or a comment response on a PR goes next) or stop (the task stops, and the run ends with a reply). Unsure is continue.
 _Avoid_: interrupt, triage
+
+**WIP branch**:
+`agent/<key>-wip`, where a stopped task's work goes: its commits and a WIP commit of what it left uncommitted, never on the run's own branch. The stop's reply, or the next task's prompt, names it; a later task can carry on from it.
+_Avoid_: stash, scratch branch
+
+**Warm window**:
+The minutes a run keeps listening after a normal end or a limit's `needs-human` (`FACTORY_LISTEN_MINUTES`, 10 by default, 0 for none), with `agent:working` off and no working comment. New input there starts the run's next task in the same job, and the window starts again after it. Never after a failure or a stop.
+_Avoid_: grace period, idle time
+
+**Agent user**:
+The OS user a run's agent runs as on a runner, `factory-agent`: no sudo, and none of the runner's tokens. The runner shares the checkout and the agent's files with it, and after each task ends every process it has.
+_Avoid_: sandbox (that is the stronger isolation the factory doesn't use)
 
 **Subject**:
 The ticket or PR a run works on.
