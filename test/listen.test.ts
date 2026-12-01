@@ -98,7 +98,11 @@ test("a working ticket run hears a person's new entries on the ticket and its PR
   assert.match(prompts, /Keep the old name\./);
   assert.doesNotMatch(prompts, /Do something else|A reply of the factory's own/);
   assert.deepEqual(
-    world.gh.reactions.filter((r) => r.content === "eyes").map((r) => r.id),
+    // The ticket and its PR are polled side by side, so their 👀 land in either order.
+    world.gh.reactions
+      .filter((r) => r.content === "eyes")
+      .map((r) => r.id)
+      .sort((a, b) => a - b),
     [asked.id, onPr.id].sort((a, b) => a - b),
   );
   assert.ok(world.gh.notModified.length > 0, "the polls asked with ETags");
