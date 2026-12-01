@@ -76,3 +76,4 @@ What's in flight or waiting. Older entries: [open-threads-archive](open-threads-
 - Q286 yes; slice 4 launched (Opus): plan replaces classifier + comment response.
 - Tracking page (Q263): https://claude.ai/artifact/SwucrynfpC4eZ3VQzaWHzJ, source in the session scratchpad tracker/factory-tracker.html (re-create from this wiki if lost). Update after each grill round.
 - Q290–Q294 yes: tracking page gets the flow diagram (four tasks), one card per task, a 'how to talk to the factory' sheet, per-run limits (token logging ticket filed), no decision log or code internals. Waiting on the fact-finding agent (tasks-map.md).
+- Slice 4 373cc67 (Opus ~460k, 282 tests, all checks) pushed to #125. Four tasks; plan beside a task (own bearer, cp -a copy, direct_run); polling steps + rate guard. Builder kept re-notifying (stray background work), stopped it. Sonnet reviewer on 373cc67. Open for Ruben: Q299 (redirect_implement beside review), Q300 (leftover notes start plan).
