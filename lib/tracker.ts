@@ -88,9 +88,10 @@ export type TicketTracker = {
   /**
    * Whether the subject may have changed since the last poll's `tags`, by conditional requests
    * where the tracker takes them, which cost nothing when nothing changed; with the tags for the
-   * next poll. A tracker without them answers `changed` every time, and the runner reads it all.
+   * next poll, and the share of its rate limit left, where it says. A tracker without them answers
+   * `changed` every time, and the runner reads it all.
    */
-  changed(ticket: TicketRef, ask: PollAsk): Promise<{ changed: boolean; tags: PollTags }>;
+  changed(ticket: TicketRef, ask: PollAsk): Promise<{ changed: boolean; tags: PollTags; share?: number }>;
   /** Shows a person that the run saw their entry, with 👀, where the tracker has reactions; once is enough. */
   seen(ticket: TicketRef, entry: SeenEntry): Promise<void>;
   /** Posts a comment, as a working comment or a reply; returns its ID. */

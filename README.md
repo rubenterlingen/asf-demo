@@ -35,11 +35,13 @@ runner's process, with Issues and Pull requests write, the CI results read and C
 files issues in asf-demo. A run has one tool list for all its tasks, and the rules, keyed to the
 task at work, live in the server's code: review alone submits a review, plan alone writes the
 plan, a task whose commits go in a PR alone stages one, a retro alone files retro tickets and reads
-run logs, and plan and review never prepare the checkout; every call goes in the run log;
+run logs, review never prepares the checkout, and a plan beside a working task alone directs the
+run, and writes only replies, the plan and that direction; every call goes in the run log;
 a write that holds one of the run's secrets or a token's shape is refused and fails the run; an
 exact duplicate of a write the run, or an earlier try of it, made is refused; after a hand-off, only
-replies and hand-offs go; plan hands off to implement only with the human input that approves it,
-or without it on a clear ticket: a plan written in this run, on a ticket where plan never asked anything;
+replies and hand-offs go; plan hands off to implement only with the human input that approves it
+or asks for the change, or without it on a clear ticket: a plan written in this run, on a ticket where
+plan never asked anything, and never on a PR whose branch isn't the factory's;
 a mention of anyone outside the conversation loses its `@`. The end also scans the commits it
 would push the same way, and a hit refuses the push and fails the run.
 
@@ -49,7 +51,7 @@ write through the tools is scanned for secrets.
 
 Beside the tools' reads, the runner puts what the agent needs of the ticket tracker in each
 task's prompt (the conversation, the tickets a reviewed PR closes) or in the retro's inputs. A task
-whose prompt asks for a reply (plan, comment response, retro: `mustReply` in `lib/tasks.ts`) that
+whose prompt asks for a reply (plan, retro: `mustReply` in `lib/tasks.ts`) that
 signals completion without one has failed, and the run tries again. A review's reply is its
 review, through `submit_review`. Why:
 [`docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md`](docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md).
@@ -74,7 +76,7 @@ with `workflow_dispatch`, and the Jira receiver start a run in asf-demo.
 The App needs no webhook: each team repo's workflow passes its events on (see [Team
 repos](#team-repos)). A PR from a fork gets no retro: its words are untrusted, and the factory
 never ran on it. The labels it uses (`agent`, `agent:plan`, `agent:implement`, `agent:review`,
-`agent:comment-response`, `agent:retro`, `agent:working`, `needs-human`, `planned`) are made on
+`agent:retro`, `agent:working`, `needs-human`, `planned`) are made on
 first use. A retro's `file_retro_ticket` makes `retro` where
 it is missing, in the target repo and in asf-demo. A person or a check puts `throwaway` on a PR, or on
 a ticket it closes, that is no real work: that PR gets no retro when it closes, whatever went
@@ -101,6 +103,13 @@ asf-demo's Actions variables choose how every task runs:
 - `FACTORY_COPILOT_MODEL`: the Copilot model; unset means `auto`, Copilot's own pick.
 - `FACTORY_EFFORT`: how hard the agent thinks, on either CLI: `low`, `medium` or `high`. Unset,
   empty or anything else means `medium`.
+- `FACTORY_POLL_STEPS`: how often a working run reads its subjects, as steps of an interval and how
+  long it lasts, the last for good: `5s×5m,10s×5m,30s` (`x` works for `×`) when unset or not one.
+  Its clock starts again at the run's start, at each input heard, and at each reply the factory
+  posts. A Jira subject is read every 30 s, and every subject is while fewer than 20% of GitHub's
+  requests are left; a rate limit's `retry-after` or reset is waited out, and logged.
+- `FACTORY_BESIDE_EFFORT`: how hard a plan beside a working task thinks, as `FACTORY_EFFORT`. Unset,
+  empty or anything else means `FACTORY_EFFORT`'s.
 
 These, the App's variable `FACTORY_APP_CLIENT_ID` and secret `FACTORY_APP_PRIVATE_KEY`, the live
 test's secret `FACTORY_TESTER_TOKEN` and the Vercel project's `FACTORY_*` settings were named `ASF_*`
@@ -135,8 +144,11 @@ A run does one or more tasks on one ticket or PR, one after the other in one job
    - On a ticket, `agent` or `agent:plan` starts plan, and so does a person's input: plan reads
      the whole conversation and carries the grilling on. `agent:implement` starts implement.
    - On a PR, opening it, a push, `agent` or `agent:review` starts a review; a person's comment,
-     review or thread reply starts a comment response, which works on PRs only. A person's PR
-     without `agent` gets nothing, unless their input mentions the App as `@<its slug>`.
+     review or thread reply starts plan, with the PR's diff and review threads, which answers in
+     the thread written in and decides what runs: implement on the PR's branch with the
+     instruction, a review, or nothing more. On a PR whose branch isn't the factory's, plan only
+     answers. A person's PR without `agent` gets nothing, unless their input mentions the App as
+     `@<its slug>`.
    - A PR that closes gets a retro when something went wrong on it, as its own run.
    - Input an earlier run already answered starts nothing; a run on an event without a route
      still answers input left unanswered.
@@ -146,12 +158,19 @@ A run does one or more tasks on one ticket or PR, one after the other in one job
    agent's home still has it; a different or stopped task starts afresh. A resumed session gets
    one iteration: one that ends it without the completion signal starts afresh in the same step,
    with the task's own iterations, and counts as no further restart. After each task (`lib/runs.ts`): a `hand_off` goes on in the run;
-   implement's or a retro's PR, and a fix a comment response pushed, get a review; a ticket's run
-   hands input left on its PR to a comment response there before it ends. A reply without a
-   hand-off ends the run. A hand-off to another subject, as from a PR's comment response to plan
-   on its ticket, puts that task's label there, and the run's end starts that subject's run.
-3. **Limits**: each task runs once in a run, but for one review-fix round (a second review after a
-   pushed fix); each task keeps its agent limit (`minutes` in `lib/tasks.ts`); and no task starts
+   implement's or a retro's PR, and a push to a PR, as plan's fix there, get a review; a ticket's
+   run hands input left on its PR to plan there before it ends; input that came while plan or a
+   retro worked, or a note a plan beside the task left, starts plan. A reply without a hand-off
+   ends the run. A hand-off to another subject puts that task's label there, and the run's end
+   starts that subject's run.
+   While implement or review works, the runner reads the run's subjects (`FACTORY_POLL_STEPS`), and a
+   person's new entry starts a plan beside the task, one at a time, in a throwaway copy of the
+   checkout, with its own bearer, for at most 10 minutes: it replies, and directs the run with
+   `direct_run`: carry on, with a note for the next task; redirect implement, which stops it, puts
+   its work on `agent/<key>-wip` and starts it again with the instruction, its one restart; or
+   stop. The working comment gets a line per decision.
+3. **Limits**: each task runs once on a subject in a run, but for one review-fix round (a second
+   review after a pushed fix) and one restart after a plan's stop or redirect; each task keeps its agent limit (`minutes` in `lib/tasks.ts`); and no task starts
    after the run's first 60 minutes. On a limit the run stops at the next task boundary, its
    working comment notes where, and the subject gets `needs-human` until a person writes.
 4. **The end** (`runner/bin/end.ts`, `lib/base.ts`) takes the working comment and `agent:working`
@@ -259,8 +278,8 @@ scenarios on it, one after the other:
 1. A conversation: a vague ticket and `agent` get plan's questions; the test account says go, and
    the same run goes on: `agent:implement` follows, implement replies with the PR line alone, and
    the review posts on the PR.
-2. Input that waits: two comments while implement works wait for that run, and one plan answers
-   both once it is over, none beside it.
+2. Input beside the work: two comments while implement works get a plan's answer beside it, in the
+   same run, and none waits for its end.
 3. A thread: a reply to one of the review's inline comments gets its answer in that thread, and
    that run replies nowhere else on the PR. A review without inline comments skips this one.
 4. A retro: the PR closes unmerged, the retro replies on it, and its retro tickets carry `agent`

@@ -1,6 +1,6 @@
 // A Model Context Protocol server over HTTP, tools only: JSON-RPC 2.0 POSTed to one URL, answered
 // as JSON, as the MCP spec's Streamable HTTP transport allows a server that streams nothing. It
-// listens on 127.0.0.1 alone and answers only the bearer it was started with. Node's own modules
+// listens on 127.0.0.1 alone and answers only a bearer its caller knows, each with its own tools. Node's own modules
 // only, like the rest of lib: the runner's Begin and End run before the packages are installed.
 import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -77,7 +77,7 @@ async function respond(server: ToolServer, message: Message): Promise<Record<str
 }
 
 /** Whether `header` carries `bearer`, compared in constant time: never, with no bearer. */
-function authorized(header: string | undefined, bearer: string | undefined): boolean {
+export function authorized(header: string | undefined, bearer: string | undefined): boolean {
   if (!bearer) return false;
   const given = Buffer.from(header ?? "");
   const wanted = Buffer.from(`Bearer ${bearer}`);
@@ -107,15 +107,13 @@ function send(response: ServerResponse, status: number, body?: unknown): true {
 export type McpListener = { url: string; stop: () => Promise<void> };
 
 /**
- * Serves `server` over HTTP on 127.0.0.1, on a port the OS picks, to a client that sends
- * `Authorization: Bearer <bearer>`, `bearer()` as it is when the request comes; every other
- * request, and every one while it is undefined, gets 401. One that doesn't arrive whole within
- * `requestMs` gets 408. Calls are answered one at a time, in
- * order, whichever connection they come on, so two writes never race.
+ * Serves over HTTP on 127.0.0.1, on a port the OS picks, the tools `serverFor` names for a
+ * request's `Authorization` header, as it is when the request comes; a request it names none for
+ * gets 401. One that doesn't arrive whole within `requestMs` gets 408. Calls are answered one at a
+ * time, in order, whichever connection they come on, so two writes never race.
  */
 export async function serveMcp(
-  server: ToolServer,
-  bearer: () => string | undefined,
+  serverFor: (authorization: string | undefined) => ToolServer | undefined,
   { requestMs = REQUEST_MS }: { requestMs?: number } = {},
 ): Promise<McpListener> {
   let queue: Promise<unknown> = Promise.resolve();
@@ -129,7 +127,7 @@ export async function serveMcp(
   };
   const http = createServer(limits, (request, response) => {
     void (async () => {
-      if (!authorized(request.headers.authorization, bearer())) return send(response, 401);
+      if (!serverFor(request.headers.authorization)) return send(response, 401);
       if (new URL(request.url ?? "/", "http://localhost").pathname !== MCP_PATH) return send(response, 404);
       // No stream of the server's own (GET), and no session to end (DELETE).
       if (request.method !== "POST") {
@@ -152,7 +150,8 @@ export async function serveMcp(
       const messages = (batch ? parsed : [parsed]) as Message[];
       const turn = queue.then(async () => {
         // A bearer refused while the request waited, as its task ended, gets nothing of the next's.
-        if (!authorized(request.headers.authorization, bearer())) return undefined;
+        const server = serverFor(request.headers.authorization);
+        if (!server) return undefined;
         const answers = [];
         for (const message of messages) answers.push(await respond(server, message));
         return answers;

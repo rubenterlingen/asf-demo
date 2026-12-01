@@ -46,7 +46,7 @@ const REPLY_WITHIN_S = {
   go: 240,
   implement: 300,
   review: 180,
-  "comment-response": 180,
+  thread: 180,
   retro: 300,
 };
 /** How long after the last reply the runs' ends may take to delete their working comments. */
@@ -175,7 +175,7 @@ async function conversation(pass: Pass): Promise<void> {
   const building = await commentWhileBuilding(pass, ticket, implementAt);
   const pr = await implementation(pass, ticket, implementAt);
   const review = await reviewed(pass, pr);
-  await waited(pass, building, review);
+  await heardBeside(pass, building, review);
   await thread(pass, pr, review);
   await retro(pass, pr);
 }
@@ -288,45 +288,44 @@ async function implementation(pass: Pass, ticket: Opened, implementAt: string): 
 }
 
 /**
- * Scenario 2's end: the comments waited for the run at work, no plan answered them beside it, and
- * one plan answers both once that run is over, after its review.
+ * Scenario 2's end: a plan beside implement answers the comments in the same run, before its
+ * review, and no plan answers them once that run is over.
  */
-async function waited(pass: Pass, building: Building | undefined, review: Reply): Promise<void> {
+async function heardBeside(pass: Pass, building: Building | undefined, review: Reply): Promise<void> {
   const first = building?.comments[0];
   if (!building || !first) {
     addCheck(
       pass.report,
-      "Comments wait for the run at work",
+      "A plan beside the run at work",
       false,
       "no working comment of implement was seen to comment under",
     );
     return;
   }
   const over = review.post.createdAt;
-  const beside = replies(pass.view).filter(
-    (r) => r.task === "plan" && r.post.where === "ticket" && between(r.post.createdAt, first.createdAt, over),
-  );
+  const answered = await answer(pass, {
+    name: "The plan beside implement",
+    tasks: ["plan"],
+    from: { what: "the comments", at: first.createdAt },
+    within: REPLY_WITHIN_S.plan,
+    working: false,
+  });
+  const beside = between(answered.post.createdAt, first.createdAt, over);
   addCheck(
     pass.report,
-    "No plan beside the run at work",
-    !beside.length,
-    beside.length ? `${String(beside.length)} replied while it worked` : undefined,
+    "The plan answers beside the run at work",
+    beside,
+    beside ? undefined : "after its review",
   );
-  await answer(pass, {
-    name: "The waiting comments' plan",
-    tasks: ["plan"],
-    from: { what: "the review", at: over },
-    within: REPLY_WITHIN_S.plan,
-  });
   pass.atEnd.push(() => {
-    const answers = replies(pass.view).filter(
+    const later = replies(pass.view).filter(
       (r) => r.task === "plan" && r.post.where === "ticket" && after(r.post.createdAt, over),
     );
     addCheck(
       pass.report,
-      "One plan answers both waiting comments",
-      answers.length === 1,
-      answers.length === 1 ? undefined : `${String(answers.length)} replies`,
+      "No plan answers the comments after the run",
+      !later.length,
+      later.length ? `${String(later.length)} replied after it` : undefined,
     );
   });
 }
@@ -366,10 +365,10 @@ async function thread(pass: Pass, pr: Opened, review: Reply): Promise<void> {
   const reply = await gh.replyInThread(pr, inline.id, SAYS.thread);
   act(pass, "replied in a review thread", "thread", reply.createdAt);
   const answered = await answer(pass, {
-    name: "The thread's comment response",
-    tasks: ["comment-response"],
+    name: "The thread's plan",
+    tasks: ["plan"],
     from: { what: "the reply in the thread", at: reply.createdAt },
-    within: REPLY_WITHIN_S["comment-response"],
+    within: REPLY_WITHIN_S.thread,
     where: ["pr", "review", "thread"],
   });
   const inThread = answered.post.where === "thread" && answered.post.inReplyTo === inline.id;

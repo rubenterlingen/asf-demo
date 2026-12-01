@@ -86,17 +86,17 @@ test("a hand-off to another subject starts its run when the run settles, before 
   const pr = world.gh.addSubject(8, "pr", "agent/7");
   pr.labels.push("agent");
   pr.closes.push(7);
-  world.gh.comment(8, "ruben", "Is the plan right?");
+  const asked = world.gh.comment(8, "ruben", "Build the rest on the ticket.");
   const job = world.job({
     number: 8,
-    task: "comment-response",
+    task: "plan",
     pollMs: 200,
     listenMinutes: 0.2,
     claude: {
       tools: {
         calls: [
-          { name: "hand_off", args: { task: "plan", on: "7" } },
-          { name: "reply", args: { text: "Handing this to plan on #7." } },
+          { name: "hand_off", args: { task: "implement", on: "7", approval: asked.url } },
+          { name: "reply", args: { text: "Handing this to implement on #7." } },
         ],
       },
     },
@@ -136,7 +136,7 @@ for (const agent of ["claude", "copilot"] as const) {
       claude: {
         tasks: {
           plan: { sessionLog: sessions, argsLog: args, reply: "Planned." },
-          "comment-response": { sessionLog: sessions, reply: "Answered." },
+          "plan-pr": { sessionLog: sessions, reply: "Answered." },
         },
       },
     });
@@ -157,7 +157,7 @@ for (const agent of ["claude", "copilot"] as const) {
     const [session = "", none] = first.split(" ");
     assert.equal(none, "-", "the first plan starts afresh");
     assert.equal(again, `${session} ${session}`, "plan again carries on its session");
-    assert.match(other, / -$/, "comment response starts afresh");
+    assert.match(other, / -$/, "plan on another subject starts afresh");
     assert.doesNotMatch(other, new RegExp(session));
     const flags = readFileSync(args, "utf8");
     assert.equal(flags.match(/--resume/g)?.length, 1, "only the second plan resumes");
@@ -165,7 +165,7 @@ for (const agent of ["claude", "copilot"] as const) {
     const state = job.state as { done: { task: string; session?: string }[] };
     assert.deepEqual(
       state.done.map((d) => d.task),
-      ["plan", "plan", "comment-response"],
+      ["plan", "plan", "plan"],
     );
     assert.equal(state.done[1]?.session, session);
   });
@@ -249,7 +249,7 @@ test("each task's MCP config holds a bearer of its own: the next task's agent ge
       tasks: {
         // The MCP config, in the agent's folder beside its home.
         plan: { read: { file: "~/../factory-mcp.json", out: first }, reply: "Planned." },
-        "comment-response": { read: { file: "~/../factory-mcp.json", out: second }, reply: "Answered." },
+        "plan-pr": { read: { file: "~/../factory-mcp.json", out: second }, reply: "Answered." },
       },
     },
   });

@@ -1,10 +1,13 @@
-// Talking to a working run (Q215–Q220, Q240): the runner polls the run's subjects while a task
-// works, shows 👀 on a person's new entry, sorts it with one short agent call, and continues,
-// redirects or stops the run; and a ticket's run reviews its PR when the PR's head moved.
+// Talking to a working run (Q215, Q219, Q240, Q272–Q277): the runner polls the run's subjects
+// while a task works and shows 👀 on a person's new entry; beside implement or review, a plan
+// answers it and carries on, redirects implement or stops the run; input at a boundary starts plan;
+// and a ticket's run reviews its PR when the PR's head moved.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import type { AgentName } from "../lib/agent.ts";
+import type { Scenario } from "./support/fake-claude.ts";
 import { BOT_LOGIN } from "./support/fake-github.ts";
 import { REPO, World } from "./support/world.ts";
 
@@ -46,7 +49,39 @@ const seenWorking = (number: number, text: string, seen: string[]) => () => {
   return seen.some((c) => c.includes(text));
 };
 
-test("a working ticket run hears a person's new entries on the ticket and its PR: 👀 once each, and continue leaves them for the next task", async () => {
+/** A run on ticket 7 whose implement waits for `release`, with `beside` as the plan beside it. */
+function pausedImplement(
+  beside: Scenario,
+  extra: {
+    pollMs?: number;
+    besideMs?: number;
+    plan?: Scenario;
+    agent?: AgentName;
+    besideEffort?: string;
+  } = {},
+) {
+  const paused = join(world.dir, "paused");
+  const release = join(world.dir, "release");
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const job = world.job({
+    number: 7,
+    task: "implement",
+    pollMs: extra.pollMs ?? 200,
+    ...(extra.besideMs ? { besideMs: extra.besideMs } : {}),
+    ...(extra.agent ? { agent: extra.agent } : {}),
+    ...(extra.besideEffort ? { besideEffort: extra.besideEffort } : {}),
+    claude: {
+      tasks: {
+        implement: { pauseUntil: { started: paused, release } },
+        "plan-beside": beside,
+        plan: extra.plan ?? { reply: "Planned." },
+      },
+    },
+  });
+  return { job, paused, release };
+}
+
+test("beside implement, a plan answers a person's new entries on the ticket and its PR, one subject at a time, and its note goes to the next task", async () => {
   world.branch("agent/7");
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const pr = world.gh.addSubject(8, "pr", "agent/7");
@@ -54,23 +89,24 @@ test("a working ticket run hears a person's new entries on the ticket and its PR
   pr.closes.push(7);
   const paused = join(world.dir, "paused");
   const release = join(world.dir, "release");
-  const sorted = join(world.dir, "sorted");
+  const heard = join(world.dir, "heard");
+  const planPrompt = join(world.dir, "plan-prompt");
   const job = world.job({
     number: 7,
-    task: "plan",
+    task: "implement",
     pollMs: 200,
     claude: {
       tasks: {
-        plan: { pauseUntil: { started: paused, release }, reply: "Planned." },
-        classify: { verdict: "continue", promptLog: sorted },
-        "comment-response": { reply: "Noted." },
+        implement: { pauseUntil: { started: paused, release } },
+        "plan-beside": { promptLog: heard, reply: "Noted.", direct: { carry_on: "Keep the old name." } },
+        plan: { promptLog: planPrompt, reply: "Planned." },
       },
     },
   });
 
   await job.begin();
   const running = job.run();
-  await until(() => existsSync(paused), "the plan to start");
+  await until(() => existsSync(paused), "implement to start");
   const asked = world.gh.comment(7, "ruben", "Also make it red.");
   const onPr = world.gh.comment(8, "ruben", "Keep the old name.");
   world.gh.comment(7, "stranger", "Do something else.");
@@ -78,25 +114,26 @@ test("a working ticket run hears a person's new entries on the ticket and its PR
   const working: string[] = [];
   const both = () => {
     working.push(...world.gh.checklists(7));
-    return working.some((c) => c.split("continuing").length > 2);
+    return working.some((c) => c.split("after this implement").length > 2);
   };
-  const heard = await until(both, "both entries heard").catch((error: unknown) => error);
+  const decided = await until(both, "both plans' decisions").catch((error: unknown) => error);
   writeFileSync(release, "");
   const run = await running;
-  assert.equal(heard, undefined, run.output);
+  const state = job.state as { done: { task: string }[] };
+  assert.equal(decided, undefined, run.output);
   await job.end();
 
   assert.equal(run.code, 0, run.output);
-  const lines = working.find((c) => c.split("continuing").length > 2) ?? "";
-  assert.match(
-    lines,
-    /- \[ruben's comment\]\(.+#issuecomment-\d+\) at \d\d:\d\d UTC: continuing, picked up after Plan/,
-  );
-  const prompts = readFileSync(sorted, "utf8");
-  assert.equal(prompts.split("You're sorting").length - 1, 2, "one call per entry");
+  const lines = working.find((c) => c.split("after this implement").length > 2) ?? "";
+  assert.match(lines, /- \[ruben's comment\]\(.+#issuecomment-\d+\) at \d\d:\d\d UTC: after this implement/);
+  const prompts = readFileSync(heard, "utf8");
+  assert.equal(prompts.split("You're hearing").length - 1, 2, "one plan per subject");
   assert.match(prompts, /Also make it red\./);
   assert.match(prompts, /Keep the old name\./);
-  assert.doesNotMatch(prompts, /Do something else|A reply of the factory's own/);
+  assert.doesNotMatch(
+    prompts,
+    /<entry[^>]*>\s*Do something else|<entry[^>]*>\s*A reply of the factory's own/,
+  );
   assert.deepEqual(
     // The ticket and its PR are polled side by side, so their 👀 land in either order.
     world.gh.reactions
@@ -106,30 +143,38 @@ test("a working ticket run hears a person's new entries on the ticket and its PR
     [asked.id, onPr.id].sort((a, b) => a - b),
   );
   assert.ok(world.gh.notModified.length > 0, "the polls asked with ETags");
-  // Continue: the PR's entry went to a comment response at the boundary, the ticket's to a run of its own.
-  assert.deepEqual(world.gh.replies(7), ["A reply of the factory's own.", "Planned."]);
-  assert.deepEqual(world.gh.replies(8), ["Noted."]);
-  assert.deepEqual(started(), ["#7 try 1"]);
+  assert.equal(world.gh.replies(8)[0], "Noted.", "the PR's entry is answered on the PR");
+  assert.ok(world.gh.replies(7).includes("Noted."));
+  // The notes start plan at the boundary, which gets them.
+  assert.deepEqual(
+    state.done.map((d) => d.task),
+    ["implement", "plan"],
+  );
+  assert.match(readFileSync(planPrompt, "utf8"), /Keep the old name\./);
 });
 
-test("a redirect stops the task at work, whose work goes to agent/<key>-wip, and the run goes on with plan, told what stopped and where its work is", async () => {
+test("a plan's redirect_implement stops implement, parks its work on agent/<key>-wip, and restarts implement with the instruction", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
-  const planPrompt = join(world.dir, "plan-prompt");
+  const implementPrompt = join(world.dir, "implement-prompt");
   const job = world.job({
     number: 7,
     task: "implement",
     pollMs: 200,
-    // A run that never hears the entry ends instead of hanging the test.
     agentMinutes: 0.5,
     claude: {
       tasks: {
         implement: {
+          promptLog: implementPrompt,
           commit: { file: "page.md", content: "A page" },
           leave: { file: "notes.md", content: "Half a thought" },
-          hangAfter: hung,
+          pr: "A red page\n\nCloses #7",
+          hangOnce: hung,
         },
-        classify: { verdict: "redirect" },
-        plan: { promptLog: planPrompt, reply: "Back to the plan: red it is." },
+        "plan-beside": {
+          reply: "Red it is: implement starts again.",
+          direct: { redirect_implement: "Make the page red." },
+        },
+        review: { review: { body: "Fine.", comments: [] } },
       },
     },
   });
@@ -147,39 +192,39 @@ test("a redirect stops the task at work, whose work goes to agent/<key>-wip, and
   assert.equal(run.code, 0, run.output);
   assert.deepEqual(
     state.done.map((d) => `${d.task}${d.stopped ? " stopped" : ""}`),
-    ["implement stopped", "plan"],
+    ["implement stopped", "implement", "review"],
   );
   const list = working.find((c) => c.includes("⏹")) ?? "";
   assert.match(
     list,
     /^- ⏹ Implement: stopped by \[ruben's comment\]\(.+\) at \d\d:\d\d UTC, which redirected it$/m,
   );
-  assert.match(list, /UTC: redirected: Implement stopped$/m);
+  assert.match(list, /UTC: redirected implement$/m);
+  const prompts = readFileSync(implementPrompt, "utf8");
   assert.match(
-    readFileSync(planPrompt, "utf8"),
+    prompts,
     new RegExp(
-      `Implement, which stopped before it finished when ruben wrote ${redirect.url}: its work so far is on the branch \`agent/7-wip\`\\.`,
+      `Implement, which stopped before it finished when ruben wrote ${redirect.url}: its work so far is on the branch \`agent/7-wip\`\\.\\n\\nThe instruction, from the plan that answered: Make the page red\\.`,
     ),
   );
-  assert.equal(world.filesOn("agent/7"), undefined, "nothing on the run's own branch");
   // Its commits, and a WIP commit of what it left uncommitted.
   assert.deepEqual(world.filesOn("agent/7-wip")?.sort(), ["README.md", "notes.md", "page.md"]);
-  assert.deepEqual(world.gh.replies(7), ["Back to the plan: red it is."]);
+  assert.deepEqual(world.filesOn("agent/7")?.sort(), ["README.md", "page.md"], "the restart's own work");
+  assert.equal(world.gh.replies(7)[0], "Red it is: implement starts again.");
   assert.equal(world.gh.reactions.filter((r) => r.id === redirect.id).length, 1);
 });
 
-test("a stop ends the run with a reply saying where it got to, and starts nothing else", async () => {
+test("a plan's stop ends the run's work with a reply saying where it got to, and starts nothing else", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const job = world.job({
     number: 7,
     task: "implement",
     pollMs: 200,
-    // A run that never hears the entry ends instead of hanging the test.
     agentMinutes: 0.5,
     claude: {
       tasks: {
         implement: { commit: { file: "page.md", content: "A page" }, hangAfter: hung },
-        classify: { verdict: "stop" },
+        "plan-beside": { reply: "Stopping here.", direct: { stop: true } },
       },
     },
   });
@@ -195,10 +240,11 @@ test("a stop ends the run with a reply saying where it got to, and starts nothin
   assert.equal(run.code, 0, run.output);
   assert.equal(end.code, 0, end.output);
   assert.equal(state.end.kind, "stopped");
-  const [reply = ""] = world.gh.replies(7);
+  const [answer, reply = ""] = world.gh.replies(7);
+  assert.equal(answer, "Stopping here.");
   assert.match(
     reply,
-    /^I've stopped, as ruben asked\. Implement's work so far is on the branch `agent\/7-wip`\. Where the run got to:\n\n- ⏹ Implement: stopped by .+, which stopped the run\n\n- .+: stopping the run: Implement stopped$/,
+    /^I've stopped, as ruben asked\. Implement's work so far is on the branch `agent\/7-wip`\. Where the run got to:\n\n- ⏹ Implement: stopped by .+, which stopped the run\n\n- .+: stopped$/,
   );
   assert.deepEqual(world.gh.working(7), []);
   assert.deepEqual(world.gh.subject(7).labels, ["agent"]);
@@ -207,47 +253,9 @@ test("a stop ends the run with a reply saying where it got to, and starts nothin
   assert.deepEqual(world.filesOn("agent/7-wip")?.sort(), ["README.md", "page.md"]);
 });
 
-for (const agent of ["claude", "copilot"] as const) {
-  test(`the classifier gets no tools at all: no MCP server, none of the CLI's own, in an empty folder outside the checkout (${agent})`, async () => {
-    world.gh.addSubject(7, "ticket").labels.push("agent");
-    const args = join(world.dir, "classify-args");
-    const env = join(world.dir, "classify-env");
-    const job = world.job({
-      number: 7,
-      task: "implement",
-      agent,
-      pollMs: 200,
-      agentMinutes: 0.5,
-      claude: {
-        tasks: {
-          implement: { hangAfter: hung },
-          classify: { argsLog: args, envLog: env, verdict: "stop" },
-        },
-      },
-    });
-
-    await job.begin();
-    const running = job.run();
-    await until(() => existsSync(hung), "implement to start");
-    world.gh.comment(7, "ruben", "Stop, we're dropping this.");
-    const run = await running;
-    await job.end();
-
-    assert.equal(run.code, 0, run.output);
-    const flags = readFileSync(args, "utf8");
-    assert.doesNotMatch(flags, /--mcp-config|--additional-mcp-config/, "no MCP config");
-    if (agent === "claude") assert.match(flags, /--tools {2}--strict-mcp-config/);
-    else assert.match(flags, /--available-tools {2}--disable-builtin-mcps/);
-    const { cwd } = JSON.parse(readFileSync(env, "utf8")) as { cwd: string };
-    assert.notEqual(cwd, job.checkout);
-    assert.ok(!cwd.startsWith(`${job.checkout}/`), "outside the checkout");
-    assert.equal(existsSync(cwd), false, "its folder goes once it answered");
-  });
-}
-
-test("a redirect that stops a task with no work yet pushes nothing, and the next task is told so", async () => {
+test("a redirect that stops implement with no work yet pushes nothing, and the restart is told so", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
-  const planPrompt = join(world.dir, "plan-prompt");
+  const implementPrompt = join(world.dir, "implement-prompt");
   const job = world.job({
     number: 7,
     task: "implement",
@@ -255,9 +263,8 @@ test("a redirect that stops a task with no work yet pushes nothing, and the next
     agentMinutes: 0.5,
     claude: {
       tasks: {
-        implement: { hangAfter: hung },
-        classify: { verdict: "redirect" },
-        plan: { promptLog: planPrompt, reply: "Red it is." },
+        implement: { promptLog: implementPrompt, hangOnce: hung },
+        "plan-beside": { reply: "Red it is.", direct: { redirect_implement: "Make it red." } },
       },
     },
   });
@@ -271,12 +278,187 @@ test("a redirect that stops a task with no work yet pushes nothing, and the next
 
   assert.equal(run.code, 0, run.output);
   assert.match(
-    readFileSync(planPrompt, "utf8"),
+    readFileSync(implementPrompt, "utf8"),
     new RegExp(
       `Implement, which stopped before it finished, and pushed nothing, when ruben wrote ${redirect.url}`,
     ),
   );
   assert.equal(world.filesOn("agent/7-wip"), undefined);
+});
+
+for (const agent of ["claude", "copilot"] as const) {
+  test(`a plan beside a task has its own bearer, effort and throwaway copy of the checkout: nothing it writes is kept (${agent})`, async () => {
+    const args = join(world.dir, "beside-args");
+    const env = join(world.dir, "beside-env");
+    const calls = join(world.dir, "beside-calls");
+    const { job, paused, release } = pausedImplement(
+      {
+        argsLog: args,
+        envLog: env,
+        commit: { file: "beside.md", content: "Kept nowhere" },
+        tools: { calls: [{ name: "hand_off", args: { task: "implement" } }], out: calls },
+        reply: "Noted.",
+        direct: { carry_on: "" },
+      },
+      { agent, besideEffort: "low" },
+    );
+
+    await job.begin();
+    const running = job.run();
+    await until(() => existsSync(paused), "implement to start");
+    world.gh.comment(7, "ruben", "Why red?");
+    const working: string[] = [];
+    const decided = await until(seenWorking(7, "UTC: answered", working), "the plan's answer").catch(
+      (error: unknown) => error,
+    );
+    writeFileSync(release, "");
+    const run = await running;
+    await job.end();
+
+    assert.equal(decided, undefined, run.output);
+    assert.equal(run.code, 0, run.output);
+    const flags = readFileSync(args, "utf8");
+    assert.match(flags, /--effort low|"low"/, "its own effort");
+    const config = /--(?:additional-)?mcp-config '?@?([^' ]+)/.exec(flags)?.[1] ?? "";
+    assert.ok(config.startsWith(join(job.agentDir, "plan-beside-")), config);
+    const { cwd } = JSON.parse(readFileSync(env, "utf8")) as { cwd: string };
+    assert.ok(cwd.startsWith(join(job.agentDir, "plan-beside-")), cwd);
+    assert.equal(existsSync(cwd), false, "its folder goes once it decided");
+    const [handOff] = JSON.parse(readFileSync(calls, "utf8")) as { content: { text: string }[] }[];
+    assert.match(
+      handOff?.content[0]?.text ?? "",
+      /Beside a working task, plan's writes are reply, write_plan and direct_run/,
+    );
+    assert.equal(world.filesOn("agent/7"), undefined, "its commit went with its copy");
+  });
+}
+
+test("a plan beside that times out, or ends without direct_run, is carry_on: the entry gets its line, and the run goes on", async () => {
+  for (const mode of ["silent", "hang"]) {
+    world.gh.subjects.clear();
+    world.gh.reactions.length = 0;
+    const { job, paused, release } = pausedImplement(
+      mode === "hang" ? { hangAfter: hung } : { reply: "Hm." },
+      {
+        ...(mode === "hang" ? { besideMs: 500 } : {}),
+      },
+    );
+    await job.begin();
+    const running = job.run();
+    await until(() => existsSync(paused), "implement to start");
+    world.gh.comment(7, "ruben", "Also make it red.");
+    const working: string[] = [];
+    const heard = await until(seenWorking(7, "UTC: answered", working), `the ${mode} plan's line`).catch(
+      (error: unknown) => error,
+    );
+    writeFileSync(release, "");
+    const run = await running;
+    await job.end();
+    assert.equal(heard, undefined, run.output);
+    assert.equal(run.code, 0, run.output);
+    rmSync(paused);
+    rmSync(release);
+  }
+});
+
+test("one plan at a time: entries in one poll go to one plan, and those that come while it works to the next, which sees them all", async () => {
+  const heard = join(world.dir, "heard");
+  const started = join(world.dir, "beside-started");
+  const go = join(world.dir, "beside-go");
+  const { job, paused, release } = pausedImplement(
+    { promptLog: heard, pauseUntil: { started, release: go }, reply: "Noted.", direct: { carry_on: "" } },
+    { pollMs: 1500 },
+  );
+  await job.begin();
+  const running = job.run();
+  await until(() => existsSync(paused), "implement to start");
+  world.gh.comment(7, "ruben", "First thought.");
+  world.gh.comment(7, "ruben", "Second thought.");
+  await until(() => existsSync(started), "the first plan to start");
+  world.gh.comment(7, "ruben", "Third thought.");
+  world.gh.comment(7, "ruben", "Fourth thought.");
+  // Two polls while the first plan works: neither starts another.
+  await new Promise((done) => setTimeout(done, 3500));
+  const alone = readFileSync(heard, "utf8").split("You're hearing").length - 1;
+  writeFileSync(go, "");
+  const working: string[] = [];
+  const decided = await until(
+    () =>
+      seenWorking(7, "Fourth thought", working)() || working.some((c) => c.split("UTC: answered").length > 2),
+    "the second plan's line",
+  ).catch((error: unknown) => error);
+  writeFileSync(release, "");
+  const run = await running;
+  await job.end();
+
+  assert.equal(decided, undefined, run.output);
+  assert.equal(alone, 1, "one plan while it works");
+  const [first = "", second = ""] = readFileSync(heard, "utf8").split("You're hearing").slice(1);
+  assert.match(first, /First thought\.[\s\S]*Second thought\./);
+  assert.doesNotMatch(first, /<entry[^>]*>\s*Third thought/);
+  assert.match(second, /<entry[^>]*>\s*Third thought\.[\s\S]*<entry[^>]*>\s*Fourth thought\./);
+  assert.doesNotMatch(second, /<entry[^>]*>\s*First thought/);
+});
+
+test("input while plan works waits for the boundary, where plan goes again with it", async () => {
+  const paused = join(world.dir, "paused");
+  const release = join(world.dir, "release");
+  const prompts = join(world.dir, "plan-prompts");
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const job = world.job({
+    number: 7,
+    task: "plan",
+    pollMs: 200,
+    claude: {
+      tasks: { plan: { promptLog: prompts, pauseUntil: { started: paused, release }, reply: "Planned." } },
+    },
+  });
+  await job.begin();
+  const running = job.run();
+  await until(() => existsSync(paused), "the plan to start");
+  const asked = world.gh.comment(7, "ruben", "Also make it red.");
+  await until(() => world.gh.reactions.some((r) => r.id === asked.id), "the entry heard");
+  writeFileSync(release, "");
+  const run = await running;
+  const state = job.state as { done: { task: string }[] };
+  await job.end();
+
+  assert.equal(run.code, 0, run.output);
+  assert.deepEqual(
+    state.done.map((d) => d.task),
+    ["plan", "plan"],
+  );
+  const [, second = ""] = readFileSync(prompts, "utf8").split("You're grilling").slice(1);
+  assert.match(second, new RegExp(asked.url));
+  assert.deepEqual(world.gh.replies(7), ["Planned.", "Planned."]);
+});
+
+test("a poll whose read fails doesn't lose the entry: the next poll reads it again, with its 👀", async () => {
+  const { job, paused, release } = pausedImplement({ reply: "Noted.", direct: { carry_on: "" } });
+  await job.begin();
+  const running = job.run();
+  await until(() => existsSync(paused), "implement to start");
+  let failed = 0;
+  // The poll's read is a GraphQL call; its probes are REST GETs.
+  world.gh.failCalls = (method, path) => {
+    if (method !== "POST" || path !== "/graphql" || failed > 0) return false;
+    failed++;
+    return true;
+  };
+  const asked = world.gh.comment(7, "ruben", "Also make it red.");
+  const working: string[] = [];
+  const heard = await until(seenWorking(7, "UTC: answered", working), "the entry heard").catch(
+    (error: unknown) => error,
+  );
+  writeFileSync(release, "");
+  const run = await running;
+  await job.end();
+  assert.equal(heard, undefined, run.output);
+  assert.equal(failed, 1, "a read failed");
+  assert.deepEqual(
+    world.gh.reactions.filter((r) => r.content === "eyes").map((r) => r.id),
+    [asked.id],
+  );
 });
 
 test("a ticket's run reviews its PR when the PR's head moved since the factory's last review, and not when it didn't", async () => {
@@ -306,115 +488,4 @@ test("a ticket's run reviews its PR when the PR's head moved since the factory's
       REPO,
     );
   }
-});
-
-/** A run whose plan waits for `release` while a person writes: `started` says it began. */
-function pausedPlan(extra: { verdict?: string; verdicts?: Record<string, string>; hang?: boolean } = {}) {
-  const paused = join(world.dir, "paused");
-  const release = join(world.dir, "release");
-  world.gh.addSubject(7, "ticket").labels.push("agent");
-  const job = world.job({
-    number: 7,
-    task: "plan",
-    pollMs: 200,
-    ...(extra.hang ? { classifyMs: 500 } : {}),
-    claude: {
-      tasks: {
-        plan: { pauseUntil: { started: paused, release }, reply: "Planned." },
-        classify: extra.hang
-          ? { hangAfter: hung }
-          : { ...(extra.verdict ? { verdict: extra.verdict } : {}), verdicts: extra.verdicts },
-      },
-    },
-  });
-  return { job, paused, release };
-}
-
-test("the classifier's junk answer, or no answer in time, is continue: the entry gets its line, and the run goes on", async () => {
-  for (const mode of ["junk", "hang"]) {
-    world.gh.subjects.clear();
-    world.gh.reactions.length = 0;
-    const { job, paused, release } = pausedPlan(mode === "junk" ? { verdict: "banana" } : { hang: true });
-    await job.begin();
-    const running = job.run();
-    await until(() => existsSync(paused), "the plan to start");
-    world.gh.comment(7, "ruben", "Also make it red.");
-    const working: string[] = [];
-    const heard = await until(seenWorking(7, "continuing", working), `the ${mode} entry heard`).catch(
-      (error: unknown) => error,
-    );
-    writeFileSync(release, "");
-    const run = await running;
-    await job.end();
-    assert.equal(heard, undefined, run.output);
-    assert.equal(run.code, 0, run.output);
-    rmSync(paused);
-    rmSync(release);
-  }
-});
-
-test("a poll whose read fails doesn't lose the entry: the next poll reads it again, with its 👀", async () => {
-  const { job, paused, release } = pausedPlan({ verdict: "continue" });
-  await job.begin();
-  const running = job.run();
-  await until(() => existsSync(paused), "the plan to start");
-  let failed = 0;
-  // The poll's read is a GraphQL call; its probes are REST GETs.
-  world.gh.failCalls = (method, path) => {
-    if (method !== "POST" || path !== "/graphql" || failed > 0) return false;
-    failed++;
-    return true;
-  };
-  const asked = world.gh.comment(7, "ruben", "Also make it red.");
-  const working: string[] = [];
-  const heard = await until(seenWorking(7, "continuing", working), "the entry heard").catch(
-    (error: unknown) => error,
-  );
-  writeFileSync(release, "");
-  const run = await running;
-  await job.end();
-  assert.equal(heard, undefined, run.output);
-  assert.equal(failed, 1, "a read failed");
-  assert.deepEqual(
-    world.gh.reactions.filter((r) => r.content === "eyes").map((r) => r.id),
-    [asked.id],
-  );
-});
-
-test("a redirect and then a stop in one poll end the run with the stop, and the stop's reply leaves later entries unhandled", async () => {
-  world.gh.addSubject(7, "ticket").labels.push("agent");
-  const job = world.job({
-    number: 7,
-    task: "implement",
-    pollMs: 1500,
-    agentMinutes: 0.5,
-    claude: {
-      tasks: {
-        implement: { commit: { file: "page.md", content: "A page" }, hangAfter: hung },
-        classify: { verdicts: { "make it red": "redirect", "drop this": "stop" } },
-      },
-    },
-  });
-  await job.begin();
-  const running = job.run();
-  await until(() => existsSync(hung), "implement to start");
-  const redirect = world.gh.comment(7, "ruben", "Wait, make it red instead.");
-  const stop = world.gh.comment(7, "ruben", "Actually, drop this.");
-  const run = await running;
-  const state = job.state as { end: { kind: string } };
-  await job.end();
-
-  assert.equal(run.code, 0, run.output);
-  assert.equal(state.end.kind, "stopped");
-  assert.deepEqual(started(), []);
-  const reply = world.gh
-    .subject(7)
-    .comments.find((c) => c.author === BOT_LOGIN && c.body.includes("I've stopped"));
-  assert.ok(reply, "a stop reply");
-  assert.deepEqual(
-    world.gh.reactions.filter((r) => r.content === "eyes").map((r) => r.id),
-    [redirect.id, stop.id],
-  );
-  const start = /factory-reply \S+ (\S+)/.exec(reply.body)?.[1] ?? "";
-  assert.equal(Date.parse(start), Date.parse(stop.createdAt), "the reply handles up to the stop, no later");
 });

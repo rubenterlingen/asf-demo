@@ -40,13 +40,13 @@ type Faults = {
   duplicate?: true;
   /** Plan's working comment comes this many seconds after `agent`. */
   planWorking?: number;
-  /** A plan replies while implement works, and the comments don't wait. */
-  besideImplement?: true;
+  /** No plan answers beside implement: the comments wait for the run's end. */
+  waits?: true;
   /** The review leaves no inline comment. */
   noInline?: true;
   /** The review never comes. */
   noReview?: true;
-  /** The thread's comment response replies on the PR, not in the thread. */
+  /** The thread's plan replies on the PR, not in the thread. */
   outsideThread?: true;
   /** The retro's working comment stays. */
   leftover?: true;
@@ -54,8 +54,6 @@ type Faults = {
   noHandOff?: true;
   /** Implement's reply says more than the PR line. */
   implementSays?: string;
-  /** Two plans answer the waiting comments. */
-  twoAnswers?: true;
   /** agent:review lands on the PR this many seconds after it opened. */
   reviewLabelAfter?: number;
   /** The thread's run replies on the PR too. */
@@ -242,23 +240,23 @@ function factory(faults: Faults = {}): void {
       ],
     },
     {
-      name: "input that waits",
+      name: "input beside implement",
       trigger: () => {
         const comment = testerComments(ticket()).find(
           (c) => building && ms(c.createdAt) > ms(building.createdAt) && implemented === undefined,
         );
         return comment && ms(comment.createdAt);
       },
-      steps: faults.besideImplement
-        ? [[5, (at) => post(t(), `Noted.\n\n${tag("plan", at)}`, at)]]
-        : [
+      steps: faults.waits
+        ? [
             [
               1,
               () => {
                 waited = true;
               },
             ],
-          ],
+          ]
+        : [[5, (at) => post(t(), `Kept it short, and it says weekly.\n\n${tag("plan", at)}`, at)]],
     },
     {
       name: "the waiting input's plan",
@@ -270,9 +268,6 @@ function factory(faults: Faults = {}): void {
           (at) => working.set("waiting", post(t(), workingBody("Thinking…", "7105", { task: "plan" }), at)),
         ],
         [30, (at) => post(t(), `Kept it short, and it says weekly.\n\n${tag("plan", at)}`, at)],
-        ...(faults.twoAnswers
-          ? [[30, (at: string) => post(t(), `Also weekly.\n\n${tag("plan", at)}`, at)] as Step]
-          : []),
         [
           31,
           () => {
@@ -324,7 +319,7 @@ function factory(faults: Faults = {}): void {
           ],
     },
     {
-      name: "the thread's comment response",
+      name: "the thread's plan",
       trigger: () => {
         const reply = pr?.reviews.flatMap((r) => r.comments).find((c) => c.author === TESTER_LOGIN);
         return reply && ms(reply.createdAt);
@@ -334,18 +329,14 @@ function factory(faults: Faults = {}): void {
           2,
           (at) => {
             if (!pr || !inline) return;
-            threadWorking = post(
-              pr.number,
-              workingBody("Thinking…", "7107", { task: "comment-response" }),
-              at,
-            );
+            threadWorking = post(pr.number, workingBody("Thinking…", "7107", { task: "plan" }), at);
           },
         ],
         [
           30,
           (at) => {
             if (!pr || !inline) return;
-            const body = `Because it's shorter.\n\n${tag("comment-response", at)}`;
+            const body = `Because it's shorter.\n\n${tag("plan", at)}`;
             if (faults.outsideThread) post(pr.number, body, at);
             else gh.reviewComment(pr.number, BOT_LOGIN, body, { replyTo: inline.id }).createdAt = at;
             // The same run's tag, on the PR itself.
@@ -503,12 +494,12 @@ test("a pass where the factory gets every conversation right passes, and closes 
   assert.equal(row(summary, "Plan: reply within 4 minutes of agent"), "40 s | pass");
   assert.equal(row(summary, "Implement: reply within 5 minutes of agent:implement"), "50 s | pass");
   assert.equal(row(summary, 'Implement\'s reply is "I opened #N." alone'), "pass");
-  assert.equal(row(summary, "No plan beside the run at work"), "pass");
   assert.equal(
-    row(summary, "The waiting comments' plan: working comment within 90 s of the review"),
-    "4 s | pass",
+    row(summary, "The plan beside implement: reply within 4 minutes of the comments"),
+    "5 s | pass",
   );
-  assert.equal(row(summary, "One plan answers both waiting comments"), "pass");
+  assert.equal(row(summary, "The plan answers beside the run at work"), "pass");
+  assert.equal(row(summary, "No plan answers the comments after the run"), "pass");
   assert.equal(row(summary, "Review: reply within 3 minutes of agent:review on the PR"), "20 s | pass");
   assert.equal(row(summary, "The thread's answer is in the thread"), "pass");
   assert.equal(row(summary, "Retro: reply within 5 minutes of the PR's close"), "80 s | pass");
@@ -540,7 +531,7 @@ test("a pass where the factory gets every conversation right passes, and closes 
     "| asf-demo[bot] | working comment, task=plan,implement,review | #100 |",
     "| asf-demo[bot] | reply, task=review | #101 review |",
     "| asf-tester | replied in a review thread | #101 thread |",
-    "| asf-demo[bot] | reply, task=comment-response | #101 thread |",
+    "| asf-demo[bot] | reply, task=plan | #101 thread |",
     "| asf-demo[bot] | reply, task=retro | #101 |",
   ]) {
     assert.ok(shape.includes(line), `${line} in\n${shape}`);
@@ -560,14 +551,15 @@ test("a duplicate answer fails the pass, and it still closes everything", async 
   ]);
 });
 
-test("a plan beside implement fails the pass", async () => {
-  factory({ besideImplement: true });
+test("comments that wait for the run's end, with no plan beside it, fail the pass", async () => {
+  factory({ waits: true });
 
   const { code, summary } = await liveTest();
 
   assert.equal(code, 1);
   assertTidy();
-  assert.equal(row(summary, "No plan beside the run at work"), "fail: 1 replied while it worked");
+  assert.equal(row(summary, "The plan answers beside the run at work"), "fail: after its review");
+  assert.equal(row(summary, "No plan answers the comments after the run"), "fail: 1 replied after it");
 });
 
 test("an answer outside the review thread fails the pass", async () => {
@@ -678,19 +670,6 @@ test("no agent:implement after the go fails the pass and ends the conversation",
   ]);
 });
 
-test("two plans for the waiting comments fail the pass", async () => {
-  factory({ twoAnswers: true });
-
-  const { code, summary } = await liveTest();
-
-  assert.equal(code, 1);
-  assertTidy();
-  assert.deepEqual(notPassed(summary), [
-    "One plan answers both waiting comments: fail: 2 replies",
-    "No duplicate answers: fail: 2 plan replies after the test account commented while implement works",
-  ]);
-});
-
 test("the thread's run replying on the PR too fails the pass", async () => {
   factory({ alsoOnPr: true });
 
@@ -700,7 +679,7 @@ test("the thread's run replying on the PR too fails the pass", async () => {
   assertTidy();
   assert.deepEqual(notPassed(summary), [
     "No reply on the PR itself from the thread's run: fail: 1 there",
-    "No duplicate answers: fail: 2 comment-response replies after the test account replied in a review thread",
+    "No duplicate answers: fail: 2 plan replies after the test account replied in a review thread",
   ]);
 });
 

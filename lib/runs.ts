@@ -21,22 +21,24 @@ export const MAX_TRIES = 3;
 export type Step = {
   task: TaskName;
   subject: SubjectRef;
-  /** A person redirected the run to this step: what they stopped, as its prompt is told. */
+  /**
+   * A plan redirected the run to this step (Q272): what it stopped, and the person's instruction, as
+   * its prompt is told.
+   */
   interrupted?: string;
+  /** What a plan left for this step: a carry_on's note, or a hand-off's instruction. */
+  note?: string;
 };
 
 /** A step the run has done, with what it did. */
 export type DoneStep = Step & {
   /** The task pushed commits: a fix, which a second review may follow. */
   pushed?: boolean;
-  /** A person stopped the task before it finished: its work, if any, went to `agent/<key>-wip`, never the run's branch. */
+  /** A plan stopped the task before it finished: its work, if any, went to `agent/<key>-wip`, never the run's branch. */
   stopped?: boolean;
   /** The agent's session, which the same task right after it carries on (Q229). */
   session?: string;
 };
-
-/** What a person's entry asks of the task at work, as the classifier sorts it (Q216). */
-export type Verdict = "continue" | "redirect" | "stop";
 
 /** What a task did, as the runner reads it after the task succeeded. */
 export type Outcome = {
@@ -47,7 +49,7 @@ export type Outcome = {
   handOff?: Step;
   /** It pushed new commits. */
   pushed: boolean;
-  /** The PR it opened or updated, as implement and a retro do: a review of it follows. */
+  /** The PR it opened, updated or pushed to, as implement, a retro and plan on a PR do: a review of it follows. */
   pr?: SubjectRef;
 };
 
@@ -64,13 +66,13 @@ export const stepName = (step: Step, run: SubjectRef): string =>
 const refOf = (subject: SubjectRef) => (/^\d+$/.test(subject.key) ? `#${subject.key}` : subject.key);
 
 /**
- * Why `step` may not run after `done`, or undefined when it may. No task finishes twice in a run,
- * and each restarts at most once: after a person stopped it, or redirected the run to it. The one
- * exception is the review-fix round: a second review after the first, when the PR's head `moved`
- * since, or a task pushed a fix in between.
+ * Why `step` may not run after `done`, or undefined when it may. No task finishes twice on a subject
+ * in a run, and each restarts at most once: after a plan stopped it, or redirected the run to it. The
+ * one exception is the review-fix round: a second review after the first, when the PR's head
+ * `moved` since, or a task pushed a fix in between.
  */
 export function repeatLimit(done: readonly DoneStep[], step: Step, moved = false): string | undefined {
-  const runs = done.filter((d) => d.task === step.task);
+  const runs = done.filter((d) => d.task === step.task && sameSubject(d.subject, step.subject));
   const [first] = runs;
   if (!first) return undefined;
   if (runs.length > 1) {
@@ -93,41 +95,37 @@ function admit(done: readonly DoneStep[], step: Step, elapsedMs: number, moved =
 }
 
 /**
- * Where a person's redirect takes the run: plan on a ticket, a comment response on a PR, on the
- * subject they wrote on, told what they stopped in `interrupted`.
+ * Where a plan's redirect_implement takes the run (Q272): implement on `subject`, told what it
+ * stopped and the instruction in `interrupted`. It is implement's one restart.
  */
-export function redirectStep(
+export const redirectStep = (
   done: readonly DoneStep[],
-  on: { ref: SubjectRef; kind: "ticket" | "pr" },
+  subject: SubjectRef,
   interrupted: string,
   elapsedMs: number,
-): Next {
-  return admit(done, { ...inputOn(on), interrupted }, elapsedMs);
-}
+): Next => admit(done, { task: "implement", subject, interrupted }, elapsedMs);
 
 /**
- * Where new input takes a run that listens after it ended (lib/runner.ts): as a redirect does, plan
- * on a ticket, a comment response on a PR, on the subject the input is on. Input wakes the run as it
- * would start one: its repeat limits count afresh from here, and only the run's time holds it back.
+ * Where new input takes a run at a task boundary, or one that listens after it ended (lib/runner.ts):
+ * plan, on the subject the input is on, ticket or PR (Q277), with what a plan beside the last task
+ * left as its `note`. Input starts plan as it would start a run: its repeat limits count afresh from
+ * here, and only the run's time holds it back.
  */
-export const inputStep = (on: { ref: SubjectRef; kind: "ticket" | "pr" }, elapsedMs: number): Next =>
-  admit([], inputOn(on), elapsedMs);
-
-/** The task human input on a subject goes to, as the router picks it. */
-const inputOn = (on: { ref: SubjectRef; kind: "ticket" | "pr" }): Step => ({
-  task: on.kind === "ticket" ? "plan" : "comment-response",
-  subject: on.ref,
-});
+export const inputStep = (
+  on: { ref: SubjectRef; kind: "ticket" | "pr" },
+  elapsedMs: number,
+  note?: string,
+): Next => admit([], { task: "plan", subject: on.ref, ...(note ? { note } : {}) }, elapsedMs);
 
 /**
  * The run's next move after its last task in `done` succeeded with `outcome`:
  * - a hand-off goes on in this run;
- * - the PR a task opened or updated, implement's or a retro's, and a fix a comment response
- *   pushed, get a review;
+ * - the PR a task opened, updated or pushed to, as implement, a retro or plan on a PR do, gets a
+ *   review;
  * - otherwise a ticket's run reviews its PR when the PR's head `moved` since its last review,
  *   whoever pushed (Q240);
- * - otherwise a ticket's run hands the input left on its PR, `unhandled`, to a comment response
- *   there before it ends, as the PR's own run waited for it.
+ * - otherwise a ticket's run hands the input left on its PR, `unhandled`, to plan there before it
+ *   ends, as the PR's own run waited for it.
  * A next step past the run's time, or one `repeatLimit` stops, is a limit.
  */
 export function nextStep(
@@ -143,12 +141,10 @@ export function nextStep(
     step = outcome.handOff;
   } else if (outcome.pr) {
     step = { task: "review", subject: outcome.pr };
-  } else if (last.task === "comment-response" && outcome.pushed) {
-    step = { task: "review", subject: last.subject };
   } else if (moved) {
     return admit(done, { task: "review", subject: moved }, elapsedMs, true);
-  } else if (unhandled && !done.some((d) => d.task === "comment-response")) {
-    step = { task: "comment-response", subject: unhandled };
+  } else if (unhandled && !done.some((d) => d.task === "plan" && sameSubject(d.subject, unhandled))) {
+    step = { task: "plan", subject: unhandled };
   }
   if (!step) return { end: true };
   return admit(done, step, elapsedMs);

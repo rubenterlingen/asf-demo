@@ -87,10 +87,11 @@ const end = await runTasks({
   ...(Number(process.env.FACTORY_AGENT_MINUTES)
     ? { agentMinutes: Number(process.env.FACTORY_AGENT_MINUTES) }
     : {}),
-  // How often a working task reads its subjects: tests set it short.
+  // The poll schedule (Q287); a fixed wait in its place, as tests set it, or 0 for none.
+  ...(process.env.FACTORY_POLL_STEPS ? { pollSteps: process.env.FACTORY_POLL_STEPS } : {}),
   ...(pollMs("FACTORY_POLL_MS") === undefined ? {} : { pollMs: pollMs("FACTORY_POLL_MS") }),
-  // How long the classifier gets for one entry: tests set it short.
-  ...(pollMs("FACTORY_CLASSIFY_MS") === undefined ? {} : { classifyMs: pollMs("FACTORY_CLASSIFY_MS") }),
+  // How long a plan beside a working task gets: tests set it short.
+  ...(pollMs("FACTORY_BESIDE_MS") === undefined ? {} : { besideMs: pollMs("FACTORY_BESIDE_MS") }),
 });
 // A stopped agent the run went on without would keep the process alive: the job's end ends it.
 process.exit(end?.kind === "failed" ? 1 : 0);

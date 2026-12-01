@@ -64,7 +64,7 @@ test("agent the App adds starts nothing: a retro ticket waits for a person", asy
   );
 });
 
-test("on a PR the event picks the task: opened, a push, agent or agent:review a review, input a comment response", async () => {
+test("on a PR the event picks the task: opened, a push, agent or agent:review a review, input plan", async () => {
   pr("agent");
 
   for (const event of [
@@ -78,13 +78,13 @@ test("on a PR the event picks the task: opened, a push, agent or agent:review a 
   const review = world.gh.review(8, "ruben", "Rename it.");
   assert.equal(
     await first({ number: 8, event: "pull_request_review", action: "submitted" }),
-    "comment-response #8",
+    "plan #8",
     `review ${String(review.id)}`,
   );
   const reply = world.gh.reviewComment(8, "ruben", "Why?");
   assert.equal(
     await first({ number: 8, event: "pull_request_review_comment", comment_id: reply.id }),
-    "comment-response #8",
+    "plan #8",
   );
 });
 
@@ -101,7 +101,7 @@ test("a person's PR without agent gets nothing, unless its input mentions the fa
 
   assert.match(opened, /Ignored: .*#8 isn't a factory ticket or PR/);
   assert.match(plain, /Ignored: .*#8 isn't a factory ticket or PR/);
-  assert.equal(mentioned, "comment-response #8");
+  assert.equal(mentioned, "plan #8");
 });
 
 test("events that aren't for the factory start no run", async () => {
@@ -165,7 +165,7 @@ test("a PR run on agent/<key> while its ticket has a run at work, as Actions lis
   );
   assert.deepEqual(world.gh.writes.slice(writes), [], "no comment, no label");
   ticketRun.status = "completed";
-  assert.equal(await first({ number: 8, comment_id: comment.id }), "comment-response #8");
+  assert.equal(await first({ number: 8, comment_id: comment.id }), "plan #8");
 });
 
 test("a ticket's agent:working label alone doesn't hold its PR's run back, nor a run at work on another subject", async () => {
@@ -175,7 +175,7 @@ test("a ticket's agent:working label alone doesn't hold its PR's run back, nor a
   world.gh.runAtWork("8").status = "completed";
   const comment = world.gh.comment(8, "ruben", "Why fetchAll?");
 
-  assert.equal(await first({ number: 8, comment_id: comment.id }), "comment-response #8");
+  assert.equal(await first({ number: 8, comment_id: comment.id }), "plan #8");
 });
 
 test("a run at work on #42 isn't one on #4: the PR of ticket 4 goes on", async () => {
@@ -184,7 +184,7 @@ test("a run at work on #42 isn't one on #4: the PR of ticket 4 goes on", async (
   world.gh.runAtWork("42");
   const comment = world.gh.comment(8, "ruben", "Why fetchAll?");
 
-  assert.equal(await first({ number: 8, comment_id: comment.id }), "comment-response #8");
+  assert.equal(await first({ number: 8, comment_id: comment.id }), "plan #8");
 });
 
 test("a ticket's run that waits its turn, queued or pending, counts as one at work: its PR's run steps aside", async () => {
@@ -216,7 +216,7 @@ test("when Actions can't say whether the ticket has a run at work, the PR's run 
   world.gh.failRunsListing = true;
   const comment = world.gh.comment(8, "ruben", "Why fetchAll?");
 
-  assert.equal(await first({ number: 8, comment_id: comment.id }), "comment-response #8");
+  assert.equal(await first({ number: 8, comment_id: comment.id }), "plan #8");
 });
 
 test("needs-human holds back the App's events; a human's input or push lifts it", async () => {

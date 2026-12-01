@@ -36,6 +36,12 @@ inputs:
   effort:
     description: How hard the agent thinks, from `vars.FACTORY_EFFORT`; see the README.
     default: ""
+  poll-steps:
+    description: How often a working run reads its subjects, from `vars.FACTORY_POLL_STEPS`; see the README.
+    default: ""
+  beside-effort:
+    description: How hard a plan beside a working task thinks, from `vars.FACTORY_BESIDE_EFFORT`; see the README.
+    default: ""
   copilot-github-token:
     description: A fine-grained token with Copilot Requests, for agent `copilot`.
     default: ""
@@ -138,6 +144,8 @@ runs:
         FACTORY_AGENT: ${{ inputs.agent }}
         FACTORY_COPILOT_MODEL: ${{ inputs.copilot-model }}
         FACTORY_EFFORT: ${{ inputs.effort }}
+        FACTORY_BESIDE_EFFORT: ${{ inputs.beside-effort }}
+        FACTORY_POLL_STEPS: ${{ inputs.poll-steps }}
         FACTORY_APP_CLIENT_ID: ${{ inputs.app-client-id }}
         FACTORY_APP_PRIVATE_KEY: ${{ inputs.app-private-key }}
         # The runs' logs, which a retro reads.

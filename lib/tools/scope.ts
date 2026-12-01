@@ -9,6 +9,7 @@ export const WRITE_TOOLS = [
   "reply",
   "update_working_comment",
   "hand_off",
+  "direct_run",
   "set_labels",
   "write_plan",
   "open_pr",
@@ -30,14 +31,19 @@ export type RunScope = {
   subject: SubjectRef;
   /** Whether this task is the run's first: plan goes on to implement without a go only then. */
   first: boolean;
-  /** The tasks the run has done before this one, each on its subject by key, and whether it pushed. */
-  done: { task: string; key: string; pushed?: boolean }[];
+  /** The tasks the run has done before this one, each on its subject by key, whether it pushed, and whether a plan stopped it. */
+  done: { task: string; key: string; pushed?: boolean; stopped?: boolean }[];
   /** The retro tickets the run's earlier tasks filed: a run files at most 10. */
   retroTickets?: number;
 };
 
 export type ToolScope = {
   task: string;
+  /**
+   * A plan beside a working task (Q272, Q286): that task, on its subject by key. Its writes are
+   * reply, write_plan and direct_run alone, and its checkout is a throwaway copy.
+   */
+  beside?: { task: string; key: string };
   run: RunScope;
   /** The run attempt, by its name in the replies' tags: its writes in the journal carry it. */
   runName: string;
@@ -50,7 +56,7 @@ export type ToolScope = {
   replyTag: string;
   /** The run's working comment, on the run's own subject, which update_working_comment rewrites. */
   workingComment?: { id: number };
-  /** The run's branch: the head of the PR open_pr stages. */
+  /** The run's branch: the head of the PR open_pr stages. One not under `agent/` isn't the factory's: plan only answers there (Q283). */
   branch: string;
   /** A PR's head commit as the run began: the commit its review covers. */
   head?: string;

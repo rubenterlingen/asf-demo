@@ -8,11 +8,37 @@ import type { PollAsk, PollTags, SubjectView, TicketHistory, TicketQuery, Ticket
 
 export class GitHubError extends Error {
   readonly status: number;
+  /** A rate limit's wait, as GitHub told it: how long to leave the API alone. */
+  readonly retryAfterMs: number | undefined;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, retryAfterMs?: number) {
     super(message);
     this.status = status;
+    this.retryAfterMs = retryAfterMs;
   }
+}
+
+/**
+ * What a response's rate headers say (Q289): the share of the hour's requests left, from
+ * `x-ratelimit-remaining` and `x-ratelimit-limit`; and for a 403 or 429 that is a rate limit, primary
+ * or secondary, how long GitHub says to wait: `retry-after`, else until `x-ratelimit-reset`.
+ */
+export function rateOf(
+  headers: Headers,
+  status: number,
+  now = Date.now(),
+): { share?: number; retryAfterMs?: number } {
+  const remaining = Number(headers.get("x-ratelimit-remaining") ?? NaN);
+  const limit = Number(headers.get("x-ratelimit-limit") ?? NaN);
+  const share = Number.isFinite(remaining) && limit > 0 ? remaining / limit : undefined;
+  const rate = share === undefined ? {} : { share };
+  if (status !== 403 && status !== 429) return rate;
+  const after = Number(headers.get("retry-after") ?? NaN);
+  if (Number.isFinite(after)) return { ...rate, retryAfterMs: Math.max(0, after * 1000) };
+  const reset = Number(headers.get("x-ratelimit-reset") ?? NaN);
+  if (Number.isFinite(reset) && (remaining === 0 || status === 429))
+    return { ...rate, retryAfterMs: Math.max(0, reset * 1000 - now) };
+  return rate;
 }
 
 /** Roles that may direct the factory: triage or higher. */
@@ -61,7 +87,10 @@ function api(apiUrl: string, credential: string) {
    * A conditional GET, which GitHub answers 304 for free when what `etag` names hasn't changed;
    * with the ETag for the next one.
    */
-  async function probe(path: string, etag?: string): Promise<{ changed: boolean; etag?: string }> {
+  async function probe(
+    path: string,
+    etag?: string,
+  ): Promise<{ changed: boolean; etag?: string; share?: number }> {
     const response = await fetch(`${apiUrl}${path}`, {
       headers: {
         authorization: `Bearer ${credential}`,
@@ -71,12 +100,14 @@ function api(apiUrl: string, credential: string) {
       },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (response.status === 304) return { changed: false, ...(etag ? { etag } : {}) };
+    const { share, retryAfterMs } = rateOf(response.headers, response.status);
+    const rate = share === undefined ? {} : { share };
+    if (response.status === 304) return { changed: false, ...(etag ? { etag } : {}), ...rate };
     const text = await response.text();
     if (!response.ok)
-      throw new GitHubError(`GET ${path}: ${String(response.status)} ${text}`, response.status);
+      throw new GitHubError(`GET ${path}: ${String(response.status)} ${text}`, response.status, retryAfterMs);
     const next = response.headers.get("etag");
-    return { changed: true, ...(next ? { etag: next } : {}) };
+    return { changed: true, ...(next ? { etag: next } : {}), ...rate };
   }
 
   /** One call, and GitHub's clock when it answered. */
@@ -590,7 +621,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     async changedSince(
       ref: IssueRef,
       { kind, since, tags }: PollAsk,
-    ): Promise<{ changed: boolean; tags: PollTags }> {
+    ): Promise<{ changed: boolean; tags: PollTags; share?: number }> {
       const after = encodeURIComponent(since);
       const pull = `/repos/${repoPath(ref.repo)}/pulls/${String(ref.number)}`;
       const paths = [
@@ -602,12 +633,14 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       ];
       const next: PollTags = {};
       let changed = false;
+      let share: number | undefined;
       for (const path of paths) {
         const answer = await probe(path, tags[path]);
         if (answer.etag) next[path] = answer.etag;
         changed ||= answer.changed;
+        if (answer.share !== undefined) share = Math.min(share ?? 1, answer.share);
       }
-      return { changed, tags: next };
+      return { changed, tags: next, ...(share === undefined ? {} : { share }) };
     },
 
     /** Deletes a comment, a review comment's with `thread`; one that's gone already is fine. */

@@ -209,7 +209,7 @@ const SIGNALS: [string, string, () => void][] = [
   ],
   ["a push after the review", "a push after a review", () => world.gh.addCommit(8, "c2", "SUCCESS")],
   ["a close without merging", "closed without merging", () => (world.gh.subject(8).state = "CLOSED")],
-  ["a failed run on the PR", "a failed run", () => reply(8, "comment-response", { mark: "failed" })],
+  ["a failed run on the PR", "a failed run", () => reply(8, "plan", { mark: "failed" })],
   [
     "a failed run that replied only in a review thread",
     "a failed run",
@@ -219,13 +219,13 @@ const SIGNALS: [string, string, () => void][] = [
         run: "6200-1",
         startedAt: world.gh.now(),
         mark: "failed",
-        task: "comment-response",
+        task: "plan",
         tries: 1,
       });
       world.gh.inlineComment(8, review, `I couldn't finish.\n\n${tag}`, "a.ts", 1);
     },
   ],
-  ["a retry on the PR", "a retry", () => reply(8, "comment-response", { tries: 2 })],
+  ["a retry on the PR", "a retry", () => reply(8, "plan", { tries: 2 })],
   ["a second implement run", "more than one implement run", () => reply(7, "implement")],
   [
     "needs-human added to the ticket",
@@ -485,8 +485,8 @@ test("a retro's run collects the PR, the tickets it closes and their runs' logs 
   world.gh.inlineComment(8, review, "This mails no one.", "contact.ts", 4);
   world.gh.comment(8, "ruben", "Fix the mail first.");
   world.gh.addCommit(8, "c2", "SUCCESS", [{ name: "check", conclusion: "SUCCESS", url: "https://ci/2" }]);
-  reply(8, "comment-response");
-  reply(8, "comment-response");
+  reply(8, "plan");
+  reply(8, "plan");
   world.gh.expiredArtifacts.add(`sandcastle-log-${String(runIds)}-1`);
   pr.state = "MERGED";
   const log = join(world.dir, "prompts.txt");
@@ -561,7 +561,7 @@ test("a retro's run collects the PR, the tickets it closes and their runs' logs 
     implement.uploadedLog(),
   );
   const missing = read("README.md");
-  assert.match(missing, new RegExp(`${String(runIds - 1)}-1.*comment-response on #8.*no log`));
+  assert.match(missing, new RegExp(`${String(runIds - 1)}-1.*plan on #8.*no log`));
   assert.match(missing, new RegExp(`${String(runIds)}-1.*no log`));
   assert.match(missing, new RegExp(`${plan.runId}-1: plan on #7: no log`));
 
@@ -870,7 +870,7 @@ test("the inputs are XML: a body that fakes entries stays escaped, and a reply's
 
 test("the log of a run that replied only in a review thread goes in the inputs", async () => {
   humanPr().labels.push("agent:retro");
-  const response = world.job({ number: 20, task: "comment-response", try: 3 });
+  const response = world.job({ number: 20, task: "plan", try: 3 });
   await response.all();
   const [reply] = world.gh.subject(20).comments.filter((c) => c.author === BOT_LOGIN);
   assert.ok(reply);

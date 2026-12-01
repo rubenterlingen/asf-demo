@@ -38,8 +38,8 @@ const ended = (line: string): Routed => ({ line });
 /** The input on a subject no reply has handled yet. */
 const unhandled = (view: SubjectView) => changesSince(handledBefore(view), view.snapshot);
 
-/** The task human input on a subject of `kind` goes to. */
-const inputTask = (view: SubjectView): TaskName => (view.kind === "ticket" ? "plan" : "comment-response");
+/** The task human input goes to, on a ticket or a PR (Q281). */
+const INPUT_TASK: TaskName = "plan";
 
 /** Picks the run's first step for `event`, reading its subject as it stands. */
 export async function route(event: Event, router: RouterContext): Promise<Routed> {
@@ -86,7 +86,7 @@ export async function route(event: Event, router: RouterContext): Promise<Routed
   if (routed) return start({ task: routed, subject });
   // A run that waited behind another can be dropped for a newer one: the input it came for is
   // still there, unanswered, and goes where input goes.
-  if (open.length) return start({ task: inputTask(view), subject }, ", for its unanswered input");
+  if (open.length) return start({ task: INPUT_TASK, subject }, ", for its unanswered input");
   return ended(`Ignored: no route for ${event.event} ${event.action ?? ""} on ${where}.`);
 }
 
@@ -116,7 +116,7 @@ function resumeOn(subject: SubjectRef, view: SubjectView): Routed {
   const labelled = (Object.keys(TASKS) as TaskName[]).find((task) => view.labels.includes(labelOf(task)));
   if (labelled) return start({ task: labelled, subject }, `, by its label`);
   if (view.open && unhandled(view).length)
-    return start({ task: inputTask(view), subject }, ", for its unanswered input");
+    return start({ task: INPUT_TASK, subject }, ", for its unanswered input");
   return ended(`Ignored: nothing to resume on ${where}.`);
 }
 

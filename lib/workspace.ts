@@ -405,28 +405,6 @@ export async function pushBranch(push: Push): Promise<boolean> {
   return true;
 }
 
-/**
- * Makes `dir`, an empty folder of the runner's, a repo of one empty commit, with no config but
- * git's defaults: where a question to the agent runs (lib/agent.ts ask), outside any checkout, as
- * Sandcastle runs an agent only in a repo.
- */
-export async function emptyRepo(dir: string): Promise<void> {
-  const env = { PATH: runnerPath(), HOME: dir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
-  const git = (...args: string[]) => exec("git", args, { cwd: dir, env });
-  await git("init", "-q");
-  await git(
-    "-c",
-    "user.name=factory",
-    "-c",
-    "user.email=factory@localhost",
-    "commit",
-    "-q",
-    "--allow-empty",
-    "-m",
-    "Empty",
-  );
-}
-
 /** The commit the agent's checkout is at, as the agent's git reads it. */
 export async function headOf(as: AsAgent, checkout: string): Promise<string> {
   return (await runAsAgent(as, "git", ["-C", checkout, "rev-parse", "HEAD"], checkout)).trim();

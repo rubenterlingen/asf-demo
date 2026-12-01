@@ -84,8 +84,12 @@ export type JobOptions = {
   jobStartedAt?: number;
   /** How often a working task reads its subjects, in ms; by default the runner's own 30 s. */
   pollMs?: number;
-  /** How long the classifier gets for one entry, in ms; by default the runner's own 3 minutes. */
-  classifyMs?: number;
+  /** The poll schedule, as FACTORY_POLL_STEPS writes it: by default 30 s throughout, so a short job doesn't poll. */
+  pollSteps?: string;
+  /** How long a plan beside a working task gets, in ms; by default the runner's own 10 minutes. */
+  besideMs?: number;
+  /** A plan's effort beside a working task, as `vars.FACTORY_BESIDE_EFFORT` sets it: unset by default. */
+  besideEffort?: string;
   /** How long the run listens after it ends, in minutes (FACTORY_LISTEN_MINUTES): by default 0, off. */
   listenMinutes?: number;
   /** Run the agent as its own OS user, `factory-agent`, through the fake `sudo` (test/support/fake-sudo.ts). */
@@ -476,7 +480,8 @@ export class Job {
       FACTORY_MODEL: "claude-opus-5-5",
       FACTORY_AGENT_MINUTES: this.options.agentMinutes === undefined ? "" : String(this.options.agentMinutes),
       FACTORY_POLL_MS: this.options.pollMs === undefined ? "" : String(this.options.pollMs),
-      FACTORY_CLASSIFY_MS: this.options.classifyMs === undefined ? "" : String(this.options.classifyMs),
+      FACTORY_POLL_STEPS: this.options.pollSteps ?? "30s",
+      FACTORY_BESIDE_MS: this.options.besideMs === undefined ? "" : String(this.options.besideMs),
       FACTORY_LISTEN_MINUTES: String(this.options.listenMinutes ?? 0),
       FACTORY_AGENT_USER: this.options.agentUser ? "factory-agent" : "",
       FAKE_SUDO_DIR: join(this.runner, "sudo"),
@@ -486,6 +491,7 @@ export class Job {
       CLAUDE_CODE_OAUTH_TOKEN: "fake-oauth-token",
       FACTORY_AGENT: this.options.agent ?? "",
       FACTORY_EFFORT: this.options.effort ?? "",
+      FACTORY_BESIDE_EFFORT: this.options.besideEffort ?? "",
       FACTORY_COPILOT_MODEL: "copilot-fake-model",
       COPILOT_GITHUB_TOKEN: "fake-copilot-token",
       FAKE_CLAUDE: JSON.stringify(this.options.claude ?? {}),

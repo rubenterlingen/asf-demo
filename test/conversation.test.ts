@@ -38,7 +38,7 @@ test("a question on a PR is answered", async () => {
   const talk = pr("agent", "agent:review");
 
   await talk.comment("ruben", "Why is it called fetchAll?");
-  await talk.settle({ "comment-response": [{ reply: "It fetches every page, not just the first." }] });
+  await talk.settle({ "plan-pr": [{ reply: "It fetches every page, not just the first." }] });
 
   matchSnapshot("question-answered", talk.timeline);
 });
@@ -139,7 +139,7 @@ test("fix 1 and 3: a reply to the review starts a comment response", async () =>
   });
   await talk.comment("ruben", "Fix 1 and 3.");
   await talk.settle({
-    "comment-response": [{ reply: "I renamed it and took the dead branch out, in one commit." }],
+    "plan-pr": [{ reply: "I renamed it and took the dead branch out, in one commit." }],
   });
 
   matchSnapshot("fix-1-and-3", talk.timeline);
@@ -179,7 +179,7 @@ test("a reply in a review thread is answered in that thread, with nothing more o
   assert.ok(finding);
   await talk.replyInThread("ruben", finding, "Why `pages`?");
   await talk.settle({
-    "comment-response": [{ threadReply: { to: finding.id, body: "It holds the pages the API returned." } }],
+    "plan-pr": [{ threadReply: { to: finding.id, body: "It holds the pages the API returned." } }],
   });
 
   matchSnapshot("thread-answered", talk.timeline);
@@ -192,7 +192,7 @@ test("after a failed review, try again restarts it", async () => {
   await talk.settle({ review: [fails, fails, fails] });
   await talk.comment("ruben", "Try again.");
   await talk.settle({
-    "comment-response": [
+    "plan-pr": [
       {
         tools: {
           calls: [
@@ -215,7 +215,7 @@ test("a fix a comment response pushes gets a review in the same run: the one rev
   await talk.settle({ review: [reviewed("1 finding.", "**1 · Standards**: a long name.")] });
   await talk.comment("ruben", "Fix 1.");
   await talk.settle({
-    "comment-response": [
+    "plan-pr": [
       { commit: { file: "fix.md", content: "Shorter" }, reply: "I shortened the name, in one commit." },
     ],
     review: [reviewed("No findings.")],

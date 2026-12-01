@@ -124,9 +124,12 @@ export class Conversation {
       this.frame(`while ${begun.current.task} works${tryNumber > 1 ? ` (try ${String(tryNumber)})` : ""}`);
     }
     await job.run();
-    const state = job.state as { checklist: { steps: { task: string }[] } } | undefined;
-    for (const step of state?.checklist.steps.slice(begun?.checklist.done ?? 0) ?? [])
-      agents[step.task]?.shift();
+    const state = job.state as { checklist: { steps: { task: string; key: string }[] } } | undefined;
+    for (const step of state?.checklist.steps.slice(begun?.checklist.done ?? 0) ?? []) {
+      // Plan's scenario on a PR is `plan-pr`, as its prompt there is its own.
+      const onPr = this.world.gh.subjects.get(Number(step.key))?.kind === "pr";
+      agents[step.task === "plan" && onPr ? "plan-pr" : step.task]?.shift();
+    }
     await job.end();
   }
 

@@ -159,7 +159,7 @@ test("a ticket's run hands input left on its PR to a comment response there befo
         tasks: {
           implement: { commit: { file: "page.md", content: "A page" }, pr: "Add a page\n\nCloses #7" },
           review: review(),
-          "comment-response": { reply: "It fetches every page." },
+          "plan-pr": { reply: "It fetches every page." },
         },
       },
     })
@@ -196,23 +196,23 @@ test("a run that reaches a limit stops at the next task boundary, notes where in
   assert.deepEqual(started(), []);
 });
 
-test("a hand-off to the PR's ticket ends the PR's run, and its end starts the ticket's run, at the task's label", async () => {
+test("a hand-off to implement on the PR's ticket ends the PR's run, and its end starts the ticket's run, at the task's label", async () => {
   world.branch("agent/7");
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const pr = world.gh.addSubject(8, "pr", "agent/7");
   pr.labels.push("agent");
   pr.closes.push(7);
-  world.gh.comment(8, "ruben", "Is the plan right?");
+  const asked = world.gh.comment(8, "ruben", "Build the rest on the ticket.");
 
   await world
     .job({
       number: 8,
-      task: "comment-response",
+      task: "plan",
       claude: {
         tools: {
           calls: [
-            { name: "hand_off", args: { task: "plan", on: "7" } },
-            { name: "reply", args: { text: "Handing this to plan on #7." } },
+            { name: "hand_off", args: { task: "implement", on: "7", approval: asked.url } },
+            { name: "reply", args: { text: "Handing this to implement on #7." } },
           ],
         },
       },
@@ -231,7 +231,7 @@ test("a hand-off to the PR's ticket ends the PR's run, and its end starts the ti
 
   assert.deepEqual(started(), ["#7 try 1"]);
   assert.equal(run.workflow, "factory-events.yml", "the workflow this run runs from");
-  assert.deepEqual(world.gh.replies(7), ["A question."], "the ticket's run starts at plan, its label");
+  assert.deepEqual(world.gh.replies(7), ["A question."], "the ticket's run starts at implement, its label");
   assert.deepEqual(world.gh.subject(7).labels, ["agent"]);
 });
 

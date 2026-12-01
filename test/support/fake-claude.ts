@@ -24,6 +24,8 @@ export type Scenario = {
   pauseUntil?: { started: string; release: string };
   /** Write this file once started, then hang until killed. */
   hangAfter?: string;
+  /** As `hangAfter`, the first time: once the file is there, a later start goes on to its end. */
+  hangOnce?: string;
   /**
    * After its commit, turn the checkout's git config, its home's and a committed .gitattributes
    * against the runner: filters, a textconv, an external diff, a pager, an ssh command, an askpass,
@@ -58,10 +60,8 @@ export type Scenario = {
    * write their answers to `out`, as JSON: over HTTP, with the config's URL and headers alone.
    */
   tools?: { calls: { name: string; args?: Record<string, unknown> }[]; out?: string };
-  /** The classifier's answer: print this in its `<verdict>` tag. */
-  verdict?: string;
-  /** The classifier's answer by a part of the entry it is asked about, before `verdict`. */
-  verdicts?: Record<string, string>;
+  /** A plan beside a working task: call `direct_run` with these arguments, after `reply`. */
+  direct?: Record<string, unknown>;
   /** Run `gh` from PATH with these arguments and stdin, and write its stdout, stderr and status to `out`, as JSON. */
   gh?: { args: string[]; stdin: string; out: string };
 };
@@ -71,21 +71,23 @@ const copilot = process.env.FAKE_AGENT === "copilot";
 const prompt = copilot ? `${process.argv[process.argv.indexOf("-p") + 1] ?? ""}\n` : readFileSync(0, "utf8");
 
 /** The task a prompt is for, by its first words (runner/tasks/<task>/prompt.md). */
+/** Plan's on a PR is `plan-pr`, and beside a working task `plan-beside`. */
 const TASK_OPENINGS: [string, string][] = [
   ["You're grilling", "plan"],
   ["You're implementing", "implement"],
   ["You're reviewing", "review"],
-  ["You're answering", "comment-response"],
+  ["You're answering", "plan-pr"],
   ["You're looking back", "retro"],
-  ["You're sorting", "classify"],
+  ["You're hearing", "plan-beside"],
 ];
 const task = TASK_OPENINGS.find(([opening]) => prompt.startsWith(opening))?.[1] ?? "";
 /**
  * FAKE_CLAUDE: one scenario for every task of a run, or `{ "tasks": { <task>: scenario } }`, one
- * per task, by the prompt it gets; a task without one does nothing.
+ * per task, by the prompt it gets; a task without one does nothing. A plan beside a working task
+ * gets only its own, `plan-beside`, which a single scenario never gives.
  */
 const given = JSON.parse(process.env.FAKE_CLAUDE ?? "{}") as Scenario & { tasks?: Record<string, Scenario> };
-const scenario: Scenario = given.tasks ? (given.tasks[task] ?? {}) : given;
+const scenario: Scenario = given.tasks ? (given.tasks[task] ?? {}) : task === "plan-beside" ? {} : given;
 // A non-interactive Copilot run without --allow-all-tools is denied every tool, so it can't work.
 if (copilot && (!process.env.COPILOT_GITHUB_TOKEN || !process.argv.includes("--allow-all-tools"))) {
   console.error("Copilot needs COPILOT_GITHUB_TOKEN and --allow-all-tools.");
@@ -289,17 +291,21 @@ if (scenario.review) {
   say("Reviewed.");
 }
 
-if (scenario.hangAfter) {
-  writeFileSync(scenario.hangAfter, String(process.pid));
+if (scenario.direct) {
+  await callTools([{ name: "direct_run", args: scenario.direct }]);
+  say("Directed the run.");
+}
+
+const hang =
+  scenario.hangAfter ?? (scenario.hangOnce && !existsSync(scenario.hangOnce) ? scenario.hangOnce : undefined);
+if (hang) {
+  writeFileSync(hang, String(process.pid));
   setInterval(() => undefined, 1000);
 } else {
-  // The classifier's last message is its verdict, as the CLI's result carries it.
   const result =
-    scenario.verdict !== undefined || scenario.verdicts
-      ? `<verdict>${Object.entries(scenario.verdicts ?? {}).find(([part]) => prompt.includes(part))?.[1] ?? scenario.verdict ?? ""}</verdict>`
-      : scenario.complete === false || (scenario.incompleteOnResume && resumed)
-        ? "Done, without the signal."
-        : "<promise>COMPLETE</promise>";
+    scenario.complete === false || (scenario.incompleteOnResume && resumed)
+      ? "Done, without the signal."
+      : "<promise>COMPLETE</promise>";
   say(result);
   console.log(
     JSON.stringify(

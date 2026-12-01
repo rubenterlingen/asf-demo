@@ -1,6 +1,6 @@
 // The tasks a run does, one after the other, on one subject. The router picks a run's first task
 // (lib/routes.ts); a hand-off, or the runner's own rules (lib/runs.ts), the next. Each task is a
-// CLI call with its prompt, runner/tasks/<task>/prompt.md, and the run's one list of factory tools,
+// CLI call with its prompt (promptOf), and the run's one list of factory tools,
 // whose rules are keyed to the task (lib/tools/tools.ts). What a task collects for its agent before
 // the agent starts is in lib/prepare.ts.
 import type { GitHub } from "./github.ts";
@@ -15,7 +15,7 @@ export type TaskInfo = {
   name: string;
   /**
    * False for a task human input never goes to: review, which a push starts. Its replies answer no
-   * input, so they leave the input for a comment response.
+   * input, so they leave the input for plan.
    */
   takesInput?: false;
   /**
@@ -66,13 +66,16 @@ export type TaskInfo = {
 };
 
 export const TASKS = {
+  // Every human input on a ticket or a PR (Q281, Q285): beside a working task too, as a plan of its
+  // own (lib/runner.ts), which may write nothing it keeps.
   plan: {
     name: "Plan",
+    setup: "asked",
     conversation: true,
     mustReply: true,
     work: "planning this",
     working: "Thinking…",
-    handsOffTo: ["implement"],
+    handsOffTo: ["implement", "review"],
     minutes: 17,
     iterations: 3,
   },
@@ -94,17 +97,6 @@ export const TASKS = {
     work: "reviewing this",
     working: "Reviewing…",
     minutes: 17,
-    iterations: 3,
-  },
-  "comment-response": {
-    name: "Comment response",
-    setup: "asked",
-    conversation: true,
-    mustReply: true,
-    work: "answering you",
-    working: "Thinking…",
-    handsOffTo: ["plan", "implement", "review"],
-    minutes: 12,
     iterations: 3,
   },
   // On a closed PR, where a reply starts nothing: agent:retro tries again.
@@ -129,6 +121,23 @@ export const isTask = (name: string): name is TaskName => Object.hasOwn(TASKS, n
 
 /** The task's row; a task the table doesn't know is a plain one that takes input. */
 const info = (task: string): Partial<TaskInfo> => (isTask(task) ? TASKS[task] : {});
+
+/**
+ * A plan beside a working task (Q272, Q274): its time, which counts toward the run, never toward a
+ * task's restarts, and the tasks it sits beside. Beside any other task, input waits for the boundary.
+ */
+export const BESIDE = { minutes: 10, beside: ["implement", "review"] as readonly string[] };
+
+/**
+ * A task's prompt, under runner/tasks: its own `<task>/prompt.md`; plan's on a PR is `plan/pr.md`,
+ * and beside a working task `plan/beside.md`.
+ */
+export const promptOf = (task: string, kind: "ticket" | "pr", beside = false): string =>
+  task === "plan" && beside
+    ? "plan/beside.md"
+    : task === "plan" && kind === "pr"
+      ? "plan/pr.md"
+      : `${task}/prompt.md`;
 
 /** What the fallback reply calls a task's work; a task without its own words falls back to its name. */
 export const workOf = (task: string): string => info(task).work ?? task;

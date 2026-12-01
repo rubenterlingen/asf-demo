@@ -166,18 +166,21 @@ export const agentHome = (): string => (agentUser() ? join(agentDir(), "home") :
 const isEffort = (level: string): level is Effort => ["low", "medium", "high"].includes(level);
 
 /**
- * The agent the run uses (FACTORY_AGENT, Claude by default), its model, and its effort (FACTORY_EFFORT:
- * medium when it's unset or not one of low, medium and high).
+ * The agent the run uses (FACTORY_AGENT, Claude by default), its model, its effort (FACTORY_EFFORT:
+ * medium when it's unset or not one of low, medium and high), and the effort of a plan beside a
+ * working task (FACTORY_BESIDE_EFFORT, Q275: the effort's when it's unset or not one of them).
  */
-export function readAgent(): { agent: AgentName; model: string; effort: Effort } {
+export function readAgent(): { agent: AgentName; model: string; effort: Effort; besideEffort: Effort } {
   // A workflow passes an unset variable as an empty string.
   const set = (name: string) => (process.env[name] === "" ? undefined : process.env[name]);
   const level = set("FACTORY_EFFORT") ?? "medium";
   const effort = isEffort(level) ? level : "medium";
+  const beside = set("FACTORY_BESIDE_EFFORT") ?? effort;
+  const efforts = { effort, besideEffort: isEffort(beside) ? beside : effort };
   const agent = set("FACTORY_AGENT") ?? "claude";
-  if (agent === "claude") return { agent, model: required("FACTORY_MODEL"), effort };
+  if (agent === "claude") return { agent, model: required("FACTORY_MODEL"), ...efforts };
   // auto lets Copilot pick the model.
-  if (agent === "copilot") return { agent, model: set("FACTORY_COPILOT_MODEL") ?? "auto", effort };
+  if (agent === "copilot") return { agent, model: set("FACTORY_COPILOT_MODEL") ?? "auto", ...efforts };
   throw new Error(`FACTORY_AGENT must be claude or copilot, not '${agent}'.`);
 }
 

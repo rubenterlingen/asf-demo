@@ -58,7 +58,7 @@ export const ROUTES: Route[] = [
     task: "review",
   },
   { when: { event: "pull_request", action: "synchronize", kind: "pr" }, task: "review" },
-  // Human input on a ticket goes to plan, which carries on the grilling; on a PR, to a comment response.
-  { when: { input: true, kind: "ticket" }, task: "plan" },
-  { when: { input: true, kind: "pr" }, task: "comment-response" },
+  // Human input goes to plan (Q281): on a ticket it carries on the grilling; on a PR it answers,
+  // with the PR's diff and review threads, and decides what runs.
+  { when: { input: true }, task: "plan" },
 ];

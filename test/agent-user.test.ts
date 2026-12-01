@@ -244,10 +244,10 @@ test("no git process runs as the runner with the agent's checkout as its repo th
   );
 });
 
-test("Copilot's classifier runs in an empty home of its own, so no MCP config a task's agent wrote in its home loads", async () => {
+test("a plan beside a task copies the checkout as the agent user, works in that copy as it, and the copy goes after", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const hung = join(world.dir, "hung");
-  const seen = join(world.dir, "classify-env");
+  const seen = join(world.dir, "beside-env");
   const job = world.job({
     number: 7,
     task: "implement",
@@ -258,7 +258,7 @@ test("Copilot's classifier runs in an empty home of its own, so no MCP config a 
     claude: {
       tasks: {
         implement: { hangAfter: hung },
-        classify: { verdict: "stop", envLog: seen },
+        "plan-beside": { envLog: seen, reply: "Stopping.", direct: { stop: true } },
       },
     },
   });
@@ -270,11 +270,19 @@ test("Copilot's classifier runs in an empty home of its own, so no MCP config a 
   const run = await running;
 
   assert.equal(run.code, 0, run.output);
-  const { home, names } = JSON.parse(readFileSync(seen, "utf8")) as { home: string; names: string[] };
-  assert.notEqual(home, join(job.agentDir, "home"));
-  assert.ok(home.startsWith(join(job.agentDir, "classify-home-")), home);
+  const { home, cwd, names } = JSON.parse(readFileSync(seen, "utf8")) as {
+    home: string;
+    cwd: string;
+    names: string[];
+  };
+  assert.equal(home, join(job.agentDir, "home"));
+  assert.ok(cwd.startsWith(join(job.agentDir, "plan-beside-")), cwd);
   assert.ok(names.includes("COPILOT_GITHUB_TOKEN"), "its login");
-  assert.equal(existsSync(home), false, "gone after the question");
+  assert.equal(existsSync(cwd), false, "gone after it decided");
+  assert.match(
+    job.sudoLog("calls"),
+    /-u factory-agent -- env HOME=\S+ PATH=\S+ cp -a \S+\/target\/\. \S+plan-beside-\S+\/checkout/,
+  );
 });
 
 test("a stopped agent that doesn't exit is killed with pkill -u factory-agent after the grace period", async () => {
@@ -289,7 +297,7 @@ test("a stopped agent that doesn't exit is killed with pkill -u factory-agent af
     claude: {
       tasks: {
         implement: { commit: { file: "page.md", content: "A page" }, hangAfter: hung },
-        classify: { verdict: "stop" },
+        "plan-beside": { reply: "Stopping.", direct: { stop: true } },
       },
     },
   });
@@ -409,7 +417,7 @@ test("a stopped agent's planted git config doesn't run as the runner either: its
           leave: { file: "half.md", content: "Half" },
           hangAfter: hung,
         },
-        classify: { verdict: "stop" },
+        "plan-beside": { reply: "Stopping.", direct: { stop: true } },
       },
     },
   });
@@ -443,7 +451,7 @@ test("a -wip push that fails keeps the work on the runner and says so, never tha
     claude: {
       tasks: {
         implement: { leave: { file: "half.md", content: "Half" }, hangAfter: hung },
-        classify: { verdict: "stop" },
+        "plan-beside": { reply: "Stopping.", direct: { stop: true } },
       },
     },
   });

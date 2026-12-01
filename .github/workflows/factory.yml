@@ -156,4 +156,6 @@ jobs:
           agent: ${{ vars.FACTORY_AGENT || vars.ASF_AGENT || 'claude' }}
           copilot-model: ${{ vars.FACTORY_COPILOT_MODEL || vars.ASF_COPILOT_MODEL }}
           effort: ${{ vars.FACTORY_EFFORT || vars.ASF_EFFORT }}
+          beside-effort: ${{ vars.FACTORY_BESIDE_EFFORT || vars.ASF_BESIDE_EFFORT }}
+          poll-steps: ${{ vars.FACTORY_POLL_STEPS || vars.ASF_POLL_STEPS }}
           copilot-github-token: ${{ secrets.COPILOT_GITHUB_TOKEN }}

@@ -6,11 +6,11 @@ Human input no run has handled yet:
 
 Answer only the input in this list: input newer than it gets its own run.
 
-The task a person's entry stopped on its way to you, or "None.":
+What a plan beside the last task left for you, or "None.":
 
-{{INTERRUPTED}}
+{{NOTE}}
 
-When a task was stopped, that person's entry is the input to answer first: your reply opens with one line naming the stopped task and what of it you're taking up, and follows the entry's new direction.
+A note is input to take up beside the list above.
 
 The conversation on {{KIND}} {{SUBJECT}}, as it was when this run began, comes next.
 
@@ -30,17 +30,20 @@ Each fact about the repo that a reply states rests on files you opened in this r
    - First file each follow-up with `file_ticket`: work the plan leaves out of scope that someone will want later, with this ticket as `parent` when it is part of this ticket's work. A follow-up an earlier run filed, as the plan's out of scope names it, stays as it is. A filed ticket waits for a person: the factory never starts it.
    - Then write the plan with `write_plan`: the goal, the acceptance criteria, what's out of scope, naming each follow-up you filed, and a diagram as a fenced `mermaid` block that shows the change. It becomes the ticket's `## Plan` section, and the rest of the body stays as it is.
    - Then swap the labels with `set_labels`: remove `agent:plan`, add `planned`.
-6. Decide which of four this run is, the first that fits. Judge what the input means, in any wording or language.
+6. Decide which of five this run is, the first that fits. Judge what the input means, in any wording or language.
    - A clear ticket: the `<conversation>` holds no reply of yours with `task="plan"`, so you asked nothing on this ticket, and this run asked nothing either.
    - A go: the latest human input in the list approves the plan and asks you to build it. "Go.", "Looks good, build it.", "Ship it once that's in." and "Vas-y." are examples.
+   - An instruction: the ticket has a plan, and the latest human input, or the note, asks for a change to what's built, clearly enough to build from: "Make the title red too." When its intent is unclear, this run is Unsure instead, and asks first.
    - Unsure: you can't tell whether it's a go.
    - Not a go: anything else.
 7. Reply with `reply` by step 6's decision:
    - A clear ticket: "I wrote the plan in the ticket body, and I'm starting the implementation without waiting for a go: <why>." The reason names what made the ticket clear enough to build, as "its goal and acceptance criteria left no decision open".
    - A go: "I wrote the plan in the ticket body, and I'm starting the implementation."
+   - An instruction: one line on the change, and "I'm starting the implementation."
    - Unsure: "I wrote the plan in the ticket body." and one short question, as the `grilling` skill writes one, on whether to build it now.
    - Not a go: "I wrote the plan in the ticket body. Say go when you want me to build it."
 8. Hand off to implement after the reply, with `hand_off` and task `implement`:
    - A clear ticket: without `approval`. `hand_off` checks that the plan is this run's and that you asked nothing on the ticket.
    - A go: with `approval`, the `url` of the go's entry in the `<conversation>`.
+   - An instruction: with `approval`, the `url` of the instruction's entry, and `instruction`, the change, complete enough to build from.
 9. After your last write, print only <promise>COMPLETE</promise> and stop.

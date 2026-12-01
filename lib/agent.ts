@@ -1,9 +1,9 @@
 // Runs a task's prompt through Sandcastle, on Claude Code or GitHub Copilot CLI, in the target
-// checkout, with the run's factory tools; or asks one short question with no tools at all. What is
-// particular to each CLI, its flags and its MCP config, lives here alone.
+// checkout, or a plan's throwaway copy of it, with the run's factory tools. What is particular to
+// each CLI, its flags and its MCP config, lives here alone.
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { claudeCode, copilot, Output, run } from "@ai-hero/sandcastle";
+import { claudeCode, copilot, run } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import type { Result } from "./base.ts";
 import { openRunLog } from "./run-log.ts";
@@ -130,15 +130,6 @@ const toolFlags = (agent: AgentName, mcpConfig: string): string =>
     ? `--allow-all-paths --additional-mcp-config ${quote(`@${mcpConfig}`)} --disable-builtin-mcps`
     : `--mcp-config ${quote(mcpConfig)}`;
 
-/**
- * The flags that leave a question's CLI no tools at all: none of its own, and no MCP server, the
- * target's, the user's or the CLI's built-in ones.
- */
-const NO_TOOLS: Record<AgentName, string> = {
-  claude: `--tools '' --strict-mcp-config`,
-  copilot: `--available-tools '' --disable-builtin-mcps`,
-};
-
 /** The session a run's agent worked in: its last iteration's, if the CLI named one. */
 const sessionOf = (iterations: readonly { sessionId?: string }[]): string | undefined =>
   iterations.findLast((i) => i.sessionId)?.sessionId;
@@ -196,48 +187,6 @@ export async function runTask(task: Task): Promise<TaskOutcome> {
   } catch (error) {
     if (task.signal.aborted) return { result: "cancelled", resumed };
     return { result: "failed", message: String(error), resumed };
-  } finally {
-    log.close();
-  }
-}
-
-/**
- * A short call that answers with one word in an XML tag: the agent, its prompt, and the folder it
- * runs in, which should hold nothing: an empty one of its own, outside any checkout.
- */
-export type Question = Pick<
-  Task,
-  "agent" | "name" | "promptFile" | "promptArgs" | "model" | "logFile" | "signal" | "as" | "home"
-> & {
-  /** The tag the answer comes in, which the prompt names. */
-  tag: string;
-  /** Where the CLI runs: an empty folder, so no repo's instructions or MCP servers load. */
-  dir: string;
-};
-
-/**
- * Asks the agent one short question, with no tools at all and a low effort: what it printed in
- * `question.tag`, or undefined when it printed none, failed or was stopped.
- */
-export async function ask(question: Question): Promise<string | undefined> {
-  const log = openRunLog(question.logFile);
-  try {
-    const outcome = await run({
-      name: question.name,
-      agent: cli(question.agent, question.model, "low", NO_TOOLS[question.agent], question.home, question.as),
-      sandbox: noSandbox(),
-      cwd: question.dir,
-      promptFile: question.promptFile,
-      promptArgs: referencedArgs(await readFile(question.promptFile, "utf8"), question.promptArgs),
-      maxIterations: 1,
-      logging: { type: "file", path: log.sandcastleLog },
-      signal: question.signal,
-      output: Output.string({ tag: question.tag }),
-    });
-    return outcome.output;
-  } catch (error) {
-    if (!question.signal.aborted) console.error(`${question.name} failed:`, error);
-    return undefined;
   } finally {
     log.close();
   }

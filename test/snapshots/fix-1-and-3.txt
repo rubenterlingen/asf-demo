@@ -38,7 +38,7 @@ asf-demo[bot] reviewed (COMMENT):
 ruben:
   Fix 1 and 3.
 
-## while comment-response works
+## while plan works
 
 PR #8 from agent/7
 Labels: agent, agent:working
@@ -55,7 +55,7 @@ ruben:
 asf-demo[bot]:
   Thinking…
 
-  - [ ] **Comment response**
+  - [ ] **Plan**
 
 ## when the runs are over
 

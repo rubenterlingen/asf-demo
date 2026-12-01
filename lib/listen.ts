@@ -1,26 +1,75 @@
-// Listening while a task works (Q215): the runner, not the agent, reads the run's subject every
-// 30 s, and on a ticket its PRs too, with conditional requests where the tracker takes them. Only
+// Listening while a task works (Q215): the runner, not the agent, reads the run's subject, and on a
+// ticket its PRs too, with conditional requests where the tracker takes them, on a schedule of
+// steps (Q287): every 5 s for 5 minutes, then 10 s for 5, then 30 s, with a clock that starts again
+// at the run's start, at each input heard, and at each reply the factory posts. A Jira subject,
+// which takes no conditional reads, every 30 s; and every subject at 30 s while GitHub's rate limit
+// runs low, or not at all while it says to wait (Q289). Only
 // the entries of people who may direct the factory count: the snapshot holds nothing else (not
 // the factory's own comments, nor the edits to its working comment, nor reactions or labels).
-// Each new entry gets 👀 once, through its tracker, and goes to `hear`, which sorts it
+// Each new entry gets 👀 once, through its tracker, and goes to `hear`, which hands it to a plan
 // (lib/runner.ts). Host-agnostic: the trackers do the reads and the reactions.
 import type { ConversationEntry } from "./conversation.ts";
+import { GitHubError } from "./github.ts";
 import { items, type Item } from "./input.ts";
-import { describeSubject, type Kind, type SubjectRef } from "./subject.ts";
+import { describeSubject, GITHUB_KEY, type Kind, type SubjectRef } from "./subject.ts";
 import type { PollTags, SubjectView, TicketTracker } from "./tracker.ts";
 import type { Trackers } from "./trackers.ts";
 
-/** How often a working run reads its subjects, in ms. */
-export const POLL_MS = 30_000;
+/** One step of the poll schedule: every `everyMs`, for `forMs` from the step's start; the last for good. */
+export type PollStep = { everyMs: number; forMs?: number };
+
+/** The poll schedule as FACTORY_POLL_STEPS writes it, by default. */
+export const POLL_STEPS = "5s×5m,10s×5m,30s";
+
+/** The slowest poll: a Jira subject's, and every subject's while the rate limit runs low. */
+export const SLOW_MS = 30_000;
+
+/** Below this share of its rate limit left, polling slows to SLOW_MS until it recovers. */
+export const LOW_SHARE = 0.2;
+
+const UNIT_MS: Record<string, number> = { ms: 1, s: 1000, m: 60_000 };
+
+const duration = (text: string): number => {
+  const match = /^(\d+(?:\.\d+)?)(ms|s|m)$/.exec(text.trim());
+  if (!match) throw new Error(`'${text}' isn't a duration such as 5s or 5m.`);
+  return Number(match[1]) * (UNIT_MS[match[2] ?? "s"] ?? 1000);
+};
+
+/**
+ * The poll schedule `text` writes, as "5s×5m,10s×5m,30s" (`x` for `×` too): steps of an interval and
+ * how long it lasts, the last with no end. Throws on anything else.
+ */
+export function parsePollSteps(text: string): PollStep[] {
+  const steps = text.split(",").map((part, at, all) => {
+    const [every = "", lasts, extra] = part.split(/[×x]/);
+    if (extra !== undefined) throw new Error(`'${part}' has more than one ×.`);
+    const last = at === all.length - 1;
+    if (last !== (lasts === undefined)) throw new Error(`Only the last step of '${text}' lasts for good.`);
+    const everyMs = duration(every);
+    if (everyMs <= 0) throw new Error(`'${part}' polls never.`);
+    return lasts === undefined ? { everyMs } : { everyMs, forMs: duration(lasts) };
+  });
+  return steps;
+}
+
+/** The interval of `steps` at `elapsedMs` since the clock started. */
+export function intervalAt(steps: readonly PollStep[], elapsedMs: number): number {
+  let start = 0;
+  for (const step of steps) {
+    if (step.forMs === undefined || elapsedMs < start + step.forMs) return step.everyMs;
+    start += step.forMs;
+  }
+  return steps.at(-1)?.everyMs ?? SLOW_MS;
+}
 
 /** A subject a run listens to, with its kind, which says what its tracker reads. */
 export type Watched = { ref: SubjectRef; kind: Kind };
 
-/**
- * Hears one new entry, as the runner sorts it; false when the task at work is over for it (a stop),
- * and the listening stops. A redirect doesn't stop it: a stop later in the poll still wins.
- */
+/** Hears one new entry, as the runner takes it; false when the listening is over. */
 export type Hear = (subject: Watched, entry: ConversationEntry) => Promise<boolean>;
+
+/** The shortest wait between two polls, in ms. */
+const MIN_TICK_MS = 50;
 
 /** A subject's entries, by Item key, each with the time it was last changed. */
 type Known = Map<string, string>;
@@ -38,6 +87,33 @@ export class Listener {
   private readonly tags = new Map<string, PollTags>();
   /** When the run first read a subject, by its tracker's clock: what changed before then is no poll's business. */
   private since: string | undefined;
+  private readonly steps: readonly PollStep[];
+  /** When the schedule's clock last started: the run's start, an input heard, a reply posted. */
+  private clock: number;
+  /** When each subject is next due, by its id. */
+  private readonly due = new Map<string, number>();
+  /** Until when GitHub said to wait, after a rate limit. */
+  private heldUntil = 0;
+  /** Whether the rate limit's last share was low. */
+  private low = false;
+
+  constructor(steps: readonly PollStep[] = parsePollSteps(POLL_STEPS)) {
+    this.steps = steps;
+    this.clock = Date.now();
+  }
+
+  /** Starts the schedule's clock again, as at an input heard or a reply posted: every subject is due. */
+  restart(): void {
+    this.clock = Date.now();
+    this.due.clear();
+  }
+
+  /** How long until `subject` is polled again: `fixedMs` when given, as a test's. */
+  private intervalOf(subject: Watched, fixedMs?: number): number {
+    if (fixedMs) return fixedMs;
+    if (!GITHUB_KEY.test(subject.ref.key) || this.low) return SLOW_MS;
+    return intervalAt(this.steps, Date.now() - this.clock);
+  }
 
   /**
    * Takes in a read a task starts from: the task answers what's new in it itself, so it isn't
@@ -64,13 +140,20 @@ export class Listener {
   }
 
   /**
-   * Polls `subjects` every `intervalMs` until `stop`, and hears each new entry, one at a time,
-   * oldest first. `stop` waits for the entry being heard, so its verdict isn't lost.
+   * Polls `subjects` on the schedule, or every `intervalMs` when given, until `stop`, and hears each
+   * new entry, one at a time, oldest first; after each poll that went on to its end, `polled`.
+   * `stop` waits for the entry being heard, so it isn't lost.
    */
-  watch(options: { subjects: Watched[]; trackers: Trackers; intervalMs: number; hear: Hear }): {
+  watch(options: {
+    subjects: Watched[];
+    trackers: Trackers;
+    intervalMs?: number;
+    hear: Hear;
+    polled?: () => void;
+  }): {
     stop: () => Promise<void>;
   } {
-    const { subjects, trackers, intervalMs, hear } = options;
+    const { subjects, trackers, intervalMs, hear, polled } = options;
     // An object, as `stop` changes it while a poll awaits.
     const state = { over: false };
     const stopped = () => state.over;
@@ -80,12 +163,24 @@ export class Listener {
         if (stopped()) return;
         const tracker = trackers.of(subject.ref);
         const id = describeSubject(subject.ref);
+        const now = Date.now();
+        if (now < this.heldUntil || now < (this.due.get(id) ?? 0)) continue;
+        // Due again after its interval, whatever this poll comes to.
+        this.due.set(id, now + this.intervalOf(subject, intervalMs));
         try {
           const probe = await tracker.changed(subject.ref, {
             kind: subject.kind,
             since: this.since ?? new Date(0).toISOString(),
             tags: this.tags.get(id) ?? {},
           });
+          if (probe.share !== undefined) {
+            const low = probe.share < LOW_SHARE;
+            if (low !== this.low)
+              console.log(
+                low ? "GitHub's rate limit runs low: polling every 30 s." : "GitHub's rate limit recovered.",
+              );
+            this.low = low;
+          }
           if (!probe.changed) {
             this.tags.set(id, probe.tags);
             continue;
@@ -96,6 +191,7 @@ export class Listener {
           for (const fresh of this.fresh(subject.ref, view)) {
             if (stopped()) return;
             await this.react(tracker, subject.ref, fresh.item);
+            this.restart();
             const going = await hear(subject, fresh.entry);
             this.know(subject.ref, fresh.item);
             if (!going) {
@@ -106,18 +202,44 @@ export class Listener {
           // Only now the conditional requests move on: after a failed poll, the same entries are still new.
           this.tags.set(id, probe.tags);
         } catch (error) {
-          console.error(`Polling ${id} failed:`, error);
+          const wait = error instanceof GitHubError ? error.retryAfterMs : undefined;
+          if (wait !== undefined) {
+            this.heldUntil = Date.now() + wait;
+            console.log(
+              `GitHub's rate limit: polling waits ${String(Math.ceil(wait / 1000))} s, as it said.`,
+            );
+          } else {
+            console.error(`Polling ${id} failed:`, error);
+          }
         }
       }
     };
-    const timer = setInterval(() => {
-      round = round.then(poll);
-    }, intervalMs);
-    timer.unref();
+    // The next poll when the first subject is due, never sooner than a tick.
+    const next = (): number => {
+      const now = Date.now();
+      const dues = subjects.map((s) => this.due.get(describeSubject(s.ref)) ?? now);
+      return Math.max(MIN_TICK_MS, Math.min(...dues, now + SLOW_MS) - now, this.heldUntil - now);
+    };
+    let timer: NodeJS.Timeout | undefined;
+    const schedule = (ms: number) => {
+      timer = setTimeout(() => {
+        round = round
+          .then(poll)
+          .then(() => {
+            if (!stopped()) polled?.();
+          })
+          .finally(() => {
+            if (!stopped()) schedule(intervalMs ?? next());
+          });
+      }, ms);
+      timer.unref();
+    };
+    // The first poll after an interval, as a task's first read is its own.
+    schedule(intervalMs ?? intervalAt(this.steps, Date.now() - this.clock));
     return {
       stop: async () => {
         state.over = true;
-        clearInterval(timer);
+        clearTimeout(timer);
         await round;
       },
     };
