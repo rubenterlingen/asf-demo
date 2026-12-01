@@ -62,3 +62,4 @@ What's in flight or waiting. Older entries: [open-threads-archive](open-threads-
 - Q236–Q240 yes (in #119 body): PR 1b = Q215–Q229 in 3 slices + Q240; after #122 merges, Ruben turns the App webhook off and removes Upstash (I write the steps).
 - Token use: Q241–Q245 yes, see working-agreements.
 - NEXT: compact; on #122's merge restart the dev branch from main and launch PR 1b slice 1 (polling + classifier, Opus) per the new builder rules.
+- 2026-12-01 07:46: #122 merged by Ruben (9a40c0d). Dev branch restarted from main in /home/user/asf-119. PR 1b slice 1 (polling, classifier, verdicts, checklist marks, Q240) launched on Opus with the Q242 rules. Setup steps for Ruben written in chat: App webhook off, Upstash removal, asf-demo Actions access for private reusable workflow, portfolio caller + its variables/secrets (vars and secrets come from the caller repo), App Actions: write.
