@@ -30,3 +30,11 @@ Token use, agreed with Ruben on 2026-11-23 (supersedes the above where they diff
 - portfolio: issues can be filed from here (portfolio#113, 2026-11-28); code pushes still only to asf-demo's dev branch.
 - GitHub access (2026-11-30): the built-in GitHub MCP tools are retired; `gh api` REST only (no GraphQL, no `gh pr`/`gh issue`). Review threads, auto-merge and draft state are under `repos/{o}/{r}/pulls/{n}/ccr/`.
 - The dev branch is deleted on merge; restart it from origin/main. A closed-unmerged PR's commits are undone with a revert commit, never a force push.
+
+## Token use (Ruben, 2026-12-01; supersedes the above where they differ)
+Measured: the big builders dominate (#79: 386 steps, 163M tokens re-read, 661k max context; #119 PR 1: 307 steps, 148M, 745k), small ones ~7–8M, research 4–7M; this session 200–500k per step. The factory's own runs use Copilot, not Claude.
+- Q241: build in slices, one fresh builder per ~one-commit slice (<~150 steps); the next slice starts from the commits.
+- Q242: builder prompts: test/build output to a file, only summary and failures back; read by line range and grep; targeted tests during work, the full suite once at the end; scope fixed before launch, never added to a running builder.
+- Q243: builders skip /implement's code-review step; I run a fresh reviewer on the diff + spec + standards (both axes) after the report.
+- Q244: builders on Sonnet by default; Opus only for design-heavy slices (run loop, classifier, security boundary); I name the model at launch.
+- Q245: compact after every finished round and whenever context passes ~200k; schedules stay in this session.

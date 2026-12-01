@@ -56,3 +56,9 @@ What's in flight or waiting. Older entries: [open-threads-archive](open-threads-
 - Canary + smoke #44 green. Still waiting: portfolio PR #112, #97, #87 (needs-human).
 - PR 1 builder hit the usage limit at ~15:00 UTC, resumed 18:11.
 - 2026-11-30: gh-aw review: Q232/Q233/Q235 no, for later (see decision-kit-pivot). Q230/Q231/Q234 yes; in #119 body.
+
+## 2026-12-01
+- PR 1 of #119 open: asf-demo#122 (4 commits incl. my fix: factory code from the default branch, never a PR's ref). 217 tests, web build OK. Watching with subscribe_pr_activity. Merge needs Ruben's OK + green CI.
+- Q236–Q240 yes (in #119 body): PR 1b = Q215–Q229 in 3 slices + Q240; after #122 merges, Ruben turns the App webhook off and removes Upstash (I write the steps).
+- Token use: Q241–Q245 yes, see working-agreements.
+- NEXT: compact; on #122's merge restart the dev branch from main and launch PR 1b slice 1 (polling + classifier, Opus) per the new builder rules.
