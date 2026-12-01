@@ -28,6 +28,15 @@ export const MCP_PATH = "/mcp";
 /** The most a request's body may hold. */
 const MAX_BODY = 8 * 1024 * 1024;
 
+/** How long a request may take to arrive, headers and body: the agent's CLI sends each at once. */
+const REQUEST_MS = 30_000;
+
+/** How long a connection may wait idle for its next request. */
+const KEEP_ALIVE_MS = 5_000;
+
+/** How often the server looks for requests past their time. */
+const CHECK_MS = 5_000;
+
 type Message = { jsonrpc?: string; id?: number | string | null; method?: string; params?: unknown };
 
 /** What `server` answers `message` with: its result, or a JSON-RPC error thrown with its code. */
@@ -67,8 +76,9 @@ async function respond(server: ToolServer, message: Message): Promise<Record<str
   }
 }
 
-/** Whether `header` carries `bearer`, compared in constant time. */
-function authorized(header: string | undefined, bearer: string): boolean {
+/** Whether `header` carries `bearer`, compared in constant time: never, with no bearer. */
+function authorized(header: string | undefined, bearer: string | undefined): boolean {
+  if (!bearer) return false;
   const given = Buffer.from(header ?? "");
   const wanted = Buffer.from(`Bearer ${bearer}`);
   return given.length === wanted.length && timingSafeEqual(given, wanted);
@@ -98,14 +108,28 @@ export type McpListener = { url: string; stop: () => Promise<void> };
 
 /**
  * Serves `server` over HTTP on 127.0.0.1, on a port the OS picks, to a client that sends
- * `Authorization: Bearer <bearer>`; every other request gets 401. Calls are answered one at a time,
- * in order, whichever connection they come on, so two writes never race.
+ * `Authorization: Bearer <bearer>`, `bearer()` as it is when the request comes; every other
+ * request, and every one while it is undefined, gets 401. One that doesn't arrive whole within
+ * `requestMs` gets 408. Calls are answered one at a time, in
+ * order, whichever connection they come on, so two writes never race.
  */
-export async function serveMcp(server: ToolServer, bearer: string): Promise<McpListener> {
+export async function serveMcp(
+  server: ToolServer,
+  bearer: () => string | undefined,
+  { requestMs = REQUEST_MS }: { requestMs?: number } = {},
+): Promise<McpListener> {
   let queue: Promise<unknown> = Promise.resolve();
-  const http = createServer((request, response) => {
+  // A request must arrive whole within `requestMs`, its headers too; an idle connection between
+  // requests closes after KEEP_ALIVE_MS. A tool's own work, as factory:setup's, isn't bounded here.
+  const limits = {
+    requestTimeout: requestMs,
+    headersTimeout: requestMs,
+    keepAliveTimeout: Math.min(KEEP_ALIVE_MS, requestMs),
+    connectionsCheckingInterval: Math.min(CHECK_MS, requestMs / 2),
+  };
+  const http = createServer(limits, (request, response) => {
     void (async () => {
-      if (!authorized(request.headers.authorization, bearer)) return send(response, 401);
+      if (!authorized(request.headers.authorization, bearer())) return send(response, 401);
       if (new URL(request.url ?? "/", "http://localhost").pathname !== MCP_PATH) return send(response, 404);
       // No stream of the server's own (GET), and no session to end (DELETE).
       if (request.method !== "POST") {
@@ -127,12 +151,16 @@ export async function serveMcp(server: ToolServer, bearer: string): Promise<McpL
       const batch = Array.isArray(parsed);
       const messages = (batch ? parsed : [parsed]) as Message[];
       const turn = queue.then(async () => {
+        // A bearer refused while the request waited, as its task ended, gets nothing of the next's.
+        if (!authorized(request.headers.authorization, bearer())) return undefined;
         const answers = [];
         for (const message of messages) answers.push(await respond(server, message));
         return answers;
       });
       queue = turn.catch(() => undefined);
-      const answers = (await turn).filter((a) => a !== undefined);
+      const answered = await turn;
+      if (!answered) return send(response, 401);
+      const answers = answered.filter((a) => a !== undefined);
       // Notifications and responses alone get no body.
       if (!answers.length) return send(response, 202);
       return send(response, 200, batch ? answers : answers[0]);

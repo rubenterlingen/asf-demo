@@ -6,7 +6,9 @@ import { afterEach, beforeEach, test } from "node:test";
 import { workingBody } from "../lib/reply.ts";
 import { BOT_LOGIN } from "./support/fake-github.ts";
 import { parseRepo } from "../lib/subject.ts";
+import { serveMcp } from "../lib/tools/mcp.ts";
 import { startToolServer } from "../lib/tools/server.ts";
+import { connect as connectSocket } from "node:net";
 import { REPLY_TAG, Tools } from "./support/tools.ts";
 
 /** The tag of an earlier plan run's reply: plan asked on the ticket before this run. */
@@ -88,15 +90,15 @@ test("the tool server listens on 127.0.0.1 and answers only the run's own bearer
   const list = { jsonrpc: "2.0", id: 1, method: "tools/list" };
 
   assert.equal(new URL(tools.host.url).hostname, "127.0.0.1");
-  assert.ok(tools.host.bearer.length >= 32, "a long random bearer");
+  assert.ok(tools.bearer.length >= 32, "a long random bearer");
   assert.equal((await tools.post(list, null)).status, 401);
   assert.equal((await tools.post(list, "not-the-bearer")).status, 401);
-  assert.equal((await tools.post(list, `${tools.host.bearer}x`)).status, 401);
+  assert.equal((await tools.post(list, `${tools.bearer}x`)).status, 401);
   const ok = await tools.post(list);
   assert.equal(ok.status, 200);
   assert.match(ok.headers.get("content-type") ?? "", /^application\/json/);
   // A stream of the server's own isn't offered.
-  const stream = await fetch(tools.host.url, { headers: { Authorization: `Bearer ${tools.host.bearer}` } });
+  const stream = await fetch(tools.host.url, { headers: { Authorization: `Bearer ${tools.bearer}` } });
   assert.equal(stream.status, 405);
   // A notification gets no body.
   assert.equal((await tools.post({ jsonrpc: "2.0", method: "notifications/initialized" })).status, 202);
@@ -104,23 +106,55 @@ test("the tool server listens on 127.0.0.1 and answers only the run's own bearer
   // Another run's server has a bearer of its own.
   const other = await startToolServer();
   try {
-    assert.notEqual(other.bearer, tools.host.bearer);
-    assert.equal((await tools.post(list, other.bearer)).status, 401);
+    const theirs = other.serve(tools.task) ?? "";
+    assert.notEqual(theirs, tools.bearer);
+    assert.equal((await tools.post(list, theirs)).status, 401);
   } finally {
     await other.stop();
   }
 });
 
-test("between tasks the server still lists the run's tools, and refuses every call", async () => {
+test("a request that never finishes is cut off: the server doesn't wait on a client that holds a connection open", async () => {
+  const server = await serveMcp(
+    { name: "t", version: "1", list: () => [], call: () => Promise.resolve({ text: "" }) },
+    () => "bearer",
+    { requestMs: 300 },
+  );
+  try {
+    const { port } = new URL(server.url);
+    const socket = connectSocket(Number(port), "127.0.0.1");
+    const started = Date.now();
+    const said: Buffer[] = [];
+    socket.on("data", (chunk: Buffer) => said.push(chunk));
+    socket.write(
+      "POST /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer bearer\r\nContent-Length: 100\r\n\r\n{",
+    );
+    await new Promise((done) => socket.on("close", done));
+    assert.ok(Date.now() - started < 5_000, "closed within the limit's checks");
+    assert.match(Buffer.concat(said).toString(), /^HTTP\/1\.1 408/);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("each task gets a bearer of its own: the last task's is refused at once, and between tasks every request is", async () => {
   world.gh.addSubject(7, "ticket");
   tools = await Tools.start(world, { task: "plan", key: "7" });
-  tools.host.serve(undefined);
+  const list = { jsonrpc: "2.0", id: 1, method: "tools/list" };
+  const first = tools.bearer;
+  assert.equal((await tools.post(list, first)).status, 200);
 
-  assert.ok((await tools.list()).includes("reply"));
-  const reply = await tools.call("reply", { text: "Late." });
+  // The next task: a fresh bearer, and the first one's agent, left behind, reaches nothing.
+  const next = tools.host.serve(tools.task);
+  assert.ok(next && next.length >= 32);
+  assert.notEqual(next, first);
+  assert.equal((await tools.post(list, first)).status, 401);
+  assert.equal((await tools.post(list, next)).status, 200);
 
-  assert.equal(reply.isError, true);
-  assert.match(reply.text, /No task is at work/);
+  // Between tasks.
+  assert.equal(tools.host.serve(undefined), undefined);
+  assert.equal((await tools.post(list, next)).status, 401);
+  assert.equal((await tools.post(list, first)).status, 401);
   assert.deepEqual(world.gh.replies(7), []);
 });
 

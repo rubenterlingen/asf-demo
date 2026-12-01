@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { connectAsApp, type Permissions } from "../../lib/github.ts";
 import { parseRepo } from "../../lib/subject.ts";
 import { TOOLS_TOKEN } from "../../lib/tools/config.ts";
+import type { ToolServer } from "../../lib/tools/mcp.ts";
 import type { ToolScope } from "../../lib/tools/scope.ts";
 import { startToolServer, taskTools, type ToolHost } from "../../lib/tools/server.ts";
 import { APP_KEYS, CLIENT_ID } from "./fake-github.ts";
@@ -28,10 +29,16 @@ export class Tools {
   private next = 1;
   readonly scope: ToolScope;
   readonly host: ToolHost;
+  /** The task's tools the server serves. */
+  readonly task: ToolServer;
+  /** The task's bearer. */
+  readonly bearer: string;
 
-  private constructor(host: ToolHost, scope: ToolScope) {
+  private constructor(host: ToolHost, scope: ToolScope, task: ToolServer, bearer: string) {
     this.host = host;
     this.scope = scope;
+    this.task = task;
+    this.bearer = bearer;
   }
 
   /**
@@ -67,16 +74,14 @@ export class Tools {
       ...rest,
     };
     const host = await startToolServer();
-    host.serve(
-      taskTools({
-        scope: full,
-        token,
-        secrets: options.secrets ?? [],
-        env: world.env,
-        ...(options.prepareCheckout ? { prepareCheckout: options.prepareCheckout } : {}),
-      }),
-    );
-    const tools = new Tools(host, full);
+    const task = taskTools({
+      scope: full,
+      token,
+      secrets: options.secrets ?? [],
+      env: world.env,
+      ...(options.prepareCheckout ? { prepareCheckout: options.prepareCheckout } : {}),
+    });
+    const tools = new Tools(host, full, task, host.serve(task) ?? "");
     await tools.request("initialize", {
       protocolVersion: "2025-06-18",
       capabilities: {},
@@ -87,7 +92,7 @@ export class Tools {
   }
 
   /** POSTs `body` to the server with `bearer`, the run's by default. */
-  post(body: unknown, bearer: string | null = this.host.bearer): Promise<Response> {
+  post(body: unknown, bearer: string | null = this.bearer): Promise<Response> {
     return fetch(this.host.url, {
       method: "POST",
       headers: {

@@ -64,6 +64,7 @@ jobs:
       repo: ${{ steps.route.outputs.repo }}
       number: ${{ steps.route.outputs.number }}
       task: ${{ steps.route.outputs.task }}
+      subject: ${{ steps.route.outputs.subject }}
     steps:
       - name: The App's token for the factory's repo
         id: app
@@ -101,6 +102,9 @@ jobs:
   run:
     needs: route
     if: needs.route.outputs.task != ''
+    # The subject its route picked, which can be another than the event's in the run's name: whether
+    # a subject has a run at work is read from this name too (lib/env.ts actionsActiveRun).
+    name: factory · ${{ needs.route.outputs.subject }} · run
     runs-on: ubuntu-latest
     concurrency:
       group: factory-${{ needs.route.outputs.repo }}-${{ needs.route.outputs.number }}

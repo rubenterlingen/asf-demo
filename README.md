@@ -138,8 +138,10 @@ A run does one or more tasks on one ticket or PR, one after the other in one job
      still answers input left unanswered.
 2. **The runner** (`lib/runner.ts`) does each task as a CLI call with its own prompt, against the
    run's one factory tool server. The same task again right after itself, as plan after new input
-   in the warm window, carries on its agent's session (Sandcastle's `resumeSession`); a different
-   or stopped task starts afresh. After each task (`lib/runs.ts`): a `hand_off` goes on in the run;
+   in the warm window, carries on its agent's session (Sandcastle's `resumeSession`) when the
+   agent's home still has it; a different or stopped task starts afresh. A resumed session gets
+   one iteration: one that ends it without the completion signal starts afresh in the same step,
+   with the task's own iterations, and counts as no further restart. After each task (`lib/runs.ts`): a `hand_off` goes on in the run;
    implement's or a retro's PR, and a fix a comment response pushed, get a review; a ticket's run
    hands input left on its PR to a comment response there before it ends. A reply without a
    hand-off ends the run. A hand-off to another subject, as from a PR's comment response to plan
@@ -165,8 +167,10 @@ waits. Runs on a ticket and on its PR can overlap, so a PR run on `agent/<key>` 
 work posts nothing, and marks the input that started it with 👀; the ticket's run reads its PR at
 each task boundary, and its end starts the PR's run for input that came after. Whether a run is at
 work is read from the host, never from a label: `activeRun(subject)` behind the host adapter
-(`lib/base.ts` `Host`) lists the Actions runs in progress, whose names carry their subject
-(`factory · owner/name#42 · try 1`), so a run listening after its tasks counts too.
+(`lib/base.ts` `Host`) lists the Actions runs in progress or waiting their turn, whose names carry
+their subject (`factory · owner/name#42 · try 1`), and their jobs, as the run job carries the
+subject its route picked (`factory · owner/name#42 · run`), so a run listening after its tasks,
+and one routed to another subject than its event's, count too.
 
 ## Team repos
 
@@ -193,7 +197,7 @@ jobs:
 ```
 
 The `run-name` carries the subject: a called workflow's own isn't used, and the factory reads
-whether a subject has a run at work from the names of the runs in progress. The `if:` keeps the
+whether a subject has a run at work from the names of the runs not yet done, and of their jobs. The `if:` keeps the
 App's own events out, but for the runs the factory starts itself through
 `workflow_dispatch`, which share the subject's concurrency group in the team repo. The factory
 works as the platform team's App, with installation tokens; the App, its variables and secrets

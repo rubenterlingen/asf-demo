@@ -331,8 +331,9 @@ test("the routing step outside the run's concurrency names the subject, and the 
   const ignored = await runBin("route.ts", env(9), join(world.dir, "summary-9.md"));
 
   assert.equal(routed.code, 0, routed.output);
-  assert.equal(readFileSync(outputs(7), "utf8"), `repo=${REPO}\nnumber=7\ntask=plan\n`);
-  assert.equal(readFileSync(outputs(9), "utf8"), `repo=${REPO}\nnumber=9\ntask=\n`);
+  // The subject names the run job (factory.yml), as whether it has a run at work is read from it.
+  assert.equal(readFileSync(outputs(7), "utf8"), `repo=${REPO}\nnumber=7\ntask=plan\nsubject=${REPO}#7\n`);
+  assert.equal(readFileSync(outputs(9), "utf8"), `repo=${REPO}\nnumber=9\ntask=\nsubject=${REPO}#9\n`);
   assert.match(ignored.output, /isn't a factory ticket or PR/);
   assert.deepEqual(world.gh.working(7), [], "it posts nothing");
   assert.equal(

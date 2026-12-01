@@ -143,35 +143,50 @@ const NO_TOOLS: Record<AgentName, string> = {
 const sessionOf = (iterations: readonly { sessionId?: string }[]): string | undefined =>
   iterations.findLast((i) => i.sessionId)?.sessionId;
 
+/** What a task's run of the agent came to, its session among it, and whether it resumed one. */
+export type TaskOutcome = { result: Result; message?: string; session?: string; resumed: boolean };
+
 /**
  * Succeeds only when the agent emits the completion signal within `maxIterations`: one, for a run
- * that resumes a session, as Sandcastle resumes only a run's first. With the agent's session, for
- * a later resume.
+ * that resumes a session, as Sandcastle resumes only a run's first. It resumes `task.resume` only
+ * when the CLI still has that session, as the agent's home shows before the call; otherwise it
+ * starts afresh, with `maxIterations`. With the agent's session, for a later resume.
  */
-export async function runTask(task: Task): Promise<{ result: Result; message?: string; session?: string }> {
+export async function runTask(task: Task): Promise<TaskOutcome> {
   const log = openRunLog(task.logFile);
+  const agent = cli(
+    task.agent,
+    task.model,
+    task.effort,
+    toolFlags(task.agent, task.mcpConfig),
+    task.home,
+    task.as,
+  );
+  let resumed = false;
   try {
+    if (task.resume) {
+      const found = await agent.sessionStorage.findByIdOnHost(task.resume);
+      resumed = found.path !== undefined;
+      console.log(
+        resumed
+          ? `Resuming ${task.name}'s session ${task.resume}.`
+          : `${task.name}'s session ${task.resume} is gone: ${task.name} starts afresh.`,
+      );
+    }
     const outcome = await run({
       name: task.name,
-      agent: cli(
-        task.agent,
-        task.model,
-        task.effort,
-        toolFlags(task.agent, task.mcpConfig),
-        task.home,
-        task.as,
-      ),
+      agent,
       sandbox: noSandbox(),
       cwd: task.checkout,
       promptFile: task.promptFile,
       promptArgs: referencedArgs(await readFile(task.promptFile, "utf8"), task.promptArgs),
-      maxIterations: task.resume ? 1 : task.maxIterations,
-      ...(task.resume ? { resumeSession: task.resume } : {}),
+      maxIterations: resumed ? 1 : task.maxIterations,
+      ...(resumed && task.resume ? { resumeSession: task.resume } : {}),
       logging: { type: "file", path: log.sandcastleLog },
       signal: task.signal,
     });
     const session = sessionOf(outcome.iterations);
-    const withSession = session ? { session } : {};
+    const withSession = { ...(session ? { session } : {}), resumed };
     if (outcome.completionSignal !== undefined) return { result: "success", ...withSession };
     return {
       result: "failed",
@@ -179,8 +194,8 @@ export async function runTask(task: Task): Promise<{ result: Result; message?: s
       ...withSession,
     };
   } catch (error) {
-    if (task.signal.aborted) return { result: "cancelled" };
-    return { result: "failed", message: String(error) };
+    if (task.signal.aborted) return { result: "cancelled", resumed };
+    return { result: "failed", message: String(error), resumed };
   } finally {
     log.close();
   }

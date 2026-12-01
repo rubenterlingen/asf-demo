@@ -183,11 +183,10 @@ export async function runTasks(ctx: RunnerContext): Promise<RunState["end"]> {
   if (!state) return undefined;
   const ears: Ears = { listener: new Listener() };
   await shareRunFiles(ctx);
-  // The run's one tool server, as the runner: the agent's config holds its URL and bearer alone.
+  // The run's one tool server, as the runner: the agent's config holds its URL and the task's
+  // bearer alone, written for each task (doTask).
   const tools = await startToolServer();
   try {
-    await writeMcpConfig(ctx.files.mcpConfig, ctx.agent.agent, tools);
-    if (ctx.agentUser) await shareWithAgentUser(ctx.agentUser, [ctx.files.mcpConfig]);
     return await doTasks(ctx, state, ears, tools);
   } finally {
     await tools.stop();
@@ -485,7 +484,7 @@ async function doTask(
         hear: (on, entry) => hear(ctx, state, step, ears, interrupt, on, entry),
       })
     : undefined;
-  tools.serve(
+  const bearer = tools.serve(
     taskTools({
       scope: toolScope,
       token: toolsToken,
@@ -498,6 +497,9 @@ async function doTask(
   let result: Result;
   let session: string | undefined;
   try {
+    // The task's own bearer: the last task's is refused from now on.
+    await writeMcpConfig(ctx.files.mcpConfig, ctx.agent.agent, { url: tools.url, bearer: bearer ?? "" });
+    if (ctx.agentUser) await shareWithAgentUser(ctx.agentUser, [ctx.files.mcpConfig]);
     ({ result, session } = await runAgent(
       ctx,
       step,
@@ -654,13 +656,15 @@ async function runAgent(
       signal: controller.signal,
       ...(runAs(ctx) ? { as: runAs(ctx) } : {}),
     });
+  // A resumed session gets one iteration, as Sandcastle resumes only a run's first: one that ends
+  // it without the completion signal, or fails, is followed by a fresh start, with the task's own
+  // iterations, in the same step, within its time. It is the same restart: the run's count of a
+  // task's restarts (lib/runs.ts repeatLimit) is unchanged.
   const resumed = async () => {
     if (!resume) return agent();
-    console.log(`Resuming ${step.task}'s session ${resume}.`);
     const outcome = await agent(resume);
-    if (outcome.result !== "failed" || !outcome.message?.includes(`resumeSession "${resume}" not found`))
-      return outcome;
-    console.error(`${outcome.message}: ${step.task} starts afresh.`);
+    if (!outcome.resumed || outcome.result !== "failed" || controller.signal.aborted) return outcome;
+    console.error(`${outcome.message ?? "The resumed session failed"}: ${step.task} starts afresh.`);
     return agent();
   };
   try {
@@ -736,9 +740,13 @@ async function askClassifier(
 ): Promise<string | undefined> {
   // An empty folder of its own, outside any checkout: no repo's instructions or MCP servers load.
   const dir = await mkdtemp(join(ctx.files.agent, "classify-"));
+  // Copilot's, an empty home of its own too: Copilot reads the MCP servers in its home's config,
+  // which a task's agent can write, and has no flag to leave them out. Its login is a variable.
+  const home =
+    ctx.agent.agent === "copilot" ? await mkdtemp(join(ctx.files.agent, "classify-home-")) : ctx.home;
   try {
     await emptyRepo(dir);
-    if (ctx.agentUser) await shareWithAgentUser(ctx.agentUser, [dir]);
+    if (ctx.agentUser) await shareWithAgentUser(ctx.agentUser, home === ctx.home ? [dir] : [dir, home]);
     return await ask({
       agent: ctx.agent.agent,
       model: ctx.agent.model,
@@ -752,14 +760,15 @@ async function askClassifier(
         ENTRY: element("entry", { kind: entry.kind, author: entry.author }, escapeText(entry.body)),
       },
       dir,
-      home: ctx.home,
+      home,
       logFile: ctx.files.logFile,
       signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(ctx.classifyMs ?? CLASSIFY_MS)]),
       tag: "verdict",
-      ...(runAs(ctx) ? { as: runAs(ctx) } : {}),
+      ...(ctx.agentUser ? { as: asAgentUser(ctx.agentUser, home) } : {}),
     });
   } finally {
     await rm(dir, { recursive: true, force: true });
+    if (home !== ctx.home) await rm(home, { recursive: true, force: true });
   }
 }
 

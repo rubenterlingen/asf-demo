@@ -84,16 +84,23 @@ export const ownRepo = (): string => set("FACTORY_OWN_REPO") ?? required("GITHUB
 
 /**
  * Whether a run of the factory is at work on a subject, as Actions shows it (Q225): a run of
- * `runs.repo` in progress, other than this one, whose name carries the subject, as the workflows'
- * run-name has it: `factory · owner/name#42 · try 1`.
+ * `runs.repo` other than this one, in progress or waiting its turn, whose name carries the subject,
+ * as the workflows' run-name has it, `factory · owner/name#42 · try 1`; or one of whose jobs not yet
+ * done does, as factory.yml names its run job for the subject its route picked, `factory ·
+ * owner/name#42 · run` (`factory / …` when a caller's workflow runs it), which can be another than
+ * the event's. The separator after the subject keeps #4 from matching #42.
  */
 export const actionsActiveRun =
   (runs: FactoryRepo, self = process.env.GITHUB_RUN_ID) =>
   async (subject: SubjectRef): Promise<boolean> => {
     const name = `factory · ${describeSubject(subject)} · `;
-    return (await runs.gh.runsInProgress(runs.repo)).some(
-      (run) => run.name.startsWith(name) && String(run.id) !== self,
-    );
+    for (const run of await runs.gh.activeRuns(runs.repo)) {
+      if (String(run.id) === self) continue;
+      if (run.name.startsWith(name)) return true;
+      const jobs = await runs.gh.runJobs(runs.repo, run.id);
+      if (jobs.some((job) => job.status !== "completed" && job.name.includes(name))) return true;
+    }
+    return false;
   };
 
 /**

@@ -4,7 +4,7 @@
 import { appendFileSync } from "node:fs";
 import { actionsActiveRun, connectFromEnv, connectRuns, readEvent, readRun } from "../../lib/env.ts";
 import { route } from "../../lib/router.ts";
-import { repoPath } from "../../lib/subject.ts";
+import { describeSubject, repoPath } from "../../lib/subject.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
 
 const run = readRun();
@@ -24,6 +24,8 @@ try {
     repo: repoPath(run.subject.repo),
     number: run.subject.key,
     task: routed.step?.task ?? "",
+    // The subject the run works on, as its run job's name carries it (lib/env.ts actionsActiveRun).
+    subject: describeSubject(routed.step?.subject ?? run.subject),
   };
   const file = process.env.GITHUB_OUTPUT;
   if (file)

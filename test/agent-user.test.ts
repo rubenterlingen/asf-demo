@@ -170,6 +170,82 @@ test("git as the runner in the agent's checkout runs no fsmonitor, hook or crede
   assert.equal(existsSync(marker) ? readFileSync(marker, "utf8") : "", "");
 });
 
+test("no git process runs as the runner with the agent's checkout as its repo through a full task, whatever the agent planted; the runner's own clone's git stays the runner's", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const marker = join(world.dir, "marker");
+  const job = world.job({
+    number: 7,
+    task: "plan",
+    agentUser: true,
+    claude: {
+      commit: { file: "page.md", content: "A page" },
+      // Filters, an external diff, a pager, an ssh command and an askpass, with a changed file
+      // for a filter to clean.
+      plant: { marker },
+      leave: { file: "page.md", content: "A changed page" },
+      reply: "Planned.",
+    },
+  });
+
+  const { run } = await job.all();
+
+  assert.equal(run.code, 0, run.output);
+  assert.deepEqual(world.gh.replies(7), ["Planned."]);
+  assert.equal(existsSync(marker) ? readFileSync(marker, "utf8") : "", "");
+  const home = join(job.agentDir, "home");
+  const repo = join(job.runner, "temp", "factory-repo");
+  const calls = world.gitCalls().map(({ home: as, cwd, args }) => ({ as, cwd, args }));
+  const inCheckout = calls.filter(
+    ({ cwd, args }) => cwd.startsWith(job.checkout) || args.includes(job.checkout),
+  );
+  assert.ok(inCheckout.length > 5, "Sandcastle and the runner read the checkout");
+  assert.deepEqual(
+    inCheckout.filter(({ as }) => as !== home),
+    [],
+    "every git in the agent's checkout ran as the agent",
+  );
+  const inClone = calls.filter(({ cwd }) => cwd.startsWith(repo));
+  assert.ok(inClone.length > 0);
+  assert.deepEqual(
+    inClone.filter(({ as }) => as === home),
+    [],
+    "the runner's own clone's git ran as the runner",
+  );
+});
+
+test("Copilot's classifier runs in an empty home of its own, so no MCP config a task's agent wrote in its home loads", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const hung = join(world.dir, "hung");
+  const seen = join(world.dir, "classify-env");
+  const job = world.job({
+    number: 7,
+    task: "implement",
+    agent: "copilot",
+    pollMs: 200,
+    agentMinutes: 0.5,
+    agentUser: true,
+    claude: {
+      tasks: {
+        implement: { hangAfter: hung },
+        classify: { verdict: "stop", envLog: seen },
+      },
+    },
+  });
+
+  await job.begin();
+  const running = job.run();
+  await until(() => existsSync(hung), "implement to start");
+  world.gh.comment(7, "ruben", "Stop, we're dropping this.");
+  const run = await running;
+
+  assert.equal(run.code, 0, run.output);
+  const { home, names } = JSON.parse(readFileSync(seen, "utf8")) as { home: string; names: string[] };
+  assert.notEqual(home, join(job.agentDir, "home"));
+  assert.ok(home.startsWith(join(job.agentDir, "classify-home-")), home);
+  assert.ok(names.includes("COPILOT_GITHUB_TOKEN"), "its login");
+  assert.equal(existsSync(home), false, "gone after the question");
+});
+
 test("a stopped agent that doesn't exit is killed with pkill -u factory-agent after the grace period", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const hung = join(world.dir, "hung");
@@ -271,7 +347,11 @@ test("the agent's planted git config runs nothing as the runner in Sandcastle's 
 
   await job.begin();
   const running = job.run();
-  await until(() => world.gh.replies(7).length === 1, "the plan's reply");
+  // Once the plan has ended, so the comment starts the next task.
+  await until(
+    () => ((job.state as { done?: unknown[] } | undefined)?.done ?? []).length === 1,
+    "the plan's end",
+  );
   world.gh.comment(7, "ruben", "One more thing: make it red.");
   const run = await running;
 

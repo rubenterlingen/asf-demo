@@ -26,6 +26,9 @@ const TIMEOUT_MS = 10_000;
 /** An artifact's zip, which a retro downloads on its runner, may take longer. */
 const DOWNLOAD_TIMEOUT_MS = 120_000;
 
+/** The statuses of an Actions run not yet done: at work, or waiting its turn. */
+const ACTIVE_STATUSES = ["in_progress", "queued", "pending", "waiting", "requested"] as const;
+
 function api(apiUrl: string, credential: string) {
   /** One call's response, which failed with a GitHubError unless GitHub answered ok. */
   async function send(
@@ -908,13 +911,32 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     },
 
     /** The runs of `repo`'s workflows at work now, newest first, up to 100: each its ID and its name. */
-    async runsInProgress(repo: string): Promise<{ id: number; name: string }[]> {
+    /**
+     * `repo`'s runs not yet done, each status's first 100: in progress, and waiting their turn,
+     * queued, pending, waiting or requested.
+     */
+    async activeRuns(repo: string): Promise<{ id: number; name: string }[]> {
       type Runs = { workflow_runs: { id: number; display_title: string }[] };
-      const { workflow_runs } = await call<Runs>(
-        "GET",
-        `/repos/${repo}/actions/runs?status=in_progress&per_page=100`,
+      const lists = await Promise.all(
+        ACTIVE_STATUSES.map((status) =>
+          call<Runs>("GET", `/repos/${repo}/actions/runs?status=${status}&per_page=100`),
+        ),
       );
-      return workflow_runs.map((run) => ({ id: run.id, name: run.display_title }));
+      const seen = new Set<number>();
+      return lists
+        .flatMap(({ workflow_runs }) => workflow_runs)
+        .filter((run) => !seen.has(run.id) && seen.add(run.id))
+        .map((run) => ({ id: run.id, name: run.display_title }));
+    },
+
+    /** The names and statuses of run `runId`'s jobs in `repo`, its first 100. */
+    async runJobs(repo: string, runId: number): Promise<{ name: string; status: string }[]> {
+      type Jobs = { jobs: { name: string; status: string }[] };
+      const { jobs } = await call<Jobs>(
+        "GET",
+        `/repos/${repo}/actions/runs/${String(runId)}/jobs?per_page=100`,
+      );
+      return jobs.map(({ name, status }) => ({ name, status }));
     },
 
     /**

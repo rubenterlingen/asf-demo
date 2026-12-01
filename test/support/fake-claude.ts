@@ -18,14 +18,16 @@ export type Scenario = {
   codeReview?: string | null;
   /** Emit the completion signal (default true). */
   complete?: boolean;
+  /** When it resumes a session, emit no completion signal, as a resumed task that needs more turns. */
+  incompleteOnResume?: boolean;
   /** Write `started` once started, then wait for `release` to exist before doing the rest. */
   pauseUntil?: { started: string; release: string };
   /** Write this file once started, then hang until killed. */
   hangAfter?: string;
   /**
    * After its commit, turn the checkout's git config, its home's and a committed .gitattributes
-   * against the runner: filters, a textconv, an fsmonitor, hooks, signing, a URL rewrite and a user
-   * name a shell would run, each a
+   * against the runner: filters, a textconv, an external diff, a pager, an ssh command, an askpass,
+   * an fsmonitor, hooks, signing, a URL rewrite and a user name a shell would run, each a
    * script that appends to `marker` when it runs with a HOME other than the agent's own. With
    * `sign`, commits are signed through such a script too, which then fails the agent's own.
    */
@@ -227,6 +229,10 @@ if (scenario.plant) {
     set("diff.x.textconv", payload);
     set("core.fsmonitor", failing);
     set("core.hooksPath", hooks);
+    set("diff.external", failing);
+    set("core.pager", failing);
+    set("core.sshCommand", failing);
+    set("core.askpass", failing);
     // A name a shell would run, as Sandcastle hands the checkout's identity to `sh -c`.
     if (scope === "--local") set("user.name", `Agent $(${failing})`);
     set(`url.${evil}.insteadOf`, `${process.env.FAKE_SERVER_URL ?? ""}/`);
@@ -291,7 +297,7 @@ if (scenario.hangAfter) {
   const result =
     scenario.verdict !== undefined || scenario.verdicts
       ? `<verdict>${Object.entries(scenario.verdicts ?? {}).find(([part]) => prompt.includes(part))?.[1] ?? scenario.verdict ?? ""}</verdict>`
-      : scenario.complete === false
+      : scenario.complete === false || (scenario.incompleteOnResume && resumed)
         ? "Done, without the signal."
         : "<promise>COMPLETE</promise>";
   say(result);

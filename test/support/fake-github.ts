@@ -138,6 +138,8 @@ export type WorkflowRun = {
   status: "queued" | "pending" | "in_progress" | "completed";
   /** When the run was created, by the fake's clock. */
   createdAt: string;
+  /** Its job's name, as Actions lists it: `route` when none is set. */
+  jobName?: string;
   conclusion: "cancelled" | null;
   /** When its job started, by the fake's clock; none while it waits. */
   startedAt?: string;
@@ -1103,7 +1105,8 @@ export class FakeGitHub {
       const run = this.workflowRuns.find((r) => r.id === Number(match?.[1]));
       if (!run) return { status: 404, body: { message: "Not Found" } };
       // One job per run, with the run's ID.
-      return { status: 200, body: { total_count: 1, jobs: [{ id: run.id, status: run.status }] } };
+      const job = { id: run.id, name: run.jobName ?? "route", status: run.status };
+      return { status: 200, body: { total_count: 1, jobs: [job] } };
     }
     if (method === "GET" && (match = /^\/jobs\/(\d+)\/logs$/.exec(path))) {
       const run = this.workflowRuns.find((r) => r.id === Number(match?.[1]));

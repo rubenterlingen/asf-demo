@@ -1,9 +1,9 @@
 // The run's factory tool server (Q200, Q226): the runner starts it once per run, in its own process
-// and as its own OS user, never the agent's, on 127.0.0.1 at a port the OS picks, with a random
-// bearer of the run's. The agent's MCP config holds only its URL and that bearer (config.ts): the
-// tokens the tools write with live in the runner's process alone. One tool list for the whole run;
-// each task's own scope, tokens and rules come in with `serve` at the task's start, and go at its
-// end, when every call is refused until the next task. The runner stops it as the run ends.
+// and as its own OS user, never the agent's, on 127.0.0.1 at a port the OS picks. The agent's MCP
+// config holds only its URL and the task's bearer (config.ts): the tokens the tools write with live
+// in the runner's process alone. One tool list for the whole run; each task's own scope, tokens,
+// rules and a random bearer of its own come in with `serve` at the task's start, and go at its end,
+// when every request is refused until the next task. The runner stops it as the run ends.
 import { randomBytes } from "node:crypto";
 import { connect, githubIssues } from "../github.ts";
 import { parseRepo } from "../subject.ts";
@@ -13,20 +13,21 @@ import { serveMcp, type ToolServer } from "./mcp.ts";
 import type { ToolScope } from "./scope.ts";
 import { factoryTools, listTools, type Filing } from "./tools.ts";
 
-/** The run's tool server: where the agent reaches it, with what, and the task it serves now. */
+/** The run's tool server: where the agent reaches it, and the task it serves now. */
 export type ToolHost = {
   url: string;
-  /** The run's own bearer: it unlocks this server's tools, for this run, and nothing else. */
-  bearer: string;
-  /** Serves `task`'s tools from now on; none between tasks, when every call is refused. */
-  serve: (task: ToolServer | undefined) => void;
+  /**
+   * Serves `task`'s tools from now on, to a bearer of its own, fresh: what it returns. The last
+   * task's bearer is refused at once, so an agent a task left behind reaches nothing of the next's;
+   * with no task, as between tasks, every request is.
+   */
+  serve: (task: ToolServer | undefined) => string | undefined;
   stop: () => Promise<void>;
 };
 
 /** Starts the run's tool server, serving no task yet. */
 export async function startToolServer(): Promise<ToolHost> {
-  const bearer = randomBytes(32).toString("base64url");
-  let current: ToolServer | undefined;
+  let current: { task: ToolServer; bearer: string } | undefined;
   const listener = await serveMcp(
     {
       name: "factory",
@@ -34,19 +35,19 @@ export async function startToolServer(): Promise<ToolHost> {
       list: listTools,
       call: (name, args) =>
         current
-          ? current.call(name, args)
+          ? current.task.call(name, args)
           : Promise.resolve({
               text: "No task is at work: the factory tools wait for the next.",
               isError: true,
             }),
     },
-    bearer,
+    () => current?.bearer,
   );
   return {
     url: listener.url,
-    bearer,
     serve: (task) => {
-      current = task;
+      current = task ? { task, bearer: randomBytes(32).toString("base64url") } : undefined;
+      return current?.bearer;
     },
     stop: listener.stop,
   };

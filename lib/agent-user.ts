@@ -7,9 +7,10 @@
 // stopped agent that didn't exit among them. runner/bin/agent-user.sh sets the user up; without
 // one, as in a local run, the agent runs as the runner does. Linux only: sudo, setfacl and pkill.
 import { execFile } from "node:child_process";
-import { statSync } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
-import { delimiter } from "node:path";
+import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
@@ -54,9 +55,22 @@ export const NETWORK = [
   "SSL_CERT_FILE",
 ] as const;
 
+/** The folder of the git that runs as the agent (useAgentGit), once the run has one. */
+let shimDir: string | undefined;
+
+/**
+ * The runner's own PATH: without the git that runs as the agent (useAgentGit), so the runner's
+ * own git, in its own clone, and the agent's PATH find the real one.
+ */
+export const runnerPath = (): string =>
+  (process.env.PATH ?? "")
+    .split(delimiter)
+    .filter((dir) => dir !== shimDir)
+    .join(delimiter);
+
 /** The runner's PATH as the agent's user sees it. */
 const pathFor = (user: AgentUser | undefined) =>
-  (process.env.PATH ?? "")
+  runnerPath()
     .split(delimiter)
     .map((dir) => seenBy(user, dir))
     .join(delimiter);
@@ -84,8 +98,8 @@ export const asAgentUser =
 const HOST_IDENTITY = { name: "factory", email: "factory@localhost" };
 
 /**
- * The environment of git commands the runner runs in the agent's checkout without the agent's own
- * user, as Sandcastle's own calls there, which only read it. The checkout's config is the agent's,
+ * The environment of Sandcastle's own git calls in the agent's checkout, which run as the agent
+ * (useAgentGit): a second layer, which only reads the checkout. The checkout's config is the agent's,
  * so what would run a program of its, or hand a credential to one, is set on the command line,
  * which wins over every config file, those a config includes among them: no fsmonitor, no hooks
  * and no credential helper; and an identity of the runner's, as Sandcastle writes the checkout's
@@ -108,6 +122,80 @@ export function hostGitEnv(globalConfig: string): Record<string, string> {
     GIT_NO_LAZY_FETCH: "1",
     GIT_TERMINAL_PROMPT: "0",
   };
+}
+
+/**
+ * The variables of a caller's git that the agent's git keeps: how Sandcastle pins the repo and its
+ * own config overrides, none secret.
+ */
+const GIT_PASSED = [
+  "GIT_CONFIG_COUNT=*",
+  "GIT_CONFIG_KEY_*",
+  "GIT_CONFIG_VALUE_*",
+  "GIT_DIR=*",
+  "GIT_COMMON_DIR=*",
+  "GIT_WORK_TREE=*",
+  "GIT_INDEX_FILE=*",
+  "GIT_ALLOW_PROTOCOL=*",
+  "LC_ALL=*",
+];
+
+/** The first executable `name` on `path`. */
+function onPath(name: string, path: string): string {
+  for (const dir of path.split(delimiter).filter(Boolean)) {
+    try {
+      accessSync(join(dir, name), constants.X_OK);
+      return join(dir, name);
+    } catch {
+      // Not here.
+    }
+  }
+  throw new Error(`${name} is not on PATH.`);
+}
+
+/**
+ * No git process runs as the runner with the agent's checkout as its repo (Q228): from here on,
+ * `git` on the runner's PATH, which Sandcastle and the shells it starts find, is a script in
+ * `files.shim` that runs the real git as `user`, through sudo, with the agent's `home`, the
+ * agent's PATH, the variables in GIT_PASSED and hostGitEnv's, and none of the runner's tokens. So
+ * what the agent's config names, a filter, an external diff, a pager or an ssh command among it,
+ * runs as the agent. hostGitEnv stays as a second layer: its identity keeps a name the agent wrote
+ * out of the shell Sandcastle hands it to. Its global config, `files.globalConfig`, is the agent's
+ * to write, as Sandcastle writes it through that git; it trusts every folder, as the checkout and
+ * a question's folder are the runner's. Only PATH changes in the runner's environment: the runner's
+ * own git, and the agent's PATH, take runnerPath, which leaves the script out.
+ */
+export async function useAgentGit(
+  user: AgentUser,
+  home: string,
+  files: { shim: string; globalConfig: string },
+): Promise<void> {
+  const git = onPath("git", runnerPath());
+  await writeFile(files.globalConfig, "[safe]\n\tdirectory = *\n");
+  await shareWithAgentUser(user, [files.globalConfig]);
+  const env = { HOME: home, PATH: pathFor(user), ...hostGitEnv(files.globalConfig) };
+  const script = [
+    "#!/bin/bash",
+    "# Runs git as the agent's own user (lib/agent-user.ts useAgentGit).",
+    "passed=()",
+    "while IFS= read -r -d '' entry; do",
+    `  case "$entry" in ${GIT_PASSED.join("|")}) passed+=("$entry") ;; esac`,
+    "done < <(env -0)",
+    [
+      "exec sudo -n -u",
+      quote(user.name),
+      "-- env",
+      ...Object.entries(env).map(([name, value]) => quote(`${name}=${value}`)),
+      '"${passed[@]}"',
+      quote(git),
+      '"$@"',
+    ].join(" "),
+    "",
+  ].join("\n");
+  await mkdir(files.shim, { recursive: true });
+  await writeFile(join(files.shim, "git"), script, { mode: 0o755 });
+  shimDir = files.shim;
+  process.env.PATH = `${files.shim}${delimiter}${runnerPath()}`;
 }
 
 /** A command as the runner starts it: the file, its arguments and its environment. */

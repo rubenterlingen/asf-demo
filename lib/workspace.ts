@@ -5,12 +5,12 @@
 // config the agent can write: the agent's own git writes them to a bundle, which the runner fetches
 // into its own clone, scans and pushes from there, with no config but its own.
 import { execFile, spawn } from "node:child_process";
-import { createWriteStream } from "node:fs";
-import { appendFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createReadStream, createWriteStream } from "node:fs";
+import { appendFile, cp, mkdir, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { runAsAgent, type AsAgent, type Command } from "./agent-user.ts";
+import { runAsAgent, runnerPath, type AsAgent, type Command } from "./agent-user.ts";
 import type { Kind, SubjectRef } from "./subject.ts";
 import { repoPath } from "./subject.ts";
 import { findSecret, masked } from "./secrets.ts";
@@ -73,7 +73,7 @@ function runnerGitEnv(repo: string, serverUrl: string, token: string): NodeJS.Pr
   const [key, value] = credential(serverUrl, token);
   return {
     HOME: gitHome(repo),
-    PATH: process.env.PATH,
+    PATH: runnerPath(),
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_TERMINAL_PROMPT: "0",
@@ -126,7 +126,7 @@ export async function setAgentToken(
 export async function prepare(workspace: Workspace): Promise<{ branch: string }> {
   const { repo, checkout, home } = workspace;
   const git = runnerGit(repo, workspace.serverUrl, workspace.token);
-  const env = { ...process.env, HOME: home };
+  const env = { ...process.env, PATH: runnerPath(), HOME: home };
   const setGlobal = (key: string, value: string) =>
     exec("git", ["config", "--global", key, value], { cwd: home, env });
 
@@ -197,11 +197,80 @@ export type Push = {
   token: string;
   /** The run's secret values: a push whose commits hold one, or a token's shape, is refused. */
   secrets: readonly string[];
+  /** How large the agent's bundle may grow, and how long its git may take: BUNDLE_LIMIT by default. */
+  bundle?: BundleLimit;
 };
 
-/** Runs `command`, its output into the file `out`. Throws when it fails. */
-async function runInto(command: Command, out: string): Promise<void> {
+export type BundleLimit = { maxBytes: number; ms: number };
+
+/** A bundle of the agent's work: at most 500 MB, written within 10 minutes. */
+const BUNDLE_LIMIT: BundleLimit = { maxBytes: 500 * 1024 * 1024, ms: 10 * 60_000 };
+
+/**
+ * Runs `command`, its output into the file `out`. Throws when it fails, or when its output grows
+ * past `limit.maxBytes` or it runs longer than `limit.ms`, which kill it first.
+ */
+async function runInto(command: Command, out: string, limit: BundleLimit): Promise<void> {
   const child = spawn(command.file, command.args, { env: command.env, stdio: ["ignore", "pipe", "pipe"] });
+  let errors = "";
+  let over: string | undefined;
+  const stop = (why: string) => {
+    over ??= why;
+    child.kill("SIGKILL");
+  };
+  const timer = setTimeout(() => {
+    stop(`took longer than ${String(limit.ms)} ms`);
+  }, limit.ms);
+  let bytes = 0;
+  child.stdout.on("data", (chunk: Buffer) => {
+    bytes += chunk.length;
+    if (bytes > limit.maxBytes) stop(`grew past ${String(limit.maxBytes)} bytes`);
+  });
+  child.stderr.on("data", (chunk: Buffer) => (errors += chunk.toString()));
+  try {
+    const [code] = await Promise.all([
+      new Promise<number | null>((done, fail) => {
+        child.on("error", fail);
+        child.on("close", done);
+      }),
+      pipeline(child.stdout, createWriteStream(out)),
+    ]);
+    if (over) throw new Error(`The agent's bundle ${over}: refused.`);
+    if (code !== 0)
+      throw new Error(`${command.args.join(" ")} exited with ${String(code)}: ${errors.trim()}`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Where a bundle's pack begins: after its header, which ends with an empty line. */
+async function packOffset(bundle: string): Promise<number> {
+  const file = await open(bundle);
+  try {
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(1024 * 1024), 0, 1024 * 1024, 0);
+    const end = buffer.subarray(0, bytesRead).indexOf("\n\n");
+    if (end < 0) throw new Error("The agent's bundle has no header's end: refused.");
+    return end + 2;
+  } finally {
+    await file.close();
+  }
+}
+
+/**
+ * Checks every object in `bundle` before the runner's clone takes it: its pack goes through the
+ * runner's `git index-pack --strict`, which refuses a malformed object, as a git older than 2.47
+ * doesn't check a bundle it fetches, `fetch.fsckObjects` or not.
+ */
+async function checkObjects(push: Push, bundle: string): Promise<void> {
+  const child = spawn(
+    "git",
+    ["--git-dir", join(push.repo, ".git"), "index-pack", "--strict", "--stdin", "--fix-thin"],
+    {
+      cwd: push.repo,
+      env: runnerGitEnv(push.repo, push.serverUrl, push.token),
+      stdio: ["pipe", "ignore", "pipe"],
+    },
+  );
   let errors = "";
   child.stderr.on("data", (chunk: Buffer) => (errors += chunk.toString()));
   const [code] = await Promise.all([
@@ -209,9 +278,9 @@ async function runInto(command: Command, out: string): Promise<void> {
       child.on("error", fail);
       child.on("close", done);
     }),
-    pipeline(child.stdout, createWriteStream(out)),
+    pipeline(createReadStream(bundle, { start: await packOffset(bundle) }), child.stdin),
   ]);
-  if (code !== 0) throw new Error(`${command.args.join(" ")} exited with ${String(code)}: ${errors.trim()}`);
+  if (code !== 0) throw new Error(`The agent's bundle holds a malformed object: refused. ${errors.trim()}`);
 }
 
 /**
@@ -242,8 +311,20 @@ async function takeAgentWork(push: Push, ref: string, base: string): Promise<str
     await runInto(
       push.as("git", ["-C", push.checkout, "bundle", "create", "-q", "-", ref, ...known.map((c) => `^${c}`)]),
       bundle,
+      push.bundle ?? BUNDLE_LIMIT,
     );
-    await git(["fetch", "-q", "--no-tags", "--no-write-fetch-head", bundle, `+${ref}:refs/factory/work`]);
+    await checkObjects(push, bundle);
+    // Every object fetched is checked, as checkObjects did: a git that checks a bundle's checks it again.
+    await git([
+      "-c",
+      "fetch.fsckObjects=true",
+      "fetch",
+      "-q",
+      "--no-tags",
+      "--no-write-fetch-head",
+      bundle,
+      `+${ref}:refs/factory/work`,
+    ]);
     const fetched = await git(["rev-parse", "--verify", "refs/factory/work^{commit}"]);
     await git(["update-ref", "-d", "refs/factory/work"]);
     if ((await git(["rev-parse", `${fetched}^{tree}`])) === (await git(["rev-parse", `${base}^{tree}`])))
@@ -330,7 +411,7 @@ export async function pushBranch(push: Push): Promise<boolean> {
  * Sandcastle runs an agent only in a repo.
  */
 export async function emptyRepo(dir: string): Promise<void> {
-  const env = { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  const env = { PATH: runnerPath(), HOME: dir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
   const git = (...args: string[]) => exec("git", args, { cwd: dir, env });
   await git("init", "-q");
   await git(

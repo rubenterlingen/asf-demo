@@ -5,7 +5,8 @@ name: Factory events
 # run through workflow_dispatch here, so they share the subject's concurrency group. The App's
 # own events start nothing: no bot's do, but for the dispatches the factory sends itself. The run's
 # name carries its subject, as factory.yml's does: a called workflow's own run-name isn't used, and
-# whether a subject has a run at work is read from the names of the runs in progress.
+# whether a subject has a run at work is read from the names of the runs not yet done, and of their
+# jobs: factory.yml's run job carries the subject its route picked.
 run-name: factory · ${{ inputs.repo || github.repository }}#${{ inputs.number || github.event.issue.number || github.event.pull_request.number }} · try ${{ inputs.try || '1' }}
 
 on:

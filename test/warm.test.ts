@@ -2,7 +2,7 @@
 // listening for FACTORY_LISTEN_MINUTES, with agent:working off and no working comment; new input
 // there starts the next task in the same job. The job's 90 minutes bound it all, so End gets to run.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { World } from "./support/world.ts";
@@ -104,7 +104,9 @@ for (const agent of ["claude", "copilot"] as const) {
 
     await job.begin();
     const running = job.run();
-    await until(() => world.gh.replies(7).length === 1, "the plan's reply");
+    // In the warm window: once the plan has ended, not while it is still at work.
+    const done = () => ((job.state as { done?: unknown[] } | undefined)?.done ?? []).length;
+    await until(() => done() === 1, "the plan's end");
     world.gh.comment(7, "ruben", "One more thing: make it red.");
     await until(() => world.gh.replies(7).length === 2, "the plan's second reply");
     world.gh.comment(8, "ruben", "Why red?");
@@ -129,6 +131,112 @@ for (const agent of ["claude", "copilot"] as const) {
     assert.equal(state.done[1]?.session, session);
   });
 }
+
+/** Runs plan, then plan again in the warm window, with `plan` as each one's scenario. */
+async function planTwice(plan: Record<string, unknown>, between?: (job: ReturnType<World["job"]>) => void) {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const job = world.job({
+    number: 7,
+    task: "plan",
+    agentUser: true,
+    pollMs: 200,
+    listenMinutes: 0.2,
+    claude: { tasks: { plan: { reply: "Planned.", ...plan } } },
+  });
+  await job.begin();
+  const running = job.run();
+  await until(
+    () => ((job.state as { done?: unknown[] } | undefined)?.done ?? []).length === 1,
+    "the plan's end",
+  );
+  between?.(job);
+  world.gh.comment(7, "ruben", "One more thing: make it red.");
+  await until(() => world.gh.replies(7).length === 2, "the plan's second reply");
+  return { job, run: await running };
+}
+
+test("a session the CLI no longer has isn't resumed: the task sees it's gone before it calls, and starts afresh", async () => {
+  const sessions = join(world.dir, "sessions");
+  const args = join(world.dir, "args");
+  const { job, run } = await planTwice({ sessionLog: sessions, argsLog: args }, (job) => {
+    rmSync(join(job.agentDir, "home", ".claude", "projects"), { recursive: true, force: true });
+  });
+
+  assert.equal(run.code, 0, run.output);
+  const [first = "", again = ""] = readFileSync(sessions, "utf8").trim().split("\n");
+  assert.match(first, / -$/);
+  assert.match(again, / -$/, "the second plan starts afresh");
+  assert.doesNotMatch(readFileSync(args, "utf8"), /--resume/, "the CLI is never asked to resume it");
+  assert.doesNotMatch(run.output, /not found/);
+  assert.deepEqual(
+    (job.state as { done: { task: string }[] }).done.map((d) => d.task),
+    ["plan", "plan"],
+  );
+});
+
+test("a resumed task whose one iteration ends without the completion signal starts afresh, in the same step, with its own iterations", async () => {
+  const sessions = join(world.dir, "sessions");
+  const { job, run } = await planTwice({ sessionLog: sessions, incompleteOnResume: true });
+
+  assert.equal(run.code, 0, run.output);
+  const lines = readFileSync(sessions, "utf8").trim().split("\n");
+  const [session = ""] = (lines[0] ?? "").split(" ");
+  assert.equal(lines.length, 3, "plan, plan resumed, plan afresh");
+  assert.equal(lines[1], `${session} ${session}`);
+  assert.match(lines[2] ?? "", / -$/);
+  assert.match(run.output, /starts afresh/);
+  const state = job.state as { done: { task: string; result?: string }[] };
+  assert.deepEqual(
+    state.done.map((d) => d.task),
+    ["plan", "plan"],
+    "one step: the run's restart count is unchanged",
+  );
+  // The step replies once, though its agent ran twice.
+  assert.deepEqual(world.gh.replies(7), ["Planned.", "Planned."]);
+});
+
+test("each task's MCP config holds a bearer of its own: the next task's agent gets a fresh one", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  world.gh.addSubject(8, "pr", "agent/7");
+  const first = join(world.dir, "first-config");
+  const second = join(world.dir, "second-config");
+  const job = world.job({
+    number: 7,
+    task: "plan",
+    agentUser: true,
+    pollMs: 200,
+    listenMinutes: 0.2,
+    claude: {
+      tasks: {
+        // The MCP config, in the agent's folder beside its home.
+        plan: { read: { file: "~/../factory-mcp.json", out: first }, reply: "Planned." },
+        "comment-response": { read: { file: "~/../factory-mcp.json", out: second }, reply: "Answered." },
+      },
+    },
+  });
+
+  await job.begin();
+  const running = job.run();
+  await until(
+    () => ((job.state as { done?: unknown[] } | undefined)?.done ?? []).length === 1,
+    "the plan's end",
+  );
+  world.gh.comment(8, "ruben", "Why red?");
+  await until(() => world.gh.replies(8).length === 1, "the PR's answer");
+  const run = await running;
+
+  assert.equal(run.code, 0, run.output);
+  const bearerIn = (file: string) => {
+    const read = JSON.parse(readFileSync(file, "utf8")) as {
+      mcpServers: { factory: { url: string; headers: { Authorization: string } } };
+    };
+    return read.mcpServers.factory;
+  };
+  const [one, two] = [bearerIn(first), bearerIn(second)];
+  assert.equal(one.url, two.url, "the run's one server");
+  assert.match(one.headers.Authorization, /^Bearer \S{32,}$/);
+  assert.notEqual(one.headers.Authorization, two.headers.Authorization);
+});
 
 test("a failure gets no warm window: the job ends at once", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");

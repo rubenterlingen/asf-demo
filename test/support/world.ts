@@ -27,6 +27,8 @@ import { TASK_LABELS } from "../../lib/tasks.ts";
 import type { Scenario } from "./fake-claude.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
+/** The real git, which the fake one on a job's PATH runs. */
+const REAL_GIT = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
 export const REPO = "rubenterlingen/portfolio";
 
 /** The workflow a run starts its next try or another subject's run with, as Actions names it. */
@@ -259,12 +261,34 @@ export class World {
       `#!/bin/sh\nexec "${process.execPath}" "${ROOT}/test/support/fake-sudo.ts" "$@"\n`,
     );
     writeFileSync(join(this.bin, "setfacl"), `#!/bin/sh\necho "$*" >> "$FAKE_SUDO_DIR/setfacl"\n`);
-    for (const name of ["sudo", "setfacl"]) chmodSync(join(this.bin, name), 0o755);
+    // git, which logs each call before it runs the real one: the HOME and folder it ran with, and its
+    // arguments, one line each (gitCalls).
+    writeFileSync(
+      join(this.bin, "git"),
+      `#!/bin/sh\nprintf '%s\\t%s\\t%s\\n' "$HOME" "$(pwd)" "$*" >> "${this.gitLog}"\nexec "${REAL_GIT}" "$@"\n`,
+    );
+    for (const name of ["sudo", "setfacl", "git"]) chmodSync(join(this.bin, name), 0o755);
   }
 
   /** The factory's Actions artifacts, one folder per artifact: every job uploads its log here. */
   get artifacts(): string {
     return join(this.dir, "artifacts");
+  }
+
+  private get gitLog(): string {
+    return join(this.dir, "git-calls");
+  }
+
+  /** Each git the world's jobs ran from PATH: the HOME and folder it ran with, and its arguments. */
+  gitCalls(): { home: string; cwd: string; args: string }[] {
+    if (!existsSync(this.gitLog)) return [];
+    return readFileSync(this.gitLog, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => {
+        const [home = "", cwd = "", args = ""] = line.split("\t");
+        return { home, cwd, args };
+      });
   }
 
   get bin(): string {

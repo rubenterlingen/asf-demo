@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { workingBody } from "../lib/reply.ts";
 import { BOT_LOGIN } from "./support/fake-github.ts";
-import { World } from "./support/world.ts";
+import { REPO, World } from "./support/world.ts";
 
 let world: World;
 beforeEach(async () => {
@@ -176,6 +176,37 @@ test("a ticket's agent:working label alone doesn't hold its PR's run back, nor a
   const comment = world.gh.comment(8, "ruben", "Why fetchAll?");
 
   assert.equal(await first({ number: 8, comment_id: comment.id }), "comment-response #8");
+});
+
+test("a run at work on #42 isn't one on #4: the PR of ticket 4 goes on", async () => {
+  world.gh.addSubject(4, "ticket").labels.push("agent");
+  world.gh.addSubject(8, "pr", "agent/4").labels.push("agent");
+  world.gh.runAtWork("42");
+  const comment = world.gh.comment(8, "ruben", "Why fetchAll?");
+
+  assert.equal(await first({ number: 8, comment_id: comment.id }), "comment-response #8");
+});
+
+test("a ticket's run that waits its turn, queued or pending, counts as one at work: its PR's run steps aside", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  pr("agent");
+  const ticketRun = world.gh.runAtWork("7");
+  const comment = world.gh.comment(8, "ruben", "Why fetchAll?");
+
+  for (const status of ["queued", "pending"] as const) {
+    ticketRun.status = status;
+    assert.match(await first({ number: 8, comment_id: comment.id }), /ticket 7 has a run at work/, status);
+  }
+});
+
+test("a run named for another subject whose run job was routed to the ticket counts as the ticket's, by its job's name", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  pr("agent");
+  // A run started on #9's event, whose route put its run on ticket 7.
+  world.gh.runAtWork("9").jobName = `factory / factory · ${REPO}#7 · run`;
+  const comment = world.gh.comment(8, "ruben", "Why fetchAll?");
+
+  assert.match(await first({ number: 8, comment_id: comment.id }), /ticket 7 has a run at work/);
 });
 
 test("when Actions can't say whether the ticket has a run at work, the PR's run goes on", async () => {

@@ -1,7 +1,7 @@
 // After the install: the run's tasks, one after the other (lib/runner.ts), each through Sandcastle
 // in the target checkout.
 import { join } from "node:path";
-import { hostGitEnv } from "../lib/agent-user.ts";
+import { useAgentGit } from "../lib/agent-user.ts";
 import { connectTrackers } from "../lib/trackers.ts";
 import { runTasks } from "../lib/runner.ts";
 import {
@@ -50,9 +50,12 @@ const first = await connect();
 const agentUser = agentUserOf();
 // What a target's factory:setup gets, before the line below.
 const env = { ...process.env };
-// Sandcastle's own git calls in the agent's checkout, which run as the runner, only read it: none
-// of them runs a program the agent's config names, or fetches from a remote it names.
-if (agentUser) Object.assign(process.env, hostGitEnv(join(files.temp, "factory-host-gitconfig")));
+// No git runs as the runner in the agent's checkout: Sandcastle's own git there runs as the agent.
+if (agentUser)
+  await useAgentGit(agentUser, agentHome(), {
+    shim: join(files.temp, "factory-git-shim"),
+    globalConfig: join(files.agent, "factory-host-gitconfig"),
+  });
 const end = await runTasks({
   run,
   gh: first.gh,
