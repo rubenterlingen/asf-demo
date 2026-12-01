@@ -47,13 +47,16 @@ export class Listener {
     await this.take(tracker, subject, this.fresh(subject, view));
   }
 
-  /** Reads each of `subjects` the run hasn't read yet, before a task starts: what's there then isn't new. */
-  async prime(subjects: Watched[], trackers: Trackers): Promise<void> {
+  /**
+   * Reads each of `subjects` the run hasn't read yet, before a task starts: what's there then isn't
+   * new, except what changed after `after`, which the first poll hears.
+   */
+  async prime(subjects: Watched[], trackers: Trackers, after?: string): Promise<void> {
     for (const { ref } of subjects) {
       if (this.known.has(describeSubject(ref))) continue;
       const tracker = trackers.of(ref);
       try {
-        await this.take(tracker, ref, this.fresh(ref, await tracker.read(ref)));
+        await this.take(tracker, ref, this.fresh(ref, await tracker.read(ref), after));
       } catch (error) {
         console.error(`Reading ${describeSubject(ref)} failed:`, error);
       }
@@ -125,7 +128,7 @@ export class Listener {
    * edit of the body. An edited comment isn't new: the next task reads it. Nothing else of the
    * view counts as known yet; each new entry is known once `take` or `know` says so.
    */
-  private fresh(subject: SubjectRef, view: SubjectView): Fresh[] {
+  private fresh(subject: SubjectRef, view: SubjectView, after?: string): Fresh[] {
     const id = describeSubject(subject);
     this.since ??= view.readAt;
     const first = !this.known.has(id);
@@ -135,6 +138,8 @@ export class Listener {
     const sorted = items(view.snapshot).sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt));
     for (const item of sorted) {
       const before = known.get(item.key);
+      // On a first read, an entry changed after `after` stays unknown, for the first poll.
+      if (first && after !== undefined && Date.parse(item.updatedAt) > Date.parse(after)) continue;
       if (first || before === item.updatedAt || (before !== undefined && item.kind !== "body")) {
         known.set(item.key, item.updatedAt);
         continue;

@@ -134,6 +134,13 @@ export class World {
     git(clone, "push", "-q", "origin", "main");
   }
 
+  /** Makes origin refuse every push from now on, as a target repo that is down does. */
+  refusePushes(): void {
+    const hook = join(this.origin, "hooks", "pre-receive");
+    writeFileSync(hook, "#!/bin/sh\necho 'the remote is down' >&2\nexit 1\n");
+    chmodSync(hook, 0o755);
+  }
+
   /** The files on a branch of origin, or undefined when the branch doesn't exist. */
   filesOn(branch: string): string[] | undefined {
     try {
@@ -306,8 +313,13 @@ export class Job {
     return existsSync(file) ? readFileSync(file, "utf8") : "";
   }
 
+  /** The agent's folder (lib/env.ts stepFiles): its checkout, its home, the run log and each task's files. */
+  get agentDir(): string {
+    return join(this.runner, "temp", "factory-agent");
+  }
+
   get checkout(): string {
-    return join(this.runner, "temp", "target");
+    return join(this.agentDir, "target");
   }
 
   /** What the fake `sudo` and `setfacl` were asked, by file: `calls`, `setfacl`. */
@@ -418,6 +430,7 @@ export class Job {
       GITHUB_WORKSPACE: join(this.runner, "workspace"),
       GITHUB_API_URL: gh.url,
       GITHUB_SERVER_URL: `file://${join(this.world.dir, "git")}`,
+      FAKE_SERVER_URL: `file://${join(this.world.dir, "git")}`,
       GITHUB_REPOSITORY: FACTORY_REPO,
       GITHUB_WORKFLOW_REF: WORKFLOW_REF,
       GITHUB_EVENT_NAME: this.options.webhook?.name ?? "workflow_dispatch",

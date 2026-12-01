@@ -11,7 +11,14 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { AgentName, Effort, RunAs } from "./agent.ts";
 import { ask, runTask } from "./agent.ts";
-import { asAgentUser, shareWithAgentUser, stopAgentUser, type AgentUser } from "./agent-user.ts";
+import {
+  asAgent,
+  asAgentUser,
+  seenBy,
+  shareWithAgentUser,
+  stopAgentUser,
+  type AgentUser,
+} from "./agent-user.ts";
 import {
   beginTask,
   checklistOf,
@@ -68,10 +75,16 @@ import { FACTORY_TOKEN, TOOLS_TOKEN, toolSecrets, writeToolServer } from "./tool
 import { handOffs, readJournal, stagedPr } from "./tools/journal.ts";
 import { prNamingText, type Trackers } from "./trackers.ts";
 import { element, escapeText } from "./xml.ts";
-import { headOf, setAgentToken, setAsideStoppedWork, type Push } from "./workspace.ts";
+import { headOf, setAgentToken, setAsideStoppedWork, type Push, type SetAside } from "./workspace.ts";
 
-/** The files of a run on its runner: per task, a journal, a mark of a failed write and inputs. */
+/**
+ * The files of a run on its runner: the runner's own, in `temp` and its clone `repo`, and in the
+ * agent's folder `agent` what the agent works in and reads: per task, a journal, a mark of a failed
+ * write and inputs.
+ */
 export type RunFiles = {
+  repo: string;
+  agent: string;
   checkout: string;
   stateFile: string;
   logFile: string;
@@ -127,24 +140,32 @@ type Heard = {
   entry: ConversationEntry;
   verdict: Exclude<Verdict, "continue">;
   stopped?: Step;
-  wip?: string;
+  /** Where the stopped task's work went. */
+  aside?: SetAside;
 };
 
-/** What the run listens with across its tasks, and the redirect or stop it heard during the last. */
-type Ears = { listener: Listener; heard?: Heard };
+/**
+ * What the run listens with across its tasks, the redirect or stop it heard during the last, and
+ * when the last task read its subject: what came after that, no task has read.
+ */
+type Ears = { listener: Listener; heard?: Heard; readAt?: string };
 
 /** How long a stopped agent gets to exit before the run goes on without it. */
 const GRACE_MS = 2000;
 
-/** The folder of the tasks' journals and failure marks, which the agent's user shares. */
-const tasksDir = (files: RunFiles) => join(files.temp, "factory-tasks");
-
-/** A task's own files, by its place in the run. */
-const taskFiles = (files: RunFiles, index: number) => ({
-  journal: join(tasksDir(files), `factory-tools-journal-${String(index)}.jsonl`),
-  failed: join(tasksDir(files), `factory-tools-failed-${String(index)}`),
-  inputs: join(files.temp, `inputs-${String(index)}`),
-});
+/**
+ * A task's own files, by its place in the run, in the agent's folder: its journal and its failure
+ * mark in a folder the runner makes for the task and shares with the agent's user, and its inputs.
+ */
+const taskFiles = (files: RunFiles, index: number) => {
+  const dir = join(files.agent, `task-${String(index)}`);
+  return {
+    dir,
+    journal: join(dir, "factory-tools-journal.jsonl"),
+    failed: join(dir, "factory-tools-failed"),
+    inputs: join(files.agent, `inputs-${String(index)}`),
+  };
+};
 
 /** When the job's time is up, in ms: the run's tasks and its listening end there, so End gets the rest. */
 const jobEndsAt = (state: RunState) => state.startedAt + JOB_MINUTES * 60_000;
@@ -158,7 +179,6 @@ export async function runTasks(ctx: RunnerContext): Promise<RunState["end"]> {
   if (!state) return undefined;
   const save = () => writeState(ctx.stateFile, state);
   const ears: Ears = { listener: new Listener() };
-  mkdirSync(tasksDir(ctx.files), { recursive: true });
   await shareRunFiles(ctx);
   while (state.current || (await listenOn(ctx, state, ears))) {
     const step = state.current;
@@ -231,20 +251,23 @@ export async function runTasks(ctx: RunnerContext): Promise<RunState["end"]> {
 }
 
 /**
- * Shares the run's checkout, the agent's home, the tasks' folder and the run log with the agent's
- * own user, when it has one: the agent works in them, and its tool server writes to them.
+ * Shares the run's checkout, the agent's home and the run log with the agent's own user, when it
+ * has one: the agent works in them, and its tool server writes to the log.
  */
 async function shareRunFiles(ctx: RunnerContext): Promise<void> {
   if (!ctx.agentUser) return;
   const { files } = ctx;
   mkdirSync(dirname(files.logFile), { recursive: true });
   appendFileSync(files.logFile, "");
-  await shareWithAgentUser(ctx.agentUser, [files.checkout, ctx.home, tasksDir(files), files.logFile]);
+  await shareWithAgentUser(ctx.agentUser, [files.checkout, ctx.home, files.logFile]);
 }
 
 /** How a CLI runs as the agent's own user, if it has one. */
 const runAs = (ctx: RunnerContext): RunAs | undefined =>
   ctx.agentUser ? asAgentUser(ctx.agentUser, ctx.home) : undefined;
+
+/** How the runner runs a command as the agent: as its own user, if it has one. */
+const asTheAgent = (ctx: RunnerContext) => asAgent(ctx.agentUser, ctx.home);
 
 /**
  * Ends every process of the agent's own user, after its task: a stopped agent that didn't exit by
@@ -279,7 +302,8 @@ async function listenOn(ctx: RunnerContext, state: RunState, ears: Ears): Promis
     for (const error of await settleRun(fresh, ctx.run, state)) console.error(error);
     await writeState(ctx.stateFile, state);
     const subjects = await watched(fresh, state);
-    await ears.listener.prime(subjects, fresh.trackers);
+    // What came after the last task read its subject is new, on a PR the run opened as on its own.
+    await ears.listener.prime(subjects, fresh.trackers, ears.readAt);
     console.log(`Listening for new input until ${new Date(closesAt).toISOString()}.`);
     const on = await firstInput(fresh, ears.listener, subjects, closesAt - Date.now());
     if (!on) return false;
@@ -351,6 +375,8 @@ async function doTask(
 ): Promise<{ result: Result; outcome?: Outcome; why?: string }> {
   const { run, files } = ctx;
   const own = taskFiles(files, index);
+  // The agent's user can't write in the agent's folder itself: only in what the runner shares.
+  mkdirSync(own.dir, { recursive: true });
   await beginTask(ctx, run, state, step);
   const tracker = ctx.trackers.of(step.subject);
   const view = await tracker.read(step.subject);
@@ -389,7 +415,7 @@ async function doTask(
   // Each task's tokens are its own and fresh: a run outlasts an installation token's hour.
   const repo = repoPath(step.subject.repo);
   const gitToken = await ctx.mint(repo, { contents: "read" });
-  await setAgentToken(ctx.home, ctx.serverUrl, gitToken);
+  await setAgentToken(asTheAgent(ctx), ctx.home, ctx.serverUrl, gitToken);
   const toolsToken = await ctx.mint(repo, TOOLS_TOKEN);
   // A retro files its factory tickets in the factory's own repo: only its server gets a token there.
   const filesFactoryTickets = toolsOf(step.task).includes("file_retro_ticket");
@@ -429,17 +455,19 @@ async function doTask(
     ...(factoryToken ? { factoryToken } : {}),
     secrets: [gitToken],
     env: ctx.env,
+    seen: (path) => seenBy(ctx.agentUser, path),
   });
   if (ctx.agentUser) {
     const inputs = existsSync(own.inputs) ? [own.inputs] : [];
-    await shareWithAgentUser(ctx.agentUser, [files.mcpConfig, files.toolsScope, ...inputs]);
+    await shareWithAgentUser(ctx.agentUser, [own.dir, files.mcpConfig, files.toolsScope, ...inputs]);
   }
 
   await ears.listener.absorb(tracker, step.subject, view);
+  ears.readAt = view.readAt;
   const subjects = await watched(ctx, state);
   await ears.listener.prime(subjects, ctx.trackers);
   const interrupt = new AbortController();
-  const head = await headOf(files.checkout);
+  const head = await headOf(asTheAgent(ctx), files.checkout);
   const pollMs = ctx.pollMs ?? POLL_MS;
   const listening = pollMs
     ? ears.listener.watch({
@@ -458,19 +486,18 @@ async function doTask(
     await stopAgent(ctx);
   }
   const workspace: Omit<Push, "subject" | "branch"> = {
+    repo: files.repo,
     checkout: files.checkout,
+    as: asTheAgent(ctx),
+    head,
     serverUrl: ctx.serverUrl,
     token,
-    home: ctx.home,
     secrets: [token, ...ctx.secrets, ...toolSecrets(files.mcpConfig)],
   };
   // The job's own cancel wins: the run doesn't go on to another task under a cancelled job.
   if (result === "cancelled" && interrupt.signal.aborted && ears.heard && !ctx.signal.aborted) {
-    const wip = await setAsideStoppedWork(
-      { ...workspace, subject: step.subject, branch: state.branch },
-      head,
-    );
-    if (wip) ears.heard.wip = wip;
+    const aside = await setAsideStoppedWork({ ...workspace, subject: step.subject, branch: state.branch });
+    if (aside) ears.heard.aside = aside;
     await endTask(ctx, run, state, step);
     const stopped = state.checklist.steps[state.checklist.done - 1];
     if (stopped) Object.assign(stopped, { end: "stopped", note: stoppedNote(ears.heard) });
@@ -701,8 +728,14 @@ function interruption(ctx: RunnerContext, heard: Heard, last: Step): string {
   const by = `${heard.entry.author} wrote ${heard.entry.url}`;
   if (!heard.stopped) return `Nothing: ${stepName(last, ctx.run.subject)} had finished when ${by}.`;
   const name = stepName(heard.stopped, ctx.run.subject);
-  if (!heard.wip) return `${name}, which stopped before it finished, and pushed nothing, when ${by}.`;
-  return `${name}, which stopped before it finished when ${by}: its work so far is on the branch \`${heard.wip}\`.`;
+  if (!heard.aside) return `${name}, which stopped before it finished, and pushed nothing, when ${by}.`;
+  return `${name}, which stopped before it finished when ${by}: ${asideText(heard.aside)}`;
+}
+
+/** Where a stopped task's work went, as a sentence of a reply or a prompt. */
+function asideText(aside: SetAside): string {
+  if ("branch" in aside) return `its work so far is on the branch \`${aside.branch}\`.`;
+  return `I couldn't push the stopped work: ${aside.why}.`;
 }
 
 /** Ends the run for a person's stop: a reply where they asked, saying where the run got to. */
@@ -713,10 +746,13 @@ async function stopRun(ctx: RunnerContext, state: RunState, heard: Heard): Promi
   // wrote after it was never classified, and a run of its own reads it.
   const at = Math.min(Date.now() - READ_MARGIN_MS, Date.parse(heard.entry.createdAt));
   const tag = taskTag(run, task, new Date(at).toISOString(), null);
-  const wip =
-    heard.stopped && heard.wip
-      ? ` ${stepName(heard.stopped, run.subject)}'s work so far is on the branch \`${heard.wip}\`.`
-      : "";
+  const name = heard.stopped ? stepName(heard.stopped, run.subject) : "";
+  const aside = heard.aside;
+  const wip = !aside
+    ? ""
+    : "branch" in aside
+      ? ` ${name}'s work so far is on the branch \`${aside.branch}\`.`
+      : ` I couldn't push ${name}'s stopped work: ${aside.why}.`;
   const body = `I've stopped, as ${heard.entry.author} asked.${wip} Where the run got to:\n\n${checklistOf(run, state)}\n\n${tag}`;
   await ctx.trackers.of(heard.on.ref).comment(heard.on.ref, body);
 }

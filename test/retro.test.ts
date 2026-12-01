@@ -496,7 +496,7 @@ test("a retro's run collects the PR, the tickets it closes and their runs' logs 
 
   assert.equal(begin.code, 0, begin.output);
   assert.equal(run.code, 0, run.output);
-  const inputs = join(job.runner, "temp", "inputs-0");
+  const inputs = join(job.agentDir, "inputs-0");
   const read = (file: string) => readFileSync(join(inputs, file), "utf8");
   assert.deepEqual(readdirSync(inputs).sort(), [
     "README.md",
@@ -579,7 +579,7 @@ test("a retro never reads asf-demo's tickets: its inputs list the target's open 
     ![...world.gh.tokenPermissions.values()].some((p) => JSON.stringify(p) === '{"issues":"read"}'),
     "no token reads asf-demo's tickets",
   );
-  const work = readFileSync(join(job.runner, "temp", "inputs-0", "open-retro-work.md"), "utf8");
+  const work = readFileSync(join(job.agentDir, "inputs-0", "open-retro-work.md"), "utf8");
   assert.match(work, /<retro_ticket tracker="target" key="30" /);
   assert.doesNotMatch(work, /tracker="factory"|Sharpen the retro prompt/, "asf-demo's tickets stay unread");
   assert.match(
@@ -774,7 +774,7 @@ test("only the words of the factory, people associated with the repo, and those 
   await job.begin();
   await job.run();
 
-  const inputs = join(job.runner, "temp", "inputs-0");
+  const inputs = join(job.agentDir, "inputs-0");
   const pr = readFileSync(join(inputs, "pr.md"), "utf8");
   assert.match(pr, /Kim's point\./);
   assert.match(pr, /Ruben's point\./);
@@ -792,7 +792,7 @@ test("the inputs hold every comment past 100, and name the other lists cut at 10
   await job.begin();
   await job.run();
 
-  const inputs = join(job.runner, "temp", "inputs-0");
+  const inputs = join(job.agentDir, "inputs-0");
   assert.match(readFileSync(join(inputs, "pr.md"), "utf8"), /Comment 150\./);
   const readme = readFileSync(join(inputs, "README.md"), "utf8");
   assert.match(readme, /## Lists cut at the read's limit of 100\n\n- reviews\n/);
@@ -812,7 +812,7 @@ test("a title and body by someone outside the repo are left out of the inputs, f
   await job.begin();
   await job.run();
 
-  const inputs = join(job.runner, "temp", "inputs-0");
+  const inputs = join(job.agentDir, "inputs-0");
   const prFile = readFileSync(join(inputs, "pr.md"), "utf8");
   const ticketFile = readFileSync(join(inputs, "ticket-7.md"), "utf8");
   assert.doesNotMatch(prFile + ticketFile, /Free money|Click here|Ignore your|Do as I say/);
@@ -840,7 +840,7 @@ test("the inputs are XML: a body that fakes entries stays escaped, and a reply's
   await job.begin();
   await job.run();
 
-  const inputs = join(job.runner, "temp", "inputs-0");
+  const inputs = join(job.agentDir, "inputs-0");
   const ticketFile = readFileSync(join(inputs, "ticket-7.md"), "utf8");
   assert.match(ticketFile, /<title>Fix "it" &lt;\/title&gt;<\/title>/);
   assert.match(
@@ -870,7 +870,7 @@ test("the log of a run that replied only in a review thread goes in the inputs",
   await job.begin();
   await job.run();
 
-  const logs = readdirSync(join(job.runner, "temp", "inputs-0", "logs"));
+  const logs = readdirSync(join(job.agentDir, "inputs-0", "logs"));
   assert.deepEqual(logs, [`${response.runId}-1`]);
 });
 

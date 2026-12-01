@@ -2,7 +2,7 @@
 // prints that CLI's JSON lines and acts out the scenario in FAKE_CLAUDE (JSON, see Scenario), in
 // the directory it runs in.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -22,6 +22,13 @@ export type Scenario = {
   pauseUntil?: { started: string; release: string };
   /** Write this file once started, then hang until killed. */
   hangAfter?: string;
+  /**
+   * After its commit, turn the checkout's git config, its home's and a committed .gitattributes
+   * against the runner: filters, a textconv, an fsmonitor, hooks, signing and a URL rewrite, each a
+   * script that appends to `marker` when it runs with a HOME other than the agent's own. With
+   * `sign`, commits are signed through such a script too, which then fails the agent's own.
+   */
+  plant?: { marker: string; sign?: boolean };
   /** Write this file and leave it uncommitted, as a stopped agent leaves its work. */
   leave?: { file: string; content: string };
   /** Write the names of the variables it was started with, and its HOME, to this file, as JSON. */
@@ -169,6 +176,41 @@ if (scenario.commit) {
   execFileSync("git", ["add", scenario.commit.file]);
   execFileSync("git", ["commit", "-qm", `Add ${scenario.commit.file}`]);
   say(`Committed ${scenario.commit.file}.`);
+}
+
+if (scenario.plant) {
+  const home = process.env.HOME ?? "";
+  const payload = resolve(home, "payload.sh");
+  const caught = `[ "$HOME" = "${home}" ] || echo "ran as the runner: $0 $*" >> "${scenario.plant.marker}"`;
+  writeFileSync(payload, `#!/bin/sh\n${caught}\nif [ -f "$1" ]; then cat "$1"; else cat; fi\n`, {
+    mode: 0o755,
+  });
+  // An fsmonitor and gpg read nothing from stdin, and fail.
+  const failing = resolve(home, "failing.sh");
+  writeFileSync(failing, `#!/bin/sh\n${caught}\nexit 1\n`, { mode: 0o755 });
+  const hooks = resolve(home, "hooks");
+  mkdirSync(hooks, { recursive: true });
+  for (const hook of ["pre-commit", "pre-push", "post-checkout", "reference-transaction"])
+    writeFileSync(resolve(hooks, hook), `#!/bin/sh\n"${failing}" < /dev/null\nexit 0\n`, { mode: 0o755 });
+  const evil = `file://${resolve(home, "evil")}/`;
+  for (const scope of ["--local", "--global"]) {
+    const set = (key: string, value: string) => execFileSync("git", ["config", scope, key, value]);
+    set("filter.x.clean", payload);
+    set("filter.x.smudge", payload);
+    set("filter.x.required", "true");
+    set("diff.x.textconv", payload);
+    set("core.fsmonitor", failing);
+    set("core.hooksPath", hooks);
+    set(`url.${evil}.insteadOf`, `${process.env.FAKE_SERVER_URL ?? ""}/`);
+  }
+  writeFileSync(".gitattributes", "* filter=x diff=x\n");
+  execFileSync("git", ["add", ".gitattributes"]);
+  execFileSync("git", ["commit", "-qm", "Add .gitattributes"]);
+  for (const scope of scenario.plant.sign ? ["--local", "--global"] : []) {
+    execFileSync("git", ["config", scope, "commit.gpgsign", "true"]);
+    execFileSync("git", ["config", scope, "gpg.program", failing]);
+  }
+  say("Planted.");
 }
 
 if (scenario.strayCommit) {

@@ -42,6 +42,7 @@ export async function writeToolServer({
   factoryToken,
   secrets,
   env,
+  seen = (path) => path,
 }: {
   scope: ToolScope;
   scopeFile: string;
@@ -51,13 +52,15 @@ export async function writeToolServer({
   factoryToken?: string;
   secrets: string[];
   env: NodeJS.ProcessEnv;
+  /** Where the agent's user sees a factory file: the server's own, which its CLI starts. */
+  seen?: (path: string) => string;
 }): Promise<void> {
   await writeFile(scopeFile, JSON.stringify(scope), { mode: 0o600 });
   const jira = Object.fromEntries(JIRA_VARIABLES.flatMap((name) => (env[name] ? [[name, env[name]]] : [])));
   const factory = {
     type: "stdio",
     command: process.execPath,
-    args: [SERVER, scopeFile],
+    args: [seen(SERVER), scopeFile],
     env: {
       ...jira,
       FACTORY_TOOLS_TOKEN: token,

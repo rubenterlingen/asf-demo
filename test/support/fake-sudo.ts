@@ -45,6 +45,22 @@ if (command === "pkill") {
   process.exit(0);
 }
 
+if (command === "pgrep") {
+  const file = pids(rest[rest.indexOf("-u") + 1] ?? "");
+  const alive = (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : []).filter(
+    (pid) => {
+      try {
+        process.kill(Number(pid), 0);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  );
+  if (alive.length) console.log(alive.join("\n"));
+  process.exit(alive.length ? 0 : 1);
+}
+
 const env = Object.fromEntries(
   Object.entries(process.env).filter(
     ([name]) => keep.includes(name) || name.startsWith("FAKE_") || name === "NODE_V8_COVERAGE",

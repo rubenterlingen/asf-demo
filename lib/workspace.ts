@@ -1,13 +1,17 @@
-// Prepares the runner for the agent: the target checkout on the run's branch, the App's git
-// identity and the agent's credentials, and the skills and instructions in the home folder (never
-// in the checkout). After each task, the runner pushes the run's branch from that checkout.
-import { execFile } from "node:child_process";
-import { appendFile, cp, mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+// Prepares the runner for the agent: the runner's own clone of the target repo on the run's
+// branch, the agent's checkout copied from it, the App's git identity and the agent's credentials,
+// and the skills and instructions in the home folder (never in the checkout). After each task, the
+// runner takes the agent's work as files, never through git in the agent's checkout, whose config
+// the agent can write: the agent's own git writes the work out as a tar, and the runner commits
+// it in its own clone, scans it and pushes it from there, with no config but its own.
+import { execFile, spawn } from "node:child_process";
+import { appendFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { runAsAgent, type AsAgent, type Command } from "./agent-user.ts";
 import type { Kind, SubjectRef } from "./subject.ts";
 import { repoPath } from "./subject.ts";
-import { findSecret } from "./secrets.ts";
+import { findSecret, masked } from "./secrets.ts";
 import { afterCloseOf } from "./tasks.ts";
 
 const exec = promisify(execFile);
@@ -25,10 +29,15 @@ export type Workspace = {
   /** The agent's token, the git credential the agent works with: it only reads the repo. */
   agentToken: string;
   app: { login: string; id: number };
+  /** The runner's own clone, which the agent can't reach: the runner pushes from it. */
+  repo: string;
+  /** The agent's checkout, a copy of the runner's clone. */
   checkout: string;
   home: string;
   /** The asf-demo checkout: skills, docs and the CLAUDE.md template. */
   factoryRoot: string;
+  /** Where the agent sees `factoryRoot`: the same folder when it runs as the runner. */
+  factoryView: string;
 };
 
 /**
@@ -50,128 +59,261 @@ const credential = (serverUrl: string, token: string): [string, string] => [
   `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
 ];
 
+/** The runner's git's home folder, beside its clone: empty, as its config is the clone's alone. */
+const gitHome = (repo: string) => join(dirname(repo), "factory-git-home");
+
 /**
- * Git's environment variables for a command that uses `token` in place of the agent's: an empty
- * value first clears the credentials the global and the checkout's config give, so only this one
- * is sent.
+ * The environment of the runner's git, in its own clone: no global or system config, and a home of
+ * its own beside the clone, so only the clone's config counts, which only the runner writes. With
+ * the App's `token` as the clone's credential, which no config file holds.
  */
-function withToken(serverUrl: string, token: string): NodeJS.ProcessEnv {
+function runnerGitEnv(repo: string, serverUrl: string, token: string): NodeJS.ProcessEnv {
   const [key, value] = credential(serverUrl, token);
   return {
-    GIT_CONFIG_COUNT: "2",
+    HOME: gitHome(repo),
+    PATH: process.env.PATH,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_COUNT: "1",
     GIT_CONFIG_KEY_0: key,
-    GIT_CONFIG_VALUE_0: "",
-    GIT_CONFIG_KEY_1: key,
-    GIT_CONFIG_VALUE_1: value,
+    GIT_CONFIG_VALUE_0: value,
   };
 }
+
+/** Git in the runner's own clone `repo`: its output, trimmed. */
+const runnerGit =
+  (repo: string, serverUrl: string, token: string) =>
+  async (args: readonly string[], extra: NodeJS.ProcessEnv = {}): Promise<string> =>
+    (
+      await exec(
+        "git",
+        [
+          "--git-dir",
+          join(repo, ".git"),
+          "-c",
+          "core.hooksPath=/dev/null",
+          "-c",
+          "core.fsmonitor=false",
+          ...args,
+        ],
+        {
+          cwd: repo,
+          env: { ...runnerGitEnv(repo, serverUrl, token), ...extra },
+          maxBuffer: 256 * 1024 * 1024,
+        },
+      )
+    ).stdout.trim();
 
 const cloneUrl = (serverUrl: string, subject: SubjectRef) => `${serverUrl}/${repoPath(subject.repo)}.git`;
 
 /**
  * Gives the agent a fresh git credential, `token`, in place of the one it had: a run outlasts an
- * installation token's hour, so each task gets its own.
+ * installation token's hour, so each task gets its own. The agent's own git writes it, as the
+ * agent's config is the agent's.
  */
-export async function setAgentToken(home: string, serverUrl: string, token: string): Promise<void> {
-  const env = { ...process.env, HOME: home };
-  await exec("git", ["config", "--global", ...credential(serverUrl, token)], { cwd: home, env });
+export async function setAgentToken(
+  as: AsAgent,
+  home: string,
+  serverUrl: string,
+  token: string,
+): Promise<void> {
+  await runAsAgent(as, "git", ["config", "--global", ...credential(serverUrl, token)], home);
 }
 
 export async function prepare(workspace: Workspace): Promise<{ branch: string }> {
-  const env = { ...process.env, HOME: workspace.home };
-  // The clone and the branch's checkout use the full token: a task's own may not read the repo.
-  const full = { ...env, ...withToken(workspace.serverUrl, workspace.token) };
-  const git = (cwd: string, ...args: string[]) => exec("git", args, { cwd, env: full });
+  const { repo, checkout, home } = workspace;
+  const git = runnerGit(repo, workspace.serverUrl, workspace.token);
+  const env = { ...process.env, HOME: home };
   const setGlobal = (key: string, value: string) =>
-    exec("git", ["config", "--global", key, value], { cwd: workspace.home, env });
+    exec("git", ["config", "--global", key, value], { cwd: home, env });
+
+  // The runner's own clone. Blobless rather than shallow: the agent needs history, as implement's
+  // review against origin/main does.
+  const url = cloneUrl(workspace.serverUrl, workspace.subject);
+  await mkdir(dirname(repo), { recursive: true });
+  await mkdir(gitHome(repo), { recursive: true });
+  await exec("git", ["clone", "-q", "--filter=blob:none", url, repo], {
+    cwd: dirname(repo),
+    env: runnerGitEnv(repo, workspace.serverUrl, workspace.token),
+  });
+  const branch = branchFor(workspace);
+  const remote = await git(["ls-remote", "--heads", "origin", branch]);
+  await git(["--work-tree", repo, "checkout", "-q", ...(remote ? [branch] : ["-b", branch])]);
+  const { login, id } = workspace.app;
+  const name = login;
+  const email = `${String(id)}+${login}@users.noreply.github.com`;
+  await git(["config", "user.name", name]);
+  await git(["config", "user.email", email]);
+
+  // The agent's checkout: a copy of the clone, made before the agent ever ran.
+  await mkdir(dirname(checkout), { recursive: true });
+  await cp(repo, checkout, { recursive: true });
+  await appendFile(join(checkout, ".git/info/exclude"), ".sandcastle/\n");
 
   // Global config, so the agent's own commits and fetches use the same identity and its token.
-  await mkdir(workspace.home, { recursive: true });
-  const { login, id } = workspace.app;
-  await setGlobal("user.name", login);
-  await setGlobal("user.email", `${String(id)}+${login}@users.noreply.github.com`);
+  await mkdir(home, { recursive: true });
+  await setGlobal("user.name", name);
+  await setGlobal("user.email", email);
   await setGlobal(...credential(workspace.serverUrl, workspace.agentToken));
   // The checkout is the runner's: an agent of its own OS user (lib/agent-user.ts) works in it too.
-  await setGlobal("safe.directory", workspace.checkout);
-
-  const url = cloneUrl(workspace.serverUrl, workspace.subject);
-  // Blobless rather than shallow: the agent needs history, as implement's review against origin/main does.
-  await git(workspace.home, "clone", "-q", "--filter=blob:none", url, workspace.checkout);
-  await appendFile(join(workspace.checkout, ".git/info/exclude"), ".sandcastle/\n");
-
-  const branch = branchFor(workspace);
-  const remote = await git(workspace.checkout, "ls-remote", "--heads", "origin", branch);
-  await git(workspace.checkout, "checkout", "-q", ...(remote.stdout.trim() ? [branch] : ["-b", branch]));
+  await setGlobal("safe.directory", checkout);
 
   // The same skills and instructions where each agent looks: Claude Code, then Copilot CLI.
   const skills = join(workspace.factoryRoot, ".agents/skills");
   const instructions = (
     await readFile(join(workspace.factoryRoot, "runner/action/agent-skills.md"), "utf8")
-  ).replaceAll("{{FACTORY}}", workspace.factoryRoot);
+  ).replaceAll("{{FACTORY}}", workspace.factoryView);
   for (const [dir, file] of [
     [".claude", "CLAUDE.md"],
     [".copilot", "copilot-instructions.md"],
   ] as const) {
-    await mkdir(join(workspace.home, dir), { recursive: true });
-    await writeFile(join(workspace.home, dir, file), instructions);
+    await mkdir(join(home, dir), { recursive: true });
+    await writeFile(join(home, dir, file), instructions);
   }
   for (const dir of [".claude/skills", ".agents/skills"]) {
-    await cp(skills, join(workspace.home, dir), { recursive: true, dereference: true });
+    await cp(skills, join(home, dir), { recursive: true, dereference: true });
   }
 
   return { branch };
 }
 
 export type Push = {
+  /** The runner's own clone, which it pushes from. */
+  repo: string;
+  /** The agent's checkout, which only `as` reads. */
   checkout: string;
+  /** How the runner runs a command as the agent: the agent's git, in the agent's checkout. */
+  as: AsAgent;
+  /** The commit the agent's checkout was at when the task began. */
+  head: string;
   subject: SubjectRef;
   branch: string;
   /** Where the target repo is, as in GITHUB_SERVER_URL. */
   serverUrl: string;
   /** The App's full token: the agent's can't push. */
   token: string;
-  home: string;
   /** The run's secret values: a push whose commits hold one, or a token's shape, is refused. */
   secrets: readonly string[];
 };
 
+/** Runs `from` into `to`: `from`'s output is `to`'s input. Throws when either fails. */
+async function pipe(from: Command, to: Command & { cwd: string }): Promise<void> {
+  const run = (command: Command, cwd?: string) =>
+    spawn(command.file, command.args, { env: command.env, ...(cwd ? { cwd } : {}), stdio: "pipe" });
+  const source = run(from);
+  const sink = run(to, to.cwd);
+  source.stdout.pipe(sink.stdin);
+  const ended = (child: ReturnType<typeof run>, name: string) =>
+    new Promise<void>((done, fail) => {
+      let errors = "";
+      child.stderr.on("data", (chunk: Buffer) => (errors += chunk.toString()));
+      child.on("error", fail);
+      child.on("close", (code) => {
+        if (code === 0) done();
+        else fail(new Error(`${name} exited with ${String(code)}: ${errors.trim()}`));
+      });
+    });
+  await Promise.all([ended(source, from.args.join(" ")), ended(sink, to.file)]);
+}
+
 /**
- * Pushes the run's branch from the agent's checkout, when it has commits the target repo doesn't:
- * that branch only, to the target repo's URL, never forced. Returns whether it pushed. Git runs
- * with the home folder and PATH alone, without the checkout's hooks or file monitor, so the job's
- * other secrets stay out of reach of what the agent left in the checkout.
+ * Commits the agent's `ref` in the runner's clone, on top of `base`, as files: the agent's git
+ * writes the commit's files out as a tar, which the runner unpacks in a folder of its own, outside
+ * its clone, and adds, deletions and all, with no config but its own (a .gitattributes's filters
+ * are only names there). Its message is the agent's commits' since the task began. The new commit,
+ * or undefined when its files are `base`'s.
  */
-export async function pushBranch(push: Push): Promise<boolean> {
-  const env = { HOME: push.home, PATH: process.env.PATH, ...withToken(push.serverUrl, push.token) };
-  const git = async (...args: string[]) =>
-    (
-      await exec("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
-        cwd: push.checkout,
-        env,
-        maxBuffer: 256 * 1024 * 1024,
-      })
-    ).stdout.trim();
-  const ref = `refs/heads/${push.branch}`;
-  // New: on the run's branch, and on no branch of the target repo's as the checkout last fetched it.
-  const fresh = await git("rev-list", "--count", ref, "--not", "--remotes=origin");
-  if (fresh === "0") return false;
-  // What the push would publish: each new commit's message and the lines it adds, without the
-  // diff's own `+`, so a secret over several lines reads as it was written.
-  const added = (await git("log", "-p", "--format=%B", ref, "--not", "--remotes=origin"))
+async function commitAgentWork(push: Push, ref: string, base: string): Promise<string | undefined> {
+  const git = runnerGit(push.repo, push.serverUrl, push.token);
+  const scratch = await mkdtemp(`${push.repo}-work-`);
+  try {
+    const tree = join(scratch, "tree");
+    await mkdir(tree);
+    await pipe(push.as("git", ["-C", push.checkout, "archive", "--format=tar", ref]), {
+      file: "tar",
+      args: ["-x", "-f", "-", "--no-same-owner"],
+      env: process.env,
+      cwd: tree,
+    });
+    const index = { GIT_INDEX_FILE: join(scratch, "index") };
+    await git(["read-tree", base], index);
+    await git(["--work-tree", tree, "add", "-A", "-f"], index);
+    const files = await git(["write-tree"], index);
+    if (files === (await git(["rev-parse", `${base}^{tree}`]))) return undefined;
+    const said = await runAsAgent(
+      push.as,
+      "git",
+      ["log", "--reverse", "--format=%B", `${push.head}..${ref}`],
+      push.checkout,
+    );
+    const message = said.trim() || "The agent's work";
+    return await git(["commit-tree", files, "-p", base, "-m", message]);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
+/** What `from..to` in the runner's clone would publish, refused when it holds one of the run's secrets. */
+async function scan(push: Push, range: readonly string[], target: string): Promise<void> {
+  const git = runnerGit(push.repo, push.serverUrl, push.token);
+  // Each new commit's message and the lines it adds, without the diff's own `+`, so a secret over
+  // several lines reads as it was written.
+  const added = (await git(["log", "-p", "--no-textconv", "--no-ext-diff", "--format=%B", ...range]))
     .split("\n")
     .map((line) => line.replace(/^\+/, ""))
     .join("\n");
   const secret = findSecret(added, push.secrets);
-  if (secret) throw new Error(`The factory refused the push of ${push.branch}: its commits hold ${secret}.`);
-  await git("push", "--no-verify", "-q", cloneUrl(push.serverUrl, push.subject), `${ref}:${ref}`);
+  if (secret) throw new Error(`The factory refused the push of ${target}: its commits hold ${secret}.`);
+}
+
+/**
+ * Gives the agent's checkout `commit`, the run's branch as pushed: its branch and its view of the
+ * target's branch move to it, through a bundle the agent's git fetches, so the next task starts
+ * from what is pushed. The files are the same: the checkout's files don't change.
+ */
+async function giveAgent(push: Push, ref: string): Promise<void> {
+  const git = runnerGit(push.repo, push.serverUrl, push.token);
+  const bundle = join(dirname(push.checkout), "factory-push.bundle");
+  try {
+    // What the agent's checkout lacks: the commits on no branch of the target's as the clone knew them.
+    await git(["bundle", "create", "-q", bundle, ref, "--not", "--remotes=origin"]);
+    const agentGit = (...args: string[]) =>
+      runAsAgent(push.as, "git", ["-C", push.checkout, ...args], push.checkout);
+    await agentGit("fetch", "-q", bundle, `+${ref}:refs/remotes/origin/${push.branch}`);
+    await agentGit("update-ref", ref, `refs/remotes/origin/${push.branch}`);
+  } catch (error) {
+    console.error("Giving the agent's checkout the pushed branch failed:", error);
+  } finally {
+    await rm(bundle, { force: true });
+  }
+}
+
+/**
+ * Pushes the run's branch with the agent's work on it, when it has commits the target repo doesn't:
+ * the files of the agent's branch, committed in the runner's own clone; that branch only, to the
+ * target repo's URL, never forced. Returns whether it pushed.
+ */
+export async function pushBranch(push: Push): Promise<boolean> {
+  const git = runnerGit(push.repo, push.serverUrl, push.token);
+  const ref = `refs/heads/${push.branch}`;
+  const base = await git(["rev-parse", ref]);
+  const commit = await commitAgentWork(push, ref, base);
+  if (commit) await git(["update-ref", ref, commit]);
+  // New: on the run's branch, and on no branch of the target repo's as the clone last fetched it.
+  const fresh = await git(["rev-list", "--count", ref, "--not", "--remotes=origin"]);
+  if (fresh === "0") return false;
+  await scan(push, [ref, "--not", "--remotes=origin"], push.branch);
+  await git(["push", "--no-verify", "-q", cloneUrl(push.serverUrl, push.subject), `${ref}:${ref}`]);
+  await giveAgent(push, ref);
   // The next task of the run starts from what is pushed: its own push holds only its own commits.
-  await git("update-ref", `refs/remotes/origin/${push.branch}`, ref);
+  await git(["update-ref", `refs/remotes/origin/${push.branch}`, ref]);
   return true;
 }
 
-/** The commit the checkout is at. */
-export async function headOf(checkout: string): Promise<string> {
-  return (await exec("git", ["rev-parse", "HEAD"], { cwd: checkout })).stdout.trim();
+/** The commit the agent's checkout is at, as the agent's git reads it. */
+export async function headOf(as: AsAgent, checkout: string): Promise<string> {
+  return (await runAsAgent(as, "git", ["-C", checkout, "rev-parse", "HEAD"], checkout)).trim();
 }
 
 /**
@@ -181,50 +323,70 @@ export async function headOf(checkout: string): Promise<string> {
 export const wipBranch = (branch: string, key: string): string =>
   branch.startsWith("agent/") ? `${branch}-wip` : `agent/${key}-wip`;
 
+/** Where a stopped task's work went: its branch, or why it isn't on one. */
+export type SetAside = { branch: string } | { why: string };
+
+/** Why a command failed, in one short line without the run's secrets, for a reply. */
+function reasonOf(error: unknown, secrets: readonly string[]): string {
+  const { stderr, message } = error as { stderr?: unknown; message?: unknown };
+  const said = typeof stderr === "string" && stderr.trim() ? stderr : String(message ?? error);
+  const line = said.trim().split("\n").filter(Boolean).at(-1) ?? "it failed";
+  return masked(line.replace(/^(error|fatal): /, ""), secrets).slice(0, 200);
+}
+
 /**
  * Sets a stopped task's work aside (Q219): its commits, and a WIP commit of its uncommitted changes,
- * go to the run's `-wip` branch (wipBranch), replacing what an earlier stop left there; the checkout
- * goes back to `head`, where the task began, so no later push of the run carries them. Returns that
- * branch, or undefined when the task left no work, or its work couldn't be pushed: a push whose
- * commits hold a secret is refused, as the run's own is.
+ * which the agent's own git makes, go to the run's `-wip` branch (wipBranch) as one commit of their
+ * files on the run's branch, replacing what an earlier stop left there. A push that fails is tried
+ * once more; one that still fails, or that holds a secret, leaves the commit on that branch in the
+ * runner's own clone, and says why. The agent's checkout goes back to `push.head`, where the task
+ * began, through the agent's own git, so no later push of the run carries the work: when it can't,
+ * this throws. Undefined when the task left no work.
  */
-export async function setAsideStoppedWork(push: Push, head: string): Promise<string | undefined> {
-  const env = { HOME: push.home, PATH: process.env.PATH, ...withToken(push.serverUrl, push.token) };
-  const git = async (...args: string[]) =>
-    (
-      await exec("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
-        cwd: push.checkout,
-        env,
-        maxBuffer: 256 * 1024 * 1024,
-      })
-    ).stdout.trim();
+export async function setAsideStoppedWork(push: Push): Promise<SetAside | undefined> {
+  const git = runnerGit(push.repo, push.serverUrl, push.token);
+  const agentGit = (...args: string[]) =>
+    runAsAgent(push.as, "git", ["-C", push.checkout, ...args], push.checkout);
   const wip = wipBranch(push.branch, push.subject.key);
+  let outcome: SetAside | undefined;
   try {
-    await git("add", "-A");
-    if (await git("status", "--porcelain")) {
-      await git("commit", "-q", "--no-verify", "-m", "WIP: what the stopped task left uncommitted");
-    }
-    if ((await git("rev-list", "--count", `${head}..HEAD`)) === "0") return undefined;
-    const added = (await git("log", "-p", "--format=%B", `${head}..HEAD`))
-      .split("\n")
-      .map((line) => line.replace(/^\+/, ""))
-      .join("\n");
-    const secret = findSecret(added, push.secrets);
-    if (secret) throw new Error(`The factory refused the push of ${wip}: its commits hold ${secret}.`);
-    await git(
-      "push",
-      "--no-verify",
-      "-q",
-      "--force",
-      cloneUrl(push.serverUrl, push.subject),
-      `HEAD:refs/heads/${wip}`,
-    );
-    return wip;
+    outcome = await saveStoppedWork(push, git, agentGit, wip);
   } catch (error) {
     console.error("Setting the stopped task's work aside failed:", error);
-    return undefined;
-  } finally {
-    await git("reset", "-q", "--hard", head);
-    await git("clean", "-q", "-fd");
+    outcome = { why: reasonOf(error, push.secrets) };
+  }
+  await agentGit("reset", "-q", "--hard", push.head);
+  await agentGit("clean", "-q", "-fd");
+  return outcome;
+}
+
+async function saveStoppedWork(
+  push: Push,
+  git: ReturnType<typeof runnerGit>,
+  agentGit: (...args: string[]) => Promise<string>,
+  wip: string,
+): Promise<SetAside | undefined> {
+  await agentGit("add", "-A");
+  if ((await agentGit("status", "--porcelain")).trim()) {
+    await agentGit("commit", "-q", "--no-verify", "-m", "WIP: what the stopped task left uncommitted");
+  }
+  const base = await git(["rev-parse", `refs/heads/${push.branch}`]);
+  const commit = await commitAgentWork(push, "HEAD", base);
+  if (!commit) return undefined;
+  // Kept in the runner's clone first: a push that fails loses nothing the job still holds.
+  await git(["update-ref", `refs/heads/${wip}`, commit]);
+  try {
+    await scan(push, [`${base}..${commit}`], wip);
+  } catch (error) {
+    return { why: `${reasonOf(error, push.secrets)}; it stays on the runner until the job ends` };
+  }
+  const url = cloneUrl(push.serverUrl, push.subject);
+  const send = () => git(["push", "--no-verify", "-q", "--force", url, `${commit}:refs/heads/${wip}`]);
+  try {
+    await send().catch(send);
+    return { branch: wip };
+  } catch (error) {
+    console.error(`Pushing ${wip} failed:`, error);
+    return { why: `${reasonOf(error, push.secrets)}; it stays on the runner until the job ends` };
   }
 }

@@ -407,7 +407,7 @@ test("a retro reads the Jira ticket its PR names, and files its target tickets i
   });
   assert.equal((await job.begin()).code, 0);
   await job.run();
-  assert.match(readFileSync(`${job.runner}/temp/inputs-0/ticket-POR-1.md`, "utf8"), /label="needs-human"/);
+  assert.match(readFileSync(`${job.agentDir}/inputs-0/ticket-POR-1.md`, "utf8"), /label="needs-human"/);
   assert.equal((await job.end()).code, 0);
 
   const filed = [...world.gh.subjects.values()].find((s) => s.kind === "ticket");

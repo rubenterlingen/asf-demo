@@ -1520,7 +1520,7 @@ test("the agent writes through the run's factory tools, on Claude Code and on Co
       "reply",
       "with the run's tag",
     );
-    const config = JSON.parse(readFileSync(join(job.runner, "temp/factory-mcp.json"), "utf8")) as {
+    const config = JSON.parse(readFileSync(join(job.agentDir, "factory-mcp.json"), "utf8")) as {
       mcpServers: { factory: { env: Record<string, string> } };
     };
     assert.deepEqual(Object.keys(config.mcpServers), ["factory"], "the server is named factory");
@@ -1534,11 +1534,11 @@ test("the agent writes through the run's factory tools, on Claude Code and on Co
     if (agent === "copilot") {
       assert.match(
         flags,
-        new RegExp(`--additional-mcp-config @${literal(join(job.runner, "temp/factory-mcp.json"))}`),
+        new RegExp(`--additional-mcp-config @${literal(join(job.agentDir, "factory-mcp.json"))}`),
       );
       assert.match(flags, /--disable-builtin-mcps/, "Copilot's own GitHub server, with its login, stays off");
     } else {
-      assert.match(flags, new RegExp(`--mcp-config ${literal(join(job.runner, "temp/factory-mcp.json"))}`));
+      assert.match(flags, new RegExp(`--mcp-config ${literal(join(job.agentDir, "factory-mcp.json"))}`));
     }
     assert.doesNotMatch(flags, /--strict-mcp-config/, "the target repo's own servers still load");
   }

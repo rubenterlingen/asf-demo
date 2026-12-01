@@ -47,7 +47,7 @@ What one short agent call makes of a person's entry that came in while a task wo
 _Avoid_: interrupt, triage
 
 **WIP branch**:
-`agent/<key>-wip`, where a stopped task's work goes: its commits and a WIP commit of what it left uncommitted, never on the run's own branch. The stop's reply, or the next task's prompt, names it; a later task can carry on from it.
+`agent/<key>-wip`, where a stopped task's work goes: its files, committed and not, as one commit on the run's own branch, never on that branch. The stop's reply, or the next task's prompt, names it; a later task can carry on from it. When the push fails, the work stays in the runner's clone until the job ends, and the reply says it couldn't push it, and why.
 _Avoid_: stash, scratch branch
 
 **Warm window**:
@@ -55,7 +55,11 @@ The minutes a run keeps listening after a normal end or a limit's `needs-human` 
 _Avoid_: grace period, idle time
 
 **Agent user**:
-The OS user a run's agent runs as on a runner, `factory-agent`: no sudo, and none of the runner's tokens. The runner shares the checkout and the agent's files with it, and after each task ends every process it has.
+The OS user a run's agent runs as on a runner, `factory-agent`: no sudo, and none of the runner's tokens. It works in the agent's folder, outside the runner's home and RUNNER_TEMP, which only the runner can read; the runner shares the checkout and the agent's files there with it, and after each task ends every process it has.
+_Avoid_: running git in the agent's checkout as the runner.
+
+**Runner's clone**:
+The runner's own clone of the target repo, in RUNNER_TEMP, which the agent can't reach, with no git config but its own. The agent's checkout is a copy of it; after a task the runner takes the agent's work as files, commits them there, scans them and pushes them from there.
 _Avoid_: sandbox (that is the stronger isolation the factory doesn't use)
 
 **Subject**:

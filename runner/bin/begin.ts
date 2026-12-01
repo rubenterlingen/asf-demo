@@ -3,6 +3,7 @@
 import { beginRun } from "../../lib/base.ts";
 import {
   agentHome,
+  agentUser,
   connectFromEnv,
   FACTORY_ROOT,
   jobStarted,
@@ -16,9 +17,11 @@ import {
 import { connectTrackers } from "../../lib/trackers.ts";
 import { describeSubject, repoPath } from "../../lib/subject.ts";
 import { prepare } from "../../lib/workspace.ts";
+import { seenBy } from "../../lib/agent-user.ts";
 
 const run = readRun();
-const { checkout, stateFile } = stepFiles();
+const { checkout, repo, stateFile } = stepFiles();
+const user = agentUser();
 // Begin and End work with the App's full token. The agent's git credential only reads the repo;
 // everything else it does goes through each task's factory tool server.
 const { gh, token, login } = await connectFromEnv(run);
@@ -43,9 +46,11 @@ if (!event) {
         token,
         agentToken,
         app: { login, id: await gh.userId(login) },
+        repo,
         checkout,
         home: agentHome(),
         factoryRoot: FACTORY_ROOT,
+        factoryView: seenBy(user, FACTORY_ROOT),
       });
       console.log(`${describeSubject(run.subject)}, branch ${branch}.`);
       return branch;

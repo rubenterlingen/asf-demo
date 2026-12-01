@@ -126,11 +126,20 @@ export function pollMs(variable: string): number | undefined {
 export const listenMinutes = (): number => Number(set("FACTORY_LISTEN_MINUTES") ?? 10);
 
 /**
- * The agent's home folder: one of its own in RUNNER_TEMP when it runs as its own OS user
+ * The agent's folder (FACTORY_AGENT_DIR): its checkout, its home and the files it shares with the
+ * runner, outside the runner's home and RUNNER_TEMP, which the agent's user can't read
+ * (runner/bin/agent-user.sh). In RUNNER_TEMP when unset, as in a local run or a test.
+ */
+const agentDir = (): string => set("FACTORY_AGENT_DIR") ?? join(required("RUNNER_TEMP"), "factory-agent");
+
+/** The agent's own user, if it has one (FACTORY_AGENT_USER), and its view of the factory's files. */
+export const agentUser = () => agentUserFrom(process.env, FACTORY_ROOT);
+
+/**
+ * The agent's home folder: one of its own in the agent's folder when it runs as its own OS user
  * (FACTORY_AGENT_USER), the runner's otherwise.
  */
-export const agentHome = (): string =>
-  agentUserFrom(process.env) ? join(required("RUNNER_TEMP"), "factory-agent-home") : homedir();
+export const agentHome = (): string => (agentUser() ? join(agentDir(), "home") : homedir());
 
 const isEffort = (level: string): level is Effort => ["low", "medium", "high"].includes(level);
 
@@ -150,18 +159,27 @@ export function readAgent(): { agent: AgentName; model: string; effort: Effort }
   throw new Error(`FACTORY_AGENT must be claude or copilot, not '${agent}'.`);
 }
 
-/** Files that pass state between the steps of one job, and each task's own, in `temp`. */
+/**
+ * Files that pass state between the steps of one job, and each task's own. The runner's own in
+ * `temp`, RUNNER_TEMP: the run's state and its private repo, from which it pushes. What the agent
+ * works in or reads in the agent's folder (agentDir): its checkout, the run log, the MCP config,
+ * and each task's folders.
+ */
 export function stepFiles() {
   const temp = required("RUNNER_TEMP");
+  const agent = agentDir();
   return {
     temp,
-    checkout: join(temp, "target"),
     stateFile: join(temp, "factory-state.json"),
-    logFile: join(required("GITHUB_WORKSPACE"), ".sandcastle/logs/run.log"),
+    /** The runner's own clone of the target repo, which the agent can't reach (lib/workspace.ts). */
+    repo: join(temp, "factory-repo"),
+    agent,
+    checkout: join(agent, "target"),
+    logFile: join(agent, "run.log"),
     /** The agent's MCP config, with the task's factory tool server (lib/tools/config.ts). */
-    mcpConfig: join(temp, "factory-mcp.json"),
+    mcpConfig: join(agent, "factory-mcp.json"),
     /** What the tool server knows of the task and the run. */
-    toolsScope: join(temp, "factory-tools.json"),
+    toolsScope: join(agent, "factory-tools.json"),
   };
 }
 
