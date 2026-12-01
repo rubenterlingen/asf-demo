@@ -1,28 +1,18 @@
-name: Factory cleanup
+name: Factory end
 description: >
   Runs runner/bin/end.ts as a post step: at the end of the job, also after a failure or a cancellation,
   where an `if: always()` step inside a composite action doesn't reliably run.
 
 inputs:
-  task:
-    required: true
   repo:
     required: true
   number:
-    required: true
-  interruptible:
     required: true
   try:
     default: "1"
   app_client_id:
     required: true
   app_private_key:
-    required: true
-  actions_token:
-    required: true
-  redis_url:
-    required: true
-  redis_token:
     required: true
   jira_email:
     default: ""

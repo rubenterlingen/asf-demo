@@ -61,10 +61,6 @@ function items(now: Snapshot): Item[] {
   return list;
 }
 
-/** When each piece of input in `seen` was last changed, by key. */
-const stamps = (seen: Snapshot): Map<string, string> =>
-  new Map(items(seen).map((item) => [item.key, item.updatedAt]));
-
 /** The input changed at or after `handled` (in ms; none means all of it). */
 function unhandled(handled: number | undefined, now: Snapshot): Item[] {
   return items(now).filter((item) => handled === undefined || Date.parse(item.updatedAt) >= handled);
@@ -79,28 +75,6 @@ export function changesSince(handled: number | undefined, now: Snapshot): Change
     where: item.url,
     ...(item.decision ? { decision: item.decision } : {}),
   }));
-}
-
-/**
- * The review thread that holds all the input no reply has handled yet, by its first comment's ID;
- * undefined when there is none, or when the input is in more than one place.
- */
-export function unhandledThread(handled: number | undefined, now: Snapshot): number | undefined {
-  const threads = new Set(unhandled(handled, now).map((item) => item.thread));
-  const [thread] = threads;
-  return threads.size === 1 ? thread : undefined;
-}
-
-/** When a human last gave input that is still there, in ms; undefined when there is none. */
-export function lastInputAt(now: Snapshot): number | undefined {
-  const times = items(now).map((item) => Date.parse(item.updatedAt));
-  return times.length ? Math.max(...times) : undefined;
-}
-
-/** Whether `now` has human input that is new or edited since `seen`. A deletion isn't input. */
-export function hasNewInput(seen: Snapshot, now: Snapshot): boolean {
-  const before = stamps(seen);
-  return items(now).some((item) => before.get(item.key) !== item.updatedAt);
 }
 
 /** The changes as a Markdown list, for a task's prompt. */

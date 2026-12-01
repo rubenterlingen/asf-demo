@@ -1,6 +1,6 @@
-// A world to run factory jobs in: a fake GitHub, a fake Jira, a fake Redis for the subjects' locks, a target repo
-// as a bare git repo on disk, a fake Claude on PATH, and a fresh runner per job. A job runs the
-// same three commands the action runs.
+// A world to run factory jobs in: a fake GitHub, a fake Jira, a target repo as a bare git repo on
+// disk, a fake agent on PATH, and a fresh runner per job. A job runs the same three commands the
+// action runs.
 import { execFileSync, spawn } from "node:child_process";
 import {
   chmodSync,
@@ -16,22 +16,24 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { APP_KEYS, FACTORY_REPO, CLIENT_ID, ACTIONS_TOKEN, FakeGitHub } from "./fake-github.ts";
 import { FakeJira, JIRA_EMAIL, JIRA_SECRET, JIRA_TOKEN } from "./fake-jira.ts";
-import { FakeRedis, REDIS_TOKEN } from "./fake-redis.ts";
 import type { AgentName } from "../../lib/agent.ts";
 import { parseEvent } from "../../lib/event.ts";
 import { connectAsApp } from "../../lib/github.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
 import type { ReceiverConfig } from "../../lib/receiver.ts";
-import { routeEvent } from "../../lib/router.ts";
-import { parseRepo } from "../../lib/subject.ts";
+import { route, type Routed } from "../../lib/router.ts";
+import { TASK_LABELS } from "../../lib/tasks.ts";
 import type { Scenario } from "./fake-claude.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 export const REPO = "rubenterlingen/portfolio";
 
+/** The workflow a run starts its next try or another subject's run with, as Actions names it. */
+export const WORKFLOW_REF = `${FACTORY_REPO}/.github/workflows/factory-events.yml@refs/heads/main`;
+
 export type Exit = { code: number | null; output: string };
 
-/** The event the router receives, as JSON. */
+/** The event a run starts on, as JSON (lib/event.ts). */
 export type Payload = {
   repo: string;
   /** A GitHub number, or a Jira key. */
@@ -42,20 +44,25 @@ export type Payload = {
   actor: string;
   label: string | null;
   comment_id: number | null;
-  review_id: number | null;
-  /** A retry's task and try. */
-  task?: string;
-  try?: number;
 };
 
 export type JobOptions = {
   /** A GitHub number, or a Jira key. */
   number: number | string;
-  task?: string;
-  interruptible?: boolean;
-  claude?: Scenario;
-  promptArgs?: Record<string, string>;
-  maxIterations?: number;
+  /**
+   * The event the run starts on; by default none, as for a run the factory started itself, which
+   * resumes where the subject says. With `task`, a person's label for it.
+   */
+  event?: Partial<Payload>;
+  /**
+   * Starts the run at this task, by its label, as a person adds it, unless `event` is given:
+   * implement by default; null for none, as a run the factory started resumes.
+   */
+  task?: string | null;
+  /** What the fake agent does: in every task, or per task as `{ tasks: { <task>: scenario } }`. */
+  claude?: Scenario | { tasks: Record<string, Scenario> };
+  /** The GitHub webhook event the run starts on, as a team repo's workflow passes it on. */
+  webhook?: { name: string; payload: object };
   /** The run's GITHUB_RUN_ID; by default one of its own. */
   runId?: string;
   /** The run's GITHUB_RUN_ATTEMPT: 1, or more for a re-run of `runId`. */
@@ -64,39 +71,19 @@ export type JobOptions = {
   agent?: AgentName;
   /** The agent's effort, as `vars.FACTORY_EFFORT` sets it: unset by default, which a workflow passes as empty. */
   effort?: string;
-  /** Run as `.github/workflows/<workflow>.yml` does: its task, prompt, iterations and interruptible. */
-  workflow?: string;
-  /** Run from a checkout of asf-demo without node_modules, as the action's Begin and cleanup can. */
+  /** Run from a checkout of asf-demo without node_modules, as the action's Begin and end can. */
   uninstalled?: boolean;
-  /** Which try of its task the run is, as a retry's workflow input says (default 1). */
+  /** Which try of the run this is, as a retry's dispatch says (default 1). */
   try?: number;
-  /** The working comment the router handed the run, as its workflow input says (an ID, after `r` for a review comment); none by default. */
-  workingComment?: number | string;
-  /** The agent's own time limit, in minutes: a fraction for a test. */
+  /** Every task's own time limit, in minutes: a fraction for a test. */
   agentMinutes?: number;
-  /** When the job started, in ms, as its first step records it; by default when run.ts starts. */
+  /** When the job started, in ms, as its first step records it; by default when Begin starts. */
   jobStartedAt?: number;
 };
-
-/** What a task workflow passes to the run action. */
-function readWorkflow(name: string): Partial<JobOptions> & { promptFile: string } {
-  const yaml = readFileSync(join(ROOT, ".github/workflows", `${name}.yml`), "utf8");
-  const value = (key: string) => new RegExp(`^ +${key}: (.+)$`, "m").exec(yaml)?.[1];
-  const promptFile = value("prompt-file");
-  if (!promptFile) throw new Error(`${name}.yml runs no task`);
-  const iterations = value("max-iterations");
-  return {
-    task: value("task") ?? name,
-    interruptible: value("interruptible") === "true",
-    ...(iterations ? { maxIterations: Number(iterations) } : {}),
-    promptFile: join(ROOT, promptFile),
-  };
-}
 
 export class World {
   readonly gh = new FakeGitHub(REPO);
   readonly jira = new FakeJira();
-  readonly redis = new FakeRedis();
   readonly dir = mkdtempSync(join(tmpdir(), "factory-test-"));
   readonly origin = join(this.dir, "git", `${REPO}.git`);
   private runs = 0;
@@ -106,7 +93,6 @@ export class World {
     const world = new World();
     await world.gh.start();
     await world.jira.start();
-    await world.redis.start();
     world.gh.artifactDir = world.artifacts;
     world.seedOrigin();
     world.installFakeClaude();
@@ -116,7 +102,6 @@ export class World {
   async dispose(): Promise<void> {
     await this.gh.stop();
     await this.jira.stop();
-    await this.redis.stop();
     rmSync(this.dir, { recursive: true, force: true });
   }
 
@@ -155,27 +140,33 @@ export class World {
     return { JIRA_API_URL: this.jira.url, JIRA_EMAIL, JIRA_API_TOKEN: JIRA_TOKEN };
   }
 
-  /** The webhook receiver's config, against the fakes, with webhook secret `secret`. */
-  receiverConfig(secret: string): ReceiverConfig {
+  /** The App's credentials and Jira's, against the fakes, as an entry point reads them. */
+  get appEnv(): Record<string, string> {
     return {
-      secret,
+      FACTORY_APP_CLIENT_ID: CLIENT_ID,
+      FACTORY_APP_PRIVATE_KEY: APP_KEYS.privateKey,
+      JIRA_API_URL: this.jira.url,
+      JIRA_EMAIL,
+      JIRA_API_TOKEN: JIRA_TOKEN,
+    };
+  }
+
+  /** The webhook receiver's config, against the fakes. */
+  receiverConfig(): ReceiverConfig {
+    return {
       clientId: CLIENT_ID,
       privateKey: APP_KEYS.privateKey,
       factoryRepo: FACTORY_REPO,
       ref: "main",
       apiUrl: this.gh.url,
-      redis: { url: this.redis.url, token: REDIS_TOKEN },
       jiraSecret: JIRA_SECRET,
       env: this.env,
     };
   }
 
-  /**
-   * Routes one event in process under its subject's lock, as the receiver and a run's end do.
-   * `payload` overrides the defaults. The exit is 1 when routing threw.
-   */
-  async route(payload: Partial<Payload> & { number: number }): Promise<Exit> {
-    const event: Payload = {
+  /** An event as JSON, with ruben's comment on the subject `payload` names by default. */
+  payload(payload: Partial<Payload> & { number: number | string }): Payload {
+    return {
       repo: REPO,
       kind:
         typeof payload.number === "number"
@@ -186,23 +177,25 @@ export class World {
       actor: "ruben",
       label: null,
       comment_id: null,
-      review_id: null,
       ...payload,
     };
+  }
+
+  /**
+   * The routing step on one event, in process, as a run's begins with: its line and the step it
+   * picked. The exit is 1 when routing threw.
+   */
+  async route(payload: Partial<Payload> & { number: number | string }): Promise<Exit & { routed?: Routed }> {
     const credentials = { apiUrl: this.gh.url, clientId: CLIENT_ID, privateKey: APP_KEYS.privateKey };
     try {
-      const parsed = parseEvent(JSON.stringify(event));
+      const parsed = parseEvent(JSON.stringify(this.payload(payload)));
       const target = await connectAsApp({ ...credentials, repo: parsed.subject.repo });
-      const factory = await connectAsApp({ ...credentials, repo: parseRepo(FACTORY_REPO) });
-      const router = {
-        target: target.gh,
+      const routed = await route(parsed, {
+        gh: target.gh,
         trackers: connectTrackers(target.gh, this.env),
-        factory: { gh: factory.gh, repo: FACTORY_REPO },
-        ref: "main",
         appLogin: target.login,
-      };
-      const config = this.receiverConfig("");
-      return { code: 0, output: `${(await routeEvent(parsed, router, config.redis, [])).line}\n` };
+      });
+      return { code: 0, output: `${routed.line}\n`, routed };
     } catch (error) {
       return { code: 1, output: `${String(error)}\n` };
     }
@@ -269,13 +262,9 @@ export class Job {
   private readonly world: World;
   private readonly options: JobOptions;
 
-  private readonly promptFile: string;
-
   constructor(world: World, options: JobOptions, run: number) {
     this.world = world;
-    const workflow = options.workflow ? readWorkflow(options.workflow) : undefined;
-    this.options = { ...workflow, ...options };
-    this.promptFile = workflow?.promptFile ?? join(ROOT, "test/support/prompt.md");
+    this.options = options;
     this.runId = options.runId ?? String(9000 + run);
     // A fresh runner per attempt, as on Actions.
     this.runner = join(world.dir, `runner-${this.runId}-${String(options.attempt ?? 1)}`);
@@ -284,6 +273,11 @@ export class Job {
 
   get artifacts(): string {
     return this.world.artifacts;
+  }
+
+  /** Which try of the run this job is. */
+  get tryNumber(): number {
+    return this.options.try ?? 1;
   }
 
   get home(): string {
@@ -300,29 +294,28 @@ export class Job {
     return join(this.runner, "temp", "target");
   }
 
-  /** Runs begin, run and end, as the action does on a job that isn't cancelled, then completes its run. */
+  /** The run's state on the runner, as Begin wrote it and the runner keeps it. */
+  get state(): Record<string, unknown> | undefined {
+    const file = join(this.runner, "temp", "factory-state.json");
+    return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>) : undefined;
+  }
+
+  /** Runs begin, run and end, as the action does on a job that isn't cancelled. */
   async all(): Promise<{ begin: Exit; run: Exit; end: Exit }> {
     const begin = await this.begin();
     const run = begin.code === 0 ? await this.run() : { code: null, output: "skipped" };
     const end = await this.end();
-    const actions = this.world.gh.workflowRuns.find((r) => String(r.id) === this.runId);
-    if (actions) actions.status = "completed";
     return { begin, run, end };
   }
 
-  /**
-   * Begins the job, in progress on Actions under its own run, unless the router started that run.
-   * A re-run puts the run's new attempt in progress.
-   */
+  /** Begins the job; with `task` and no event, a person's label for the task starts it. */
   begin(): Promise<Exit> {
-    const { gh } = this.world;
-    const attempt = this.options.attempt ?? 1;
-    const run = gh.workflowRuns.find((r) => String(r.id) === this.runId);
-    if (!run) {
-      gh.addRun(Number(this.runId), this.options.task ?? "implement", this.options.number, { attempt });
-    } else if (run.attempt < attempt) {
-      run.attempt = attempt;
-      run.status = "in_progress";
+    const { task = "implement", event, webhook, number } = this.options;
+    if (task && !event && !webhook && typeof number === "number") {
+      const subject = this.world.gh.subjects.get(number);
+      const label = task === "retro" ? "agent:retro" : `agent:${task}`;
+      // The task's label alone shows where the run starts: another one left on would compete.
+      if (subject) subject.labels = [...subject.labels.filter((l) => !TASK_LABELS.includes(l)), label];
     }
     return this.node("runner/bin/begin.ts");
   }
@@ -331,12 +324,12 @@ export class Job {
     return this.node("runner/run.ts");
   }
 
-  /** Starts run.ts, waits for the fake Claude to start, and stops it the way a cancelled job does. */
+  /** Starts run.ts, waits for the fake agent to start, and stops it the way a cancelled job does. */
   cancelRun(): Promise<Exit> {
     return this.hangingRun((child) => child.kill("SIGINT"));
   }
 
-  /** Starts run.ts with an agent that hangs, until the run's own time limit (`agentMinutes`) stops it. */
+  /** Starts run.ts with an agent that hangs, until the task's own time limit (`agentMinutes`) stops it. */
   timeoutRun(): Promise<Exit> {
     return this.hangingRun();
   }
@@ -391,6 +384,7 @@ export class Job {
         .filter(Boolean)
         .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
     );
+    const { event, number } = this.options;
     return {
       ...exported,
       ...this.world.env,
@@ -402,29 +396,23 @@ export class Job {
       GITHUB_WORKSPACE: join(this.runner, "workspace"),
       GITHUB_API_URL: gh.url,
       GITHUB_SERVER_URL: `file://${join(this.world.dir, "git")}`,
-      GITHUB_REPOSITORY: "rubenterlingen/asf-demo",
+      GITHUB_REPOSITORY: FACTORY_REPO,
+      GITHUB_WORKFLOW_REF: WORKFLOW_REF,
+      GITHUB_EVENT_NAME: this.options.webhook?.name ?? "workflow_dispatch",
+      GITHUB_EVENT_PATH: this.webhookFile(),
       GITHUB_RUN_ID: this.runId,
       GITHUB_RUN_ATTEMPT: String(this.options.attempt ?? 1),
       GITHUB_REF: "refs/heads/main",
-      FACTORY_TASK: this.options.task ?? "implement",
-      FACTORY_REPO: REPO,
-      FACTORY_NUMBER: String(this.options.number),
-      FACTORY_INTERRUPTIBLE: String(this.options.interruptible ?? false),
+      FACTORY_REPO: this.options.webhook ? "" : REPO,
+      FACTORY_NUMBER: this.options.webhook ? "" : String(number),
+      FACTORY_TRY: this.options.try === undefined ? "" : String(this.options.try),
+      FACTORY_EVENT: event ? JSON.stringify(this.world.payload({ number, ...event })) : "",
       FACTORY_APP_CLIENT_ID: CLIENT_ID,
       FACTORY_APP_PRIVATE_KEY: APP_KEYS.privateKey,
       FACTORY_MODEL: "claude-opus-5-5",
-      FACTORY_MAX_ITERATIONS: String(this.options.maxIterations ?? 3),
-      FACTORY_TRY: this.options.try === undefined ? "" : String(this.options.try),
-      FACTORY_WORKING_COMMENT:
-        this.options.workingComment === undefined ? "" : String(this.options.workingComment),
-      KV_REST_API_URL: this.world.redis.url,
-      KV_REST_API_TOKEN: REDIS_TOKEN,
-      FACTORY_ROUTE_RETRY_MS: "50,50",
       FACTORY_AGENT_MINUTES: this.options.agentMinutes === undefined ? "" : String(this.options.agentMinutes),
       FACTORY_JOB_STARTED: this.options.jobStartedAt === undefined ? "" : String(this.options.jobStartedAt),
       FACTORY_ACTIONS_TOKEN: ACTIONS_TOKEN,
-      FACTORY_PROMPT_FILE: this.promptFile,
-      FACTORY_PROMPT_ARGS: JSON.stringify(this.options.promptArgs ?? { EXTRA: "-" }),
       FACTORY_ARTIFACT_DIR: this.artifacts,
       CLAUDE_CODE_OAUTH_TOKEN: "fake-oauth-token",
       FACTORY_AGENT: this.options.agent ?? "",
@@ -433,6 +421,13 @@ export class Job {
       COPILOT_GITHUB_TOKEN: "fake-copilot-token",
       FAKE_CLAUDE: JSON.stringify(this.options.claude ?? {}),
     };
+  }
+
+  /** The webhook's payload as a file, as Actions gives a workflow its event. */
+  private webhookFile(): string {
+    const file = join(this.runner, "event.json");
+    if (this.options.webhook) writeFileSync(file, JSON.stringify(this.options.webhook.payload));
+    return file;
   }
 
   private node(

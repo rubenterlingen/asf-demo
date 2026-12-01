@@ -1,0 +1,138 @@
+name: Factory
+
+# One run of the factory on one ticket or PR: a routing step picks the first task, and the run
+# does its tasks one after the other in one job (lib/runner.ts). A team repo's workflow calls this
+# one on its GitHub events (see factory-events.yml); the receiver starts it for a Jira event, and
+# a run starts it for its own next try, or for another subject's run after a hand-off.
+run-name: factory · ${{ inputs.repo || github.repository }}#${{ inputs.number || github.event.issue.number || github.event.pull_request.number }} · try ${{ inputs.try || '1' }}
+
+on:
+  workflow_call:
+    inputs:
+      repo:
+        description: The target repo, as owner/name; empty for the repo the event is from.
+        type: string
+        default: ""
+      number:
+        description: The ticket's or PR's number, or a Jira key; empty for the event's own.
+        type: string
+        default: ""
+      try:
+        description: Which try of the run this is; a failed try starts the next.
+        type: string
+        default: "1"
+      event:
+        description: The event as JSON (lib/event.ts), when it isn't the workflow's own; empty for none.
+        type: string
+        default: ""
+      factory-repo:
+        description: The factory's own repo, owner/name, whose code runs.
+        type: string
+        default: rubenterlingen/asf-demo
+      factory-ref:
+        description: The ref of the factory's repo to run.
+        type: string
+        default: main
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: The target repo, as owner/name.
+        required: true
+      number:
+        description: The ticket's or PR's number in that repo, or a Jira ticket's key, as POR-1.
+        required: true
+      try:
+        description: Which try of the run this is; a failed try starts the next.
+        required: false
+        default: "1"
+      event:
+        description: The event as JSON (lib/event.ts), as the receiver passes on a Jira event; empty for a resume.
+        required: false
+        default: ""
+
+permissions:
+  actions: read # the runs' logs, which a retro reads
+  contents: read
+
+jobs:
+  # The routing step, outside the subject's concurrency group: an event the factory ignores never
+  # waits for a run at work, nor takes the place of a run waiting there.
+  route:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      repo: ${{ steps.route.outputs.repo }}
+      number: ${{ steps.route.outputs.number }}
+      task: ${{ steps.route.outputs.task }}
+    steps:
+      - name: The App's token for the factory's repo
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.FACTORY_APP_CLIENT_ID || vars.ASF_APP_CLIENT_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY || secrets.ASF_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.factory-repo || github.repository }}
+          ref: ${{ inputs.factory-ref || github.event.repository.default_branch }}
+          token: ${{ steps.app.outputs.token }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Node's own modules only: no install.
+      - name: Route
+        id: route
+        env:
+          FACTORY_REPO: ${{ inputs.repo }}
+          FACTORY_NUMBER: ${{ inputs.number }}
+          FACTORY_EVENT: ${{ inputs.event }}
+          FACTORY_APP_CLIENT_ID: ${{ vars.FACTORY_APP_CLIENT_ID || vars.ASF_APP_CLIENT_ID }}
+          FACTORY_APP_PRIVATE_KEY: ${{ secrets.FACTORY_APP_PRIVATE_KEY || secrets.ASF_APP_PRIVATE_KEY }}
+          JIRA_EMAIL: ${{ vars.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+        run: node runner/bin/route.ts
+
+  # The run: one at a time per subject. A run that waits keeps waiting: a newer one waiting
+  # takes its place, and reads the subject as it then stands.
+  run:
+    needs: route
+    if: needs.route.outputs.task != ''
+    runs-on: ubuntu-latest
+    concurrency:
+      group: factory-${{ needs.route.outputs.repo }}-${{ needs.route.outputs.number }}
+      cancel-in-progress: false
+    # The run's 60 minutes, the last task's own limit, and room for the install and the end.
+    timeout-minutes: 100
+    steps:
+      - name: The App's token for the factory's repo
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.FACTORY_APP_CLIENT_ID || vars.ASF_APP_CLIENT_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY || secrets.ASF_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+      # No token in .git/config: the agent runs in this workspace.
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.factory-repo || github.repository }}
+          ref: ${{ inputs.factory-ref || github.event.repository.default_branch }}
+          token: ${{ steps.app.outputs.token }}
+          persist-credentials: false
+      - uses: ./runner/action
+        with:
+          repo: ${{ needs.route.outputs.repo }}
+          number: ${{ needs.route.outputs.number }}
+          try: ${{ inputs.try || '1' }}
+          event: ${{ inputs.event }}
+          factory-repo: ${{ inputs.factory-repo || github.repository }}
+          app-client-id: ${{ vars.FACTORY_APP_CLIENT_ID || vars.ASF_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY || secrets.ASF_APP_PRIVATE_KEY }}
+          jira-email: ${{ vars.JIRA_EMAIL }}
+          jira-api-token: ${{ secrets.JIRA_API_TOKEN }}
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          agent: ${{ vars.FACTORY_AGENT || vars.ASF_AGENT || 'claude' }}
+          copilot-model: ${{ vars.FACTORY_COPILOT_MODEL || vars.ASF_COPILOT_MODEL }}
+          effort: ${{ vars.FACTORY_EFFORT || vars.ASF_EFFORT }}
+          copilot-github-token: ${{ secrets.COPILOT_GITHUB_TOKEN }}

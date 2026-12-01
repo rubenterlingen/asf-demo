@@ -1,10 +1,13 @@
-// Reads the job's environment, as the composite action sets it. Only the entry points use this.
+// Reads the job's environment on GitHub Actions, as factory.yml and the composite action set it,
+// and does what only Actions does: start a run. Only the entry points use this: the router,
+// runner, tools and trackers know nothing of the host.
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { AgentName, Effort } from "./agent.ts";
 import { connect, connectAsApp, type FactoryRepo, type Permissions } from "./github.ts";
-import type { Run } from "./base.ts";
-import { parseRef } from "./reply.ts";
-import { parseKey, parseRepo } from "./subject.ts";
+import type { Host, Run } from "./base.ts";
+import { eventFromWebhook, parseEvent, resume, type Event, type Webhook } from "./event.ts";
+import { parseKey, parseRepo, repoPath, type SubjectRef } from "./subject.ts";
 
 export function required(name: string): string {
   const value = process.env[name];
@@ -12,50 +15,105 @@ export function required(name: string): string {
   return value;
 }
 
+/** A variable a workflow passes as empty when it's unset: undefined then. */
+const set = (name: string): string | undefined => (process.env[name] === "" ? undefined : process.env[name]);
+
 /** The asf-demo checkout this code runs from. */
 export const FACTORY_ROOT = resolve(import.meta.dirname, "..");
 
 const apiUrl = () => process.env.GITHUB_API_URL ?? "https://api.github.com";
 
+/** The webhook event the workflow runs on, as GitHub passed it; none for a run started by dispatch. */
+function webhook(): { name: string; payload: Webhook } | undefined {
+  const name = process.env.GITHUB_EVENT_NAME ?? "";
+  const path = process.env.GITHUB_EVENT_PATH;
+  if (!name || name === "workflow_dispatch" || !path || !existsSync(path)) return undefined;
+  return { name, payload: JSON.parse(readFileSync(path, "utf8")) as Webhook };
+}
+
+/**
+ * The run's subject: FACTORY_REPO and FACTORY_NUMBER, as a dispatch's inputs set them, or else the
+ * webhook event's repo and ticket or PR.
+ */
+export function readSubject(): SubjectRef {
+  const event = webhook()?.payload;
+  const repo = set("FACTORY_REPO") ?? event?.repository?.full_name ?? required("GITHUB_REPOSITORY");
+  const number = set("FACTORY_NUMBER") ?? String(event?.issue?.number ?? event?.pull_request?.number ?? "");
+  if (!number) throw new Error("FACTORY_NUMBER is not set, and the event names no ticket or PR.");
+  return { repo: parseRepo(repo), key: parseKey(number) };
+}
+
 export function readRun(): Run {
-  const interruptible = required("FACTORY_INTERRUPTIBLE");
-  if (interruptible !== "true" && interruptible !== "false") {
-    throw new Error(`FACTORY_INTERRUPTIBLE must be true or false, not '${interruptible}'.`);
-  }
   return {
-    task: required("FACTORY_TASK"),
-    subject: { repo: parseRepo(required("FACTORY_REPO")), key: parseKey(required("FACTORY_NUMBER")) },
-    interruptible: interruptible === "true",
+    subject: readSubject(),
     runId: Number(required("GITHUB_RUN_ID")),
     attempt: Number(required("GITHUB_RUN_ATTEMPT")),
-    // A workflow passes an unset input as an empty string: a first try, or no working comment.
+    // A workflow passes an unset input as an empty string: a first try.
     try: Number(process.env.FACTORY_TRY) || 1,
-    workingComment: parseRef(process.env.FACTORY_WORKING_COMMENT ?? ""),
   };
 }
 
-/** The factory's own repo and a client for it, with the job's GITHUB_TOKEN: it reads, starts and cancels the runs. */
-export function connectFactory(): FactoryRepo {
+/**
+ * The event the run starts on: FACTORY_EVENT, the JSON a dispatch passes on, as the receiver does
+ * for Jira; the webhook event a team repo's workflow passes on; or, for a run the factory started
+ * itself, a resume.
+ */
+export function readEvent(run: Run, appLogin: string): Event | undefined {
+  const given = set("FACTORY_EVENT");
+  if (given) return parseEvent(given);
+  const hook = webhook();
+  if (hook) return eventFromWebhook(hook.name, hook.payload);
+  return resume(run.subject, appLogin);
+}
+
+/**
+ * Where the factory's runs are, with a client on the job's GITHUB_TOKEN: the repo the workflow
+ * runs in, whose artifacts hold the runs' logs.
+ */
+export function connectRuns(): FactoryRepo {
   return {
     gh: connect({ apiUrl: apiUrl(), token: required("FACTORY_ACTIONS_TOKEN") }),
     repo: required("GITHUB_REPOSITORY"),
   };
 }
 
+/** The factory's own repo, owner/name: where its code is, and its own tickets. */
+export const ownRepo = (): string => set("FACTORY_OWN_REPO") ?? required("GITHUB_REPOSITORY");
+
 /**
- * The end step's waits before each new try of routing that failed, in ms, from
- * FACTORY_ROUTE_RETRY_MS (`5000,10000`); undefined, for the default, when it isn't set. Tests set
- * it short.
+ * Starting a run on Actions: a dispatch of the workflow this run runs from, in the repo it runs
+ * in, with the App's token, so the new run shares this one's concurrency group per subject.
+ * GITHUB_WORKFLOW_REF names the workflow: a team repo's caller, or factory.yml itself.
  */
-export function routeRetryDelays(): number[] | undefined {
-  const value = process.env.FACTORY_ROUTE_RETRY_MS;
-  return value ? value.split(",").map(Number) : undefined;
+export function actionsHost(): Host {
+  return {
+    startRun: async (subject, tryNumber) => {
+      const runsIn = required("GITHUB_REPOSITORY");
+      const [path = "", ref = ""] = required("GITHUB_WORKFLOW_REF").split("@");
+      const file = path.split("/").at(-1) ?? "";
+      const { gh } = await connectAsApp({
+        apiUrl: apiUrl(),
+        clientId: required("FACTORY_APP_CLIENT_ID"),
+        privateKey: required("FACTORY_APP_PRIVATE_KEY"),
+        repo: parseRepo(runsIn),
+        permissions: { actions: "write" },
+      });
+      try {
+        await gh.startWorkflow(runsIn, file, ref.replace(/^refs\/heads\//, ""), {
+          repo: repoPath(subject.repo),
+          number: subject.key,
+          try: String(tryNumber),
+        });
+      } finally {
+        await gh.revokeToken();
+      }
+    },
+  };
 }
 
 /**
- * The wait between two reads, in ms, from `variable`: FACTORY_CANARY_POLL_MS for the canary,
- * FACTORY_LIVE_TEST_POLL_MS for the live test. Undefined, for the default, when it isn't set. Tests
- * set it short.
+ * The wait between two reads, in ms, from `variable`, as FACTORY_LIVE_TEST_POLL_MS for the live
+ * test; undefined, for the default, when it isn't set. Tests set it short.
  */
 export function pollMs(variable: string): number | undefined {
   const value = process.env[variable];
@@ -80,27 +138,29 @@ export function readAgent(): { agent: AgentName; model: string; effort: Effort }
   throw new Error(`FACTORY_AGENT must be claude or copilot, not '${agent}'.`);
 }
 
-/** Files that pass state between the steps of one job. */
+/** Files that pass state between the steps of one job, and each task's own, in `temp`. */
 export function stepFiles() {
   const temp = required("RUNNER_TEMP");
   return {
+    temp,
     checkout: join(temp, "target"),
     stateFile: join(temp, "factory-state.json"),
-    resultFile: join(temp, "factory-result"),
-    /** What a task's preparation collects for its agent (lib/prepare.ts). */
-    inputs: join(temp, "inputs"),
     logFile: join(required("GITHUB_WORKSPACE"), ".sandcastle/logs/run.log"),
-    /** The agent's MCP config, with the run's factory tool server (lib/tools/config.ts). */
+    /** The agent's MCP config, with the task's factory tool server (lib/tools/config.ts). */
     mcpConfig: join(temp, "factory-mcp.json"),
-    /** What the tool server knows of the run, its journal of writes, and the mark of a failed write. */
+    /** What the tool server knows of the task and the run. */
     toolsScope: join(temp, "factory-tools.json"),
-    toolsJournal: join(temp, "factory-tools-journal.jsonl"),
-    toolsFailed: join(temp, "factory-tools-failed"),
   };
 }
 
+/**
+ * When the job started, in ms, as its first step records it: the run's time counts from there; now
+ * when it isn't set.
+ */
+export const jobStarted = (): number => Number(process.env.FACTORY_JOB_STARTED) || Date.now();
+
 /** Connects as the App, with a fresh installation token for the run's target repo. */
-export function connectFromEnv(run: Run) {
+export function connectFromEnv(run: Pick<Run, "subject">) {
   return connectAsApp({
     apiUrl: apiUrl(),
     clientId: required("FACTORY_APP_CLIENT_ID"),

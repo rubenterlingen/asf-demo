@@ -1,18 +1,12 @@
 ## ruben adds agent:implement
 
 Ticket #7
-Labels: agent:implement, agent:working
-
-asf-demo[bot]:
-  Building…
+Labels: agent:implement
 
 ## ruben comments
 
 Ticket #7
-Labels: agent:implement, agent:working, agent:input-pending
-
-asf-demo[bot]:
-  Building… Then I'll read your new comment.
+Labels: agent:implement
 
 ruben:
   Please start with the header.
@@ -20,60 +14,49 @@ ruben:
 ## while implement works
 
 Ticket #7
-Labels: agent:implement, agent:working, agent:input-pending
-
-asf-demo[bot]:
-  Building… Then I'll read your new comment.
+Labels: agent:implement, agent:working, agent
 
 ruben:
   Please start with the header.
+
+asf-demo[bot]:
+  Building…
+
+  - [ ] **Implement**
 
 ## while implement works (try 2)
 
 Ticket #7
-Labels: agent:implement, agent:working, agent:input-pending
+Labels: agent:implement, agent:working, agent
+
+ruben:
+  Please start with the header.
 
 asf-demo[bot]:
   Building…
 
-ruben:
-  Please start with the header.
+  - [ ] **Implement**
 
 ## while implement works (try 3)
 
 Ticket #7
-Labels: agent:implement, agent:working, agent:input-pending
+Labels: agent:implement, agent:working, agent
+
+ruben:
+  Please start with the header.
 
 asf-demo[bot]:
   Building…
 
-ruben:
-  Please start with the header.
-
-## while comment-response works
-
-Ticket #7
-Labels: agent:implement
-
-ruben:
-  Please start with the header.
-
-asf-demo[bot]:
-  I couldn't finish implementing this after 3 tries. Reply to try again.
-
-asf-demo[bot]:
-  Thinking…
+  - [ ] **Implement**
 
 ## when the runs are over
 
 Ticket #7
-Labels: agent:implement
+Labels: agent, needs-human
 
 ruben:
   Please start with the header.
 
 asf-demo[bot]:
   I couldn't finish implementing this after 3 tries. Reply to try again.
-
-asf-demo[bot]:
-  I'll start with the header next time.

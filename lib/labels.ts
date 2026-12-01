@@ -1,13 +1,10 @@
-// The labels the factory itself sets and reads, beside the task labels in lib/routes.ts.
+// The labels the factory itself sets and reads, beside the task labels (lib/tasks.ts labelOf).
 
 /** The subject waits for a human: the App's own events start nothing on it. */
 export const NEEDS_HUMAN = "needs-human";
 
-/** A run that isn't interruptible is at work: input waits for it. */
+/** A run is at work on the subject: input on its PR waits for it (lib/router.ts). */
 export const WORKING = "agent:working";
-
-/** Input waits for a run to end, which then sends it on to a comment response. */
-export const INPUT_PENDING = "agent:input-pending";
 
 /** On a PR, closed or open: it gets a retro when it closes, whatever went wrong or didn't. */
 export const RETRO = "agent:retro";

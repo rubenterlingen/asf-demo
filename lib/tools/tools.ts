@@ -5,12 +5,13 @@
 // against the run's earlier writes, and has its mentions of strangers made plain text.
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { readTag, workingBody, workingComments, WAITS_LINE } from "../reply.ts";
+import { readTag, workingBody, workingComments } from "../reply.ts";
 import { GitHubError, issueRef, type GitHub } from "../github.ts";
-import { INPUT_PENDING, RETRO_TICKET } from "../labels.ts";
-import { commentsOn } from "../router.ts";
+import { RETRO_TICKET } from "../labels.ts";
+import { commentsOn } from "../comments.ts";
+import { repeatLimit, sameSubject, stepName } from "../runs.ts";
 import { GITHUB_KEY, isKey, type SubjectRef, type TargetRepo } from "../subject.ts";
-import { handsOffToOf, labelOf, labelsUnlessOf, mustReview, toolsOf } from "../tasks.ts";
+import { handsOffToOf, isTask, labelOf, mustReview, toolsOf } from "../tasks.ts";
 import type { SubjectView, TicketTracker } from "../tracker.ts";
 import { namingTicket, prNaming, ticketsOfPr, type Trackers } from "../trackers.ts";
 import type { ToolAnswer, ToolDefinition, ToolServer } from "./mcp.ts";
@@ -129,6 +130,19 @@ async function prOf(gh: GitHub, pr: SubjectRef) {
   return { base: pull.base, head: pull.headOid, commits: await gh.pullCommits(issueRef(pr)) };
 }
 
+/**
+ * Whether plan may hand off to implement without a human's go: as the run's first task, on a clear
+ * ticket, the plan this task wrote, when no plan of the factory's ever asked a question there. Any reply of an earlier plan run
+ * on the ticket is one: a round of questions, or a plan that waits for the go.
+ */
+const skipsGate = (view: SubjectView, scope: ToolScope, done: Done[]): boolean =>
+  scope.run.first &&
+  done.some((d) => d.tool === "write_plan") &&
+  !view.replies.some((reply) => {
+    const ending = readTag(reply.body);
+    return ending.kind === "reply" && ending.tag.task === "plan" && ending.tag.run !== scope.runName;
+  });
+
 /** A finding in the review's summary, as it reads where no line holds it. */
 const findingLine = (finding: Finding): string =>
   `- ${finding.path ? `\`${finding.path}${finding.line ? `:${String(finding.line)}` : ""}\`: ` : ""}${finding.body.trim()}`;
@@ -232,12 +246,6 @@ const TOOLS: Record<ToolName, Tool> = {
           "true when another reply of this run follows: only the run's last reply carries its tag.",
         optional: true,
       },
-      leaves_input: {
-        type: "boolean",
-        description:
-          "Triage's: true when a comment response will answer the input, so this reply leaves it unanswered.",
-        optional: true,
-      },
     },
     write: true,
     run: async (args, { scope, gh, trackers, subject, read }) => {
@@ -247,11 +255,7 @@ const TOOLS: Record<ToolName, Tool> = {
       if (thread !== undefined && !(await read()).conversation.some((e) => e.thread?.id === thread)) {
         refuse(`There is no review thread ${String(thread)} on ${subject.key}.`);
       }
-      let tag = scope.replyTag;
-      if (args.leaves_input === true) {
-        tag = scope.handoffTag ?? refuse(`${scope.task} hands no input on: its replies answer it.`);
-      }
-      const text = args.more === true ? body : `${body}\n\n${tag}`;
+      const text = args.more === true ? body : `${body}\n\n${scope.replyTag}`;
       const id = await commentsOn(trackers.of(subject), gh, subject).create(text, thread);
       return { posted: id };
     },
@@ -259,20 +263,29 @@ const TOOLS: Record<ToolName, Tool> = {
 
   update_working_comment: {
     description:
-      "Rewrites the run's working comment, the one line that says what the run is doing, as 'Building the page…'.",
+      "Rewrites the run's working comment's line, the one that says what the run is doing, as 'Building the page…'. Its checklist of tasks stays.",
     params: { text: { type: "string", description: "One line." } },
     write: true,
-    run: async (args, { scope, gh, trackers, subject, read }) => {
+    run: async (args, { scope, gh, trackers }) => {
       const line = oneLine(arg(args, "text"), "A working comment");
       const own = scope.workingComment;
       if (!own) return refuse("This run has no working comment.");
-      const view = await read();
+      // The working comment is on the run's own subject, which may not be this task's.
+      const on = scope.run.subject;
+      const view = await trackers.of(on).read(on);
       const comment = workingComments(view).find((c) => c.commentId === own.id);
       const ending = readTag(view.replies.find((r) => r.commentId === own.id)?.body ?? "");
       if (!comment || ending.kind !== "working") return refuse("The run's working comment is gone.");
-      const waits = ending.text.includes(WAITS_LINE);
-      const body = workingBody(line, ending.run, { task: ending.task ?? scope.task, waits });
-      if (!(await commentsOn(trackers.of(subject), gh, subject).update(own.id, body, comment.thread))) {
+      const name = (step: { task: string; key: string }) =>
+        isTask(step.task)
+          ? stepName({ task: step.task, subject: { repo: on.repo, key: step.key } }, on)
+          : step.task;
+      const body = workingBody(line, ending.run, {
+        task: ending.task ?? scope.task,
+        ...(ending.checklist ? { checklist: ending.checklist } : {}),
+        name,
+      });
+      if (!(await commentsOn(trackers.of(on), gh, on).update(own.id, body, comment.thread))) {
         refuse("The run's working comment is gone.");
       }
       return { updated: own.id };
@@ -281,7 +294,7 @@ const TOOLS: Record<ToolName, Tool> = {
 
   hand_off: {
     description:
-      "Hands the work on to the next task: takes this run's task label off and puts the next task's on, which starts it. On a PR, `on` names the ticket it closes that the task starts on. Plan hands off to implement only with `approval`: the url of the human input that approves the plan. After hand_off, only reply and hand_off are allowed.",
+      "Hands the work on to the next task, which the run starts once this task ends. On a PR, `on` names the ticket it closes that the task starts on: that ticket gets a run of its own. Plan hands off to implement with `approval`: the url of the human input that approves the plan; without it only as the run's first task, on a ticket plan never asked a question on, once this run wrote the plan. A task that already ran in this run doesn't run again, but for a second review after a fix. After hand_off, only reply and hand_off are allowed.",
     params: {
       task: { type: "string", description: "The next task." },
       on: { type: "string", description: "A ticket the run's PR closes, by its key.", optional: true },
@@ -292,7 +305,7 @@ const TOOLS: Record<ToolName, Tool> = {
       },
     },
     write: true,
-    run: async (args, { scope, gh, trackers, subject, read }) => {
+    run: async (args, { scope, gh, trackers, subject, read, done }) => {
       const task = arg(args, "task");
       const allowed = handsOffToOf(scope.task);
       if (!allowed.includes(task)) {
@@ -302,7 +315,7 @@ const TOOLS: Record<ToolName, Tool> = {
             : `${scope.task} hands off to no task.`,
         );
       }
-      const next = labelOf(task) ?? refuse(`${task} has no label to start it.`);
+      if (!isTask(task)) return refuse(`${task} isn't a task.`);
       const view = await read();
       const on = optional(args, "on");
       if (on !== undefined) {
@@ -312,25 +325,24 @@ const TOOLS: Record<ToolName, Tool> = {
       }
       if (scope.task === "plan" && task === "implement") {
         const approval = optional(args, "approval");
-        const entry = view.conversation.find((e) => e.url === approval);
-        if (!entry || !entry.mayDirect || entry.byApp || entry.kind.endsWith("body")) {
-          refuse(
-            "The plan's human gate: hand_off to implement names, as `approval`, the url of the human input that approves the plan, by someone who may direct.",
-          );
+        if (approval !== undefined || !skipsGate(view, scope, done)) {
+          const entry = view.conversation.find((e) => e.url === approval);
+          if (!entry || !entry.mayDirect || entry.byApp || entry.kind.endsWith("body")) {
+            refuse(
+              "The plan's human gate: hand_off to implement names, as `approval`, the url of the human input that approves the plan, by someone who may direct. Only a plan that asked no question on the ticket, written in this run, goes on without it.",
+            );
+          }
         }
       }
-      // Triage's: a task label put on since the run began is a task that started meanwhile.
-      const started = view.labels.find((label) => labelsUnlessOf(scope.task).includes(label));
-      if (started) refuse(`${started} is on: its task started meanwhile, and goes on.`);
-      const own = labelOf(scope.task);
-      // A comment response's label is input waiting for it: that stays for the run's end to send on.
-      if (own !== undefined && own !== INPUT_PENDING && own !== next) {
-        await trackers.of(subject).removeLabel(subject, own);
-      }
       const target = on === undefined ? subject : { repo: subject.repo, key: on };
-      // Adding the label is what starts the task, so it comes off first, in case it is on.
-      await trackers.of(target).removeLabel(target, next);
-      await trackers.of(target).addLabel(target, next);
+      const here = [scope.run.subject, subject].some((s) => sameSubject(s, target));
+      const ran = scope.run.done.flatMap((d) =>
+        isTask(d.task) ? [{ ...d, task: d.task, subject: { repo: subject.repo, key: d.key } }] : [],
+      );
+      const repeated = here ? repeatLimit(ran, { task, subject: target }) : undefined;
+      if (repeated) refuse(`${repeated}: hand the rest to a human in your reply.`);
+      // Another subject's run starts at the task its label shows: this run starts it as it ends.
+      if (!here) await trackers.of(target).addLabel(target, labelOf(task));
       return { handedOff: task, on: target.key };
     },
   },
@@ -346,10 +358,8 @@ const TOOLS: Record<ToolName, Tool> = {
     run: async (args, { scope, trackers, subject }) => {
       const add = (args.add as string[] | undefined) ?? [];
       const remove = (args.remove as string[] | undefined) ?? [];
-      // The run's own label may come off: its task is done. Input waiting for a comment response
-      // isn't the run's to drop.
-      const own = labelOf(scope.task);
-      const ownOff = (label: string) => label === own && own !== INPUT_PENDING;
+      // The task's own label may come off: its task is done.
+      const ownOff = (label: string) => label === labelOf(scope.task);
       const task = [...add.filter(isTaskLabel), ...remove.filter((l) => isTaskLabel(l) && !ownOff(l))];
       if (task.length) {
         refuse(
@@ -478,8 +488,9 @@ const TOOLS: Record<ToolName, Tool> = {
       },
     },
     write: true,
-    run: async (args, { trackers, subject, factory, done }) => {
-      if (done.filter((d) => d.tool === "file_retro_ticket").length >= 10) {
+    run: async (args, { scope, trackers, subject, factory, done }) => {
+      const earlier = done.filter((d) => d.tool === "file_retro_ticket").length;
+      if (earlier + (scope.run.retroTickets ?? 0) >= 10) {
         refuse("A retro files at most 10 retro tickets.");
       }
       const where = arg(args, "where");
@@ -635,14 +646,11 @@ export function factoryTools(context: ToolContext): ToolServer {
         if (value === undefined && param.optional) continue;
         if (!fits(param, value)) refuse(`${name} takes \`${key}\`: ${param.description}`);
       }
-      // The journal holds the earlier tries' writes too, which Begin carried over: a duplicate of
-      // one is refused, while the rules for a run's own writes count only this run's.
-      const journal = readJournal(scope.journal);
-      const done = journal.filter((d) => d.run === undefined || d.run === scope.run);
+      const done = readJournal(scope.journal);
       let given = args;
       if (tool.write) {
-        if (existsSync(scope.failFile)) refuse("This run has failed: it makes no more writes.");
-        // A hand-off starts the next task: this run's work is done, and only says so.
+        if (existsSync(scope.failFile)) refuse("This task has failed: it makes no more writes.");
+        // A hand-off names the next task: this task's work is done, and only says so.
         if (done.some((d) => d.tool === "hand_off") && name !== "reply" && name !== "hand_off") {
           refuse("After hand_off, only reply and hand_off are allowed.");
         }
@@ -651,16 +659,11 @@ export function factoryTools(context: ToolContext): ToolServer {
           .find(Boolean);
         if (secret) {
           writeFileSync(scope.failFile, `${name} held ${secret}.\n`);
-          refuse(`The write holds ${secret}: I refused it, and this run has failed.`);
+          refuse(`The write holds ${secret}: I refused it, and this task has failed.`);
         }
         const same = JSON.stringify(args);
-        const twice = journal.find((d) => d.tool === name && JSON.stringify(d.args) === same);
-        if (twice) {
-          refuse(
-            done.includes(twice)
-              ? `This run already made this exact ${name}.`
-              : `An earlier try of this run already made this exact ${name}.`,
-          );
+        if (done.some((d) => d.tool === name && JSON.stringify(d.args) === same)) {
+          refuse(`This task already made this exact ${name}.`);
         }
         const known = await people;
         given = JSON.parse(
@@ -675,7 +678,7 @@ export function factoryTools(context: ToolContext): ToolServer {
         read: () => tracker.read(subject),
         done,
       });
-      if (tool.write) addToJournal(scope.journal, { tool: name, args, result, run: scope.run });
+      if (tool.write) addToJournal(scope.journal, { tool: name, args, result });
       outcome("ok");
       return { text: typeof result === "string" ? result : JSON.stringify(result) };
     } catch (error) {

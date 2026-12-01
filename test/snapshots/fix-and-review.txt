@@ -1,0 +1,142 @@
+## ruben adds agent:review
+
+PR #8 from agent/7
+Labels: agent, agent:review
+
+## while review works
+
+PR #8 from agent/7
+Labels: agent, agent:review, agent:working
+
+asf-demo[bot]:
+  Reviewing…
+
+  - [ ] **Review**
+
+## when the runs are over
+
+PR #8 from agent/7
+Labels: agent
+
+asf-demo[bot] reviewed (COMMENT):
+  1 finding.
+  > src/fetch.ts:10: **1 · Standards**: a long name.
+
+## ruben comments
+
+PR #8 from agent/7
+Labels: agent
+
+asf-demo[bot] reviewed (COMMENT):
+  1 finding.
+  > src/fetch.ts:10: **1 · Standards**: a long name.
+
+ruben:
+  Fix 1.
+
+## while comment-response works
+
+PR #8 from agent/7
+Labels: agent, agent:working
+
+asf-demo[bot] reviewed (COMMENT):
+  1 finding.
+  > src/fetch.ts:10: **1 · Standards**: a long name.
+
+ruben:
+  Fix 1.
+
+asf-demo[bot]:
+  Thinking…
+
+  - [ ] **Comment response**
+
+## while comment-response works
+
+PR #8 from agent/7
+Labels: agent, agent:working
+
+asf-demo[bot] reviewed (COMMENT):
+  1 finding.
+  > src/fetch.ts:10: **1 · Standards**: a long name.
+
+ruben:
+  Fix 1.
+
+asf-demo[bot]:
+  I shortened the name, in one commit.
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+asf-demo[bot]:
+  Thinking…
+
+  - [ ] **Comment response**
+
+## while comment-response works (try 2)
+
+PR #8 from agent/7
+Labels: agent, agent:working, agent:comment-response
+
+asf-demo[bot] reviewed (COMMENT):
+  1 finding.
+  > src/fetch.ts:10: **1 · Standards**: a long name.
+
+ruben:
+  Fix 1.
+
+asf-demo[bot]:
+  I shortened the name, in one commit.
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+asf-demo[bot]:
+  Thinking…
+
+  - [ ] **Comment response**
+
+## while comment-response works (try 3)
+
+PR #8 from agent/7
+Labels: agent, agent:working, agent:comment-response
+
+asf-demo[bot] reviewed (COMMENT):
+  1 finding.
+  > src/fetch.ts:10: **1 · Standards**: a long name.
+
+ruben:
+  Fix 1.
+
+asf-demo[bot]:
+  I shortened the name, in one commit.
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+asf-demo[bot]:
+  Thinking…
+
+  - [ ] **Comment response**
+
+## when the runs are over
+
+PR #8 from agent/7
+Labels: agent, needs-human
+
+asf-demo[bot] reviewed (COMMENT):
+  1 finding.
+  > src/fetch.ts:10: **1 · Standards**: a long name.
+
+ruben:
+  Fix 1.
+
+asf-demo[bot]:
+  I shortened the name, in one commit.
+
+asf-demo[bot] reviewed (COMMENT):
+  No findings.
+
+asf-demo[bot]:
+  I couldn't finish answering you after 3 tries. Reply to try again.

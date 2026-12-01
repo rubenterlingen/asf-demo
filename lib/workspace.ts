@@ -1,6 +1,6 @@
 // Prepares the runner for the agent: the target checkout on the run's branch, the App's git
 // identity and the agent's credentials, and the skills and instructions in the home folder (never
-// in the checkout). After the agent, End pushes the run's branch from that checkout.
+// in the checkout). After each task, the runner pushes the run's branch from that checkout.
 import { execFile } from "node:child_process";
 import { appendFile, cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -67,6 +67,15 @@ function withToken(serverUrl: string, token: string): NodeJS.ProcessEnv {
 }
 
 const cloneUrl = (serverUrl: string, subject: SubjectRef) => `${serverUrl}/${repoPath(subject.repo)}.git`;
+
+/**
+ * Gives the agent a fresh git credential, `token`, in place of the one it had: a run outlasts an
+ * installation token's hour, so each task gets its own.
+ */
+export async function setAgentToken(home: string, serverUrl: string, token: string): Promise<void> {
+  const env = { ...process.env, HOME: home };
+  await exec("git", ["config", "--global", ...credential(serverUrl, token)], { cwd: home, env });
+}
 
 export async function prepare(workspace: Workspace): Promise<{ branch: string }> {
   const env = { ...process.env, HOME: workspace.home };
@@ -152,5 +161,7 @@ export async function pushBranch(push: Push): Promise<boolean> {
   const secret = findSecret(added, push.secrets);
   if (secret) throw new Error(`The factory refused the push of ${push.branch}: its commits hold ${secret}.`);
   await git("push", "--no-verify", "-q", cloneUrl(push.serverUrl, push.subject), `${ref}:${ref}`);
+  // The next task of the run starts from what is pushed: its own push holds only its own commits.
+  await git("update-ref", `refs/remotes/origin/${push.branch}`, ref);
   return true;
 }

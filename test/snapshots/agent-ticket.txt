@@ -1,0 +1,22 @@
+## ruben adds agent
+
+Ticket #7
+Labels: agent
+
+## while plan works
+
+Ticket #7
+Labels: agent, agent:working
+
+asf-demo[bot]:
+  Thinking…
+
+  - [ ] **Plan**
+
+## when the runs are over
+
+Ticket #7
+Labels: agent
+
+asf-demo[bot]:
+  ❓ Which colour should the page be? I recommend blue.

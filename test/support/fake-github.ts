@@ -183,6 +183,8 @@ export class FakeGitHub {
   /** The pushes to branches, as the repository activity API lists them. */
   readonly activity: { ref: string; activity_type: "push"; timestamp: string; actor: { login: string } }[] =
     [];
+  /** The reactions on comments and review comments (`review`), by whom, in order. */
+  readonly reactions: { id: number; review: boolean; content: string; by: string }[] = [];
   /** The repo's labels, as its label API knows them. */
   readonly repoLabels = new Set<string>();
   /** The branches deleted through the API, in order. */
@@ -452,11 +454,23 @@ export class FakeGitHub {
       .map((c) => readTag(c.body).text);
   }
 
-  /** The App's working comments on a subject, as `<run> <text>`. */
+  /** The App's working comments on a subject, as `<run> <line>`, without their checklist. */
   working(number: number): string[] {
     return this.subject(number).comments.flatMap((c) => {
       const ending = readTag(c.body);
-      return c.author === BOT_LOGIN && ending.kind === "working" ? [`${ending.run} ${ending.text}`] : [];
+      return c.author === BOT_LOGIN && ending.kind === "working"
+        ? [`${ending.run} ${ending.text.split("\n\n")[0] ?? ""}`]
+        : [];
+    });
+  }
+
+  /** The checklists of the App's working comments on a subject, as they read. */
+  checklists(number: number): string[] {
+    return this.subject(number).comments.flatMap((c) => {
+      const ending = readTag(c.body);
+      return c.author === BOT_LOGIN && ending.kind === "working"
+        ? [ending.text.split("\n\n").slice(1).join("\n\n").trim()]
+        : [];
     });
   }
 
@@ -650,6 +664,22 @@ export class FakeGitHub {
       return factoryToken
         ? this.actions(method, path.slice(`/repos/${FACTORY_REPO}/actions`.length), body, query, version)
         : forbidden;
+    }
+    if (
+      method === "POST" &&
+      (match = new RegExp(`^${repo}/(issues|pulls)/comments/(\\d+)/reactions$`).exec(path))
+    ) {
+      const review = match[1] === "pulls";
+      const id = Number(match[2]);
+      const comment = review ? this.findReviewComment(id) : this.findComment(id);
+      if (!comment) return { status: 404, body: { message: "Not Found" } };
+      const content = (body as { content: string }).content;
+      const by = viewer;
+      const seen = this.reactions.some(
+        (r) => r.id === id && r.review === review && r.content === content && r.by === by,
+      );
+      if (!seen) this.reactions.push({ id, review, content, by });
+      return { status: seen ? 200 : 201, body: { content } };
     }
     if ((match = new RegExp(`^${repo}/issues/comments/(\\d+)$`).exec(path))) {
       const comment = this.findComment(Number(match[1]));
@@ -1165,16 +1195,6 @@ export class FakeGitHub {
           return { data: { repository: { issueOrPullRequest: null } } };
         }
         return { data: { repository: { issueOrPullRequest: subject ? view.subject(subject) : null } } };
-      }
-      case "FactoryLabeled": {
-        const subject = this.subjects.get(variables.number as number);
-        const nodes = (subject?.labelHistory ?? [])
-          .filter((change) => change.action === "labeled")
-          .slice(-Number(/timelineItems\(last: (\d+)/.exec(query)?.[1]))
-          .map((change) => ({ createdAt: change.createdAt, label: { name: change.label } }));
-        return {
-          data: { repository: { issueOrPullRequest: subject ? { timelineItems: { nodes } } : null } },
-        };
       }
       case "FactoryRetroSources": {
         const subject = this.subjects.get(variables.number as number);

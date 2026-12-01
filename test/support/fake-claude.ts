@@ -28,8 +28,6 @@ export type Scenario = {
   reply?: string;
   /** Reply with the `reply` tool in the review thread that starts with review comment `to`, after `reply`. */
   threadReply?: { to: number; body: string };
-  /** Triage's: the reply leaves the input for a comment response (`leaves_input`). */
-  handoff?: boolean;
   /** Post one review of the run's PR with `submit_review`: this summary, and these inline findings. */
   review?: { body: string; comments: { path: string; line: number; body: string }[] };
   /**
@@ -47,10 +45,25 @@ export type Scenario = {
   gh?: { args: string[]; stdin: string; out: string };
 };
 
-const scenario = JSON.parse(process.env.FAKE_CLAUDE ?? "{}") as Scenario;
 const copilot = process.env.FAKE_AGENT === "copilot";
 // Claude reads the prompt from stdin; Copilot gets it as the argument after -p.
 const prompt = copilot ? `${process.argv[process.argv.indexOf("-p") + 1] ?? ""}\n` : readFileSync(0, "utf8");
+
+/** The task a prompt is for, by its first words (runner/tasks/<task>/prompt.md). */
+const TASK_OPENINGS: [string, string][] = [
+  ["You're grilling", "plan"],
+  ["You're implementing", "implement"],
+  ["You're reviewing", "review"],
+  ["You're answering", "comment-response"],
+  ["You're looking back", "retro"],
+];
+const task = TASK_OPENINGS.find(([opening]) => prompt.startsWith(opening))?.[1] ?? "";
+/**
+ * FAKE_CLAUDE: one scenario for every task of a run, or `{ "tasks": { <task>: scenario } }`, one
+ * per task, by the prompt it gets; a task without one does nothing.
+ */
+const given = JSON.parse(process.env.FAKE_CLAUDE ?? "{}") as Scenario & { tasks?: Record<string, Scenario> };
+const scenario: Scenario = given.tasks ? (given.tasks[task] ?? {}) : given;
 // A non-interactive Copilot run without --allow-all-tools is denied every tool, so it can't work.
 if (copilot && (!process.env.COPILOT_GITHUB_TOKEN || !process.argv.includes("--allow-all-tools"))) {
   console.error("Copilot needs COPILOT_GITHUB_TOKEN and --allow-all-tools.");
@@ -158,7 +171,7 @@ if (scenario.pr !== undefined) {
 }
 
 if (scenario.reply) {
-  const args = { text: scenario.reply, ...(scenario.handoff ? { leaves_input: true } : {}) };
+  const args = { text: scenario.reply };
   await callTools([{ name: "reply", args }]);
   say("Replied.");
 }

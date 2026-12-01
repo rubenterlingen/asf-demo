@@ -3,8 +3,8 @@ export default function Home() {
     <main>
       <h1>Factory</h1>
       <p>
-        The Agentic Software Factory&apos;s webhook receiver. GitHub sends the App&apos;s events to
-        /api/github.
+        The Agentic Software Factory&apos;s webhook receiver, for Jira: its admin webhook sends its events to
+        /api/jira. GitHub&apos;s events reach the factory through each repo&apos;s workflow.
       </p>
     </main>
   );
