@@ -27,7 +27,7 @@ The git credential a run's agent works with on the target repo: it only reads, n
 _Avoid_: GH token, installation token (that is the App's full token, which only a run's begin and end hold)
 
 **Factory tools**:
-The verbs a run's agent acts in, and its only route out: reading the conversation, a reply, a hand-off, writing the plan, opening a PR, a review, filing a ticket. A task gets only its own, and their rules hold whatever the agent says.
+The verbs a run's agent acts in, and its only route out: reading the conversation, a reply, a hand-off, writing the plan, opening a PR, a review, filing a ticket, preparing the checkout. A run lists the same tools for all its tasks; their rules, keyed to the task at work, hold whatever the agent says. The runner serves them as itself, never as the agent user, and the agent reaches them with the run's bearer alone: their tokens stay in the runner's process.
 _Avoid_: the MCP server, the API, the outbox, the ASF tool set (their old name)
 
 **Run**:
@@ -43,23 +43,27 @@ A bound on one run: no task finishes twice, but for one review-fix round; each t
 _Avoid_: chain guard, loop guard
 
 **Verdict**:
-What one short agent call makes of a person's entry that came in while a task worked: continue (the next task takes it up), redirect (the task stops, and plan on a ticket or a comment response on a PR goes next) or stop (the task stops, and the run ends with a reply). Unsure is continue.
+What one short agent call, with no tools at all and in an empty folder of its own, makes of a person's entry that came in while a task worked: continue (the next task takes it up), redirect (the task stops, and plan on a ticket or a comment response on a PR goes next) or stop (the task stops, and the run ends with a reply). Unsure is continue.
 _Avoid_: interrupt, triage
 
 **WIP branch**:
-`agent/<key>-wip`, where a stopped task's work goes: its files, committed and not, as one commit on the run's own branch, never on that branch. The stop's reply, or the next task's prompt, names it; a later task can carry on from it. When the push fails, the work stays in the runner's clone until the job ends, and the reply says it couldn't push it, and why.
+`agent/<key>-wip`, where a stopped task's work goes: its commits, and a WIP commit of what it left uncommitted, on the run's own branch, never on that branch. The stop's reply, or the next task's prompt, names it; a later task can carry on from it. When the push fails, the work stays in the runner's clone until the job ends, and the reply says it couldn't push it, and why.
 _Avoid_: stash, scratch branch
 
 **Warm window**:
-The minutes a run keeps listening after a normal end or a limit's `needs-human` (`FACTORY_LISTEN_MINUTES`, 10 by default, 0 for none), with `agent:working` off and no working comment. New input there starts the run's next task in the same job, and the window starts again after it. Never after a failure or a stop.
+The minutes a run keeps listening after a normal end or a limit's `needs-human` (`FACTORY_LISTEN_MINUTES`, 10 by default, 0 for none), with `agent:working` off and no working comment. New input there starts the run's next task in the same job, and the window starts again after it; the same task again carries on its agent's session, a different one starts afresh. Never after a failure or a stop.
 _Avoid_: grace period, idle time
 
 **Agent user**:
 The OS user a run's agent runs as on a runner, `factory-agent`: no sudo, and none of the runner's tokens. It works in the agent's folder, outside the runner's home and RUNNER_TEMP, which only the runner can read; the runner shares the checkout and the agent's files there with it, and after each task ends every process it has.
 _Avoid_: running git in the agent's checkout as the runner.
 
+**Setup**:
+The target repo's own `factory:setup` script, run as the runner at most once per job: before implement's agent, and when a comment response or a retro calls `prepare_checkout`, as it will change code. Plan and review never get it.
+_Avoid_: install step
+
 **Runner's clone**:
-The runner's own clone of the target repo, in RUNNER_TEMP, which the agent can't reach, with no git config but its own. The agent's checkout is a copy of it; after a task the runner takes the agent's work as files, commits them there, scans them and pushes them from there.
+The runner's own clone of the target repo, in RUNNER_TEMP, which the agent can't reach, with no git config but its own. The agent's checkout is a copy of it; after a task the runner fetches the agent's commits there from a bundle the agent's own git writes, scans them and pushes them from there.
 _Avoid_: sandbox (that is the stronger isolation the factory doesn't use)
 
 **Subject**:

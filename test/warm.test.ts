@@ -80,6 +80,56 @@ test("after a normal end the run listens, agent:working off and no working comme
   assert.ok(Date.now() - started_ < 20_000);
 });
 
+for (const agent of ["claude", "copilot"] as const) {
+  test(`the same task again in the warm window resumes its agent's session; a different task starts afresh (${agent})`, async () => {
+    world.gh.addSubject(7, "ticket").labels.push("agent");
+    world.gh.addSubject(8, "pr", "agent/7");
+    const sessions = join(world.dir, "sessions");
+    const args = join(world.dir, "args");
+    const job = world.job({
+      number: 7,
+      task: "plan",
+      agent,
+      // Claude Code's run as the agent's own user, whose home keeps the session.
+      agentUser: agent === "claude",
+      pollMs: 200,
+      listenMinutes: 0.2,
+      claude: {
+        tasks: {
+          plan: { sessionLog: sessions, argsLog: args, reply: "Planned." },
+          "comment-response": { sessionLog: sessions, reply: "Answered." },
+        },
+      },
+    });
+
+    await job.begin();
+    const running = job.run();
+    await until(() => world.gh.replies(7).length === 1, "the plan's reply");
+    world.gh.comment(7, "ruben", "One more thing: make it red.");
+    await until(() => world.gh.replies(7).length === 2, "the plan's second reply");
+    world.gh.comment(8, "ruben", "Why red?");
+    await until(() => world.gh.replies(8).length === 1, "the PR's answer");
+    const run = await running;
+
+    assert.equal(run.code, 0, run.output);
+    const [first = "", again = "", other = ""] = readFileSync(sessions, "utf8").trim().split("\n");
+    const [session = "", none] = first.split(" ");
+    assert.equal(none, "-", "the first plan starts afresh");
+    assert.equal(again, `${session} ${session}`, "plan again carries on its session");
+    assert.match(other, / -$/, "comment response starts afresh");
+    assert.doesNotMatch(other, new RegExp(session));
+    const flags = readFileSync(args, "utf8");
+    assert.equal(flags.match(/--resume/g)?.length, 1, "only the second plan resumes");
+    assert.match(flags, new RegExp(`--resume[ =]'?${session}`));
+    const state = job.state as { done: { task: string; session?: string }[] };
+    assert.deepEqual(
+      state.done.map((d) => d.task),
+      ["plan", "plan", "comment-response"],
+    );
+    assert.equal(state.done[1]?.session, session);
+  });
+}
+
 test("a failure gets no warm window: the job ends at once", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const job = world.job({

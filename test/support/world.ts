@@ -18,7 +18,8 @@ import { APP_KEYS, FACTORY_REPO, CLIENT_ID, ACTIONS_TOKEN, FakeGitHub } from "./
 import { FakeJira, JIRA_EMAIL, JIRA_SECRET, JIRA_TOKEN } from "./fake-jira.ts";
 import type { AgentName } from "../../lib/agent.ts";
 import { parseEvent } from "../../lib/event.ts";
-import { connectAsApp } from "../../lib/github.ts";
+import { actionsActiveRun } from "../../lib/env.ts";
+import { connect, connectAsApp } from "../../lib/github.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
 import type { ReceiverConfig } from "../../lib/receiver.ts";
 import { route, type Routed } from "../../lib/router.ts";
@@ -209,6 +210,10 @@ export class World {
         gh: target.gh,
         trackers: connectTrackers(target.gh, this.env),
         appLogin: target.login,
+        activeRun: actionsActiveRun({
+          gh: connect({ apiUrl: this.gh.url, token: ACTIONS_TOKEN }),
+          repo: FACTORY_REPO,
+        }),
       });
       return { code: 0, output: `${routed.line}\n`, routed };
     } catch (error) {

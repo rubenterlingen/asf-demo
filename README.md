@@ -23,13 +23,19 @@ Begin, the runner and the end work with the App's full token. A run's agent gets
 the target repo (Contents: read), so it can't push, and no other token: no `GH_TOKEN`.
 
 The agent's only route out is the run's factory tools (`lib/tools/`): an MCP server named `factory`
-over stdio that the runner sets up for each task, which Claude Code gets with `--mcp-config` and Copilot CLI with
-`--additional-mcp-config`, with Copilot's own built-in servers off (`--disable-builtin-mcps`). The
-target repo's own MCP servers still load; one it names `factory` loses to the factory's own. The server gets a token
-of its own, with Issues and Pull requests write, the CI results read and Contents read (GraphQL
-shows a commit only with it), never Contents write; a
-retro's server also gets one that only files issues in asf-demo. Each task's tools are a row in
-`lib/tasks.ts` (`tools`), and the rules live in the server's code: every call goes in the run log;
+that the runner starts once per run, as itself and never as the agent's user, over HTTP on
+127.0.0.1 at a port the OS picks, and stops as the run ends. The agent's MCP config holds only its
+URL and a random bearer of the run's, which unlocks this run's tools and nothing else: no token is
+anywhere the agent can read. Claude Code gets it with `--mcp-config` and Copilot CLI with
+`--additional-mcp-config`, with Copilot's own built-in servers off (`--disable-builtin-mcps`); each
+CLI's flags live in `lib/agent.ts` alone. The target repo's own MCP servers still load; one it
+names `factory` loses to the factory's own. Each task's tools get a token of their own in the
+runner's process, with Issues and Pull requests write, the CI results read and Contents read
+(GraphQL shows a commit only with it), never Contents write; a retro's also get one that only
+files issues in asf-demo. A run has one tool list for all its tasks, and the rules, keyed to the
+task at work, live in the server's code: review alone submits a review, plan alone writes the
+plan, a task whose commits go in a PR alone stages one, a retro alone files retro tickets and reads
+run logs, and plan and review never prepare the checkout; every call goes in the run log;
 a write that holds one of the run's secrets or a token's shape is refused and fails the run; an
 exact duplicate of a write the run, or an earlier try of it, made is refused; after a hand-off, only
 replies and hand-offs go; plan hands off to implement only with the human input that approves it,
@@ -37,9 +43,8 @@ or without it on a clear ticket: a plan written in this run, on a ticket where p
 a mention of anyone outside the conversation loses its `@`. The end also scans the commits it
 would push the same way, and a hit refuses the push and fails the run.
 
-For a target repo with a Jira ticket tracker, the server also holds Jira's token, until the
-sandbox (#74): on Actions the agent runs as the same user, so it can read the server's environment
-in `/proc`, as it can the server's GitHub token. The Jira service account is no admin, and every
+For a target repo with a Jira ticket tracker, the server also holds Jira's token, in the runner's
+process, which the agent's own OS user can't read. The Jira service account is no admin, and every
 write through the tools is scanned for secrets.
 
 Beside the tools' reads, the runner puts what the agent needs of the ticket tracker in each
@@ -50,15 +55,18 @@ review, through `submit_review`. Why:
 [`docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md`](docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md).
 
 The agent commits; after each task that succeeded, the runner pushes the run's branch alone, when
-it has new commits. Implement and a retro stage the PR's title and body with `open_pr`; the runner
+it has new commits. It takes them as the agent made them, never through git in the agent's
+checkout as itself: the agent's own git writes them to a bundle, which the runner fetches into its
+own clone as data, scans (`--no-textconv --no-ext-diff`) and pushes from there. Commits that no
+longer descend from the run's branch, as after a rebase, go as one commit of their files. Implement and a retro stage the PR's title and body with `open_pr`; the runner
 opens the PR with `agent`, or puts the body on the open one; for implement, it then replies "I
 opened #N." or "I updated #N." (on a Jira ticket, a link to the PR), and the run reviews the PR
 next. Implement's `open_pr` takes its code review's result (`mustReview` in `lib/tasks.ts`): a PR
 without it is refused, so the task fails, and the result goes in the run's log. Why:
 [`docs/adr/0001-the-agent-gets-a-narrow-token.md`](docs/adr/0001-the-agent-gets-a-narrow-token.md).
 
-In asf-demo, Issues: write also files the retro tickets: a retro's tool server files them with a
-token for that alone, which no other task's server gets. A target run reads none of asf-demo's
+In asf-demo, Issues: write also files the retro tickets: a retro's tools file them with a
+token for that alone, which no other task's tools get. A target run reads none of asf-demo's
 tickets; another agent or a person combines and prunes them. Actions: write, on each repo the
 factory runs in, lets a run start its own next try, or another subject's run after a hand-off,
 with `workflow_dispatch`, and the Jira receiver start a run in asf-demo.
@@ -103,11 +111,12 @@ The runner enables corepack, so a target repo whose `package.json` names its `pa
 (pnpm, yarn) has it on PATH. A target repo sets itself up for the agent with a `factory:setup` script
 in its `package.json`, such as
 `"factory:setup": "pnpm install && pnpm exec playwright install --with-deps chromium"`: the runner runs it
-in the target checkout once per run, before the first task that may change code, with that package manager (`pnpm run factory:setup`; npm
+in the target checkout at most once per run, with that package manager (`pnpm run factory:setup`; npm
 without one), and skips it when there is none. A target repo with an `asf:setup` script from before the rename
 renames it to `factory:setup`: the runner runs no other. It runs only for the tasks that may change code and
-run the repo's checks: implement, comment response and retro (`setup` in `lib/tasks.ts`). Plan and
-review skip it, as a setup can take minutes. It runs with the job's environment
+run the repo's checks (`setup` in `lib/tasks.ts`): before implement's agent, and for a comment
+response or a retro when its agent calls the `prepare_checkout` tool, as it will change code. Plan
+and review never get it, as a setup can take minutes. It runs with the job's environment
 without the factory's secrets (`lib/setup.ts`): no App key or token, no Jira credentials, no
 Actions file that sets a later step's environment. Its output goes in the job's log and the run log; a setup that
 fails fails the run before the agent starts. Without one, the agent installs what it needs itself.
@@ -127,8 +136,10 @@ A run does one or more tasks on one ticket or PR, one after the other in one job
    - A PR that closes gets a retro when something went wrong on it, as its own run.
    - Input an earlier run already answered starts nothing; a run on an event without a route
      still answers input left unanswered.
-2. **The runner** (`lib/runner.ts`) does each task as a fresh CLI call with its own prompt and its
-   own factory tool server. After each task (`lib/runs.ts`): a `hand_off` goes on in the run;
+2. **The runner** (`lib/runner.ts`) does each task as a CLI call with its own prompt, against the
+   run's one factory tool server. The same task again right after itself, as plan after new input
+   in the warm window, carries on its agent's session (Sandcastle's `resumeSession`); a different
+   or stopped task starts afresh. After each task (`lib/runs.ts`): a `hand_off` goes on in the run;
    implement's or a retro's PR, and a fix a comment response pushed, get a review; a ticket's run
    hands input left on its PR to a comment response there before it ends. A reply without a
    hand-off ends the run. A hand-off to another subject, as from a PR's comment response to plan
@@ -150,9 +161,12 @@ factory keeps no state of its own between runs: the task labels, the working com
 One run at a time works on a subject: the run's job has a concurrency group per subject, with
 `cancel-in-progress: false`, so a run waits for the one at work, and a newer waiting run takes an
 older one's place; the routing step runs before that group, so an event the factory ignores never
-waits. Runs on a ticket and on its PR can overlap, so a PR run on `agent/<key>` whose ticket has
-`agent:working` posts nothing, and marks the input that started it with 👀; the ticket's run reads
-its PR at each task boundary, and its end starts the PR's run for input that came after.
+waits. Runs on a ticket and on its PR can overlap, so a PR run on `agent/<key>` whose ticket has a run at
+work posts nothing, and marks the input that started it with 👀; the ticket's run reads its PR at
+each task boundary, and its end starts the PR's run for input that came after. Whether a run is at
+work is read from the host, never from a label: `activeRun(subject)` behind the host adapter
+(`lib/base.ts` `Host`) lists the Actions runs in progress, whose names carry their subject
+(`factory · owner/name#42 · try 1`), so a run listening after its tasks counts too.
 
 ## Team repos
 
@@ -160,6 +174,7 @@ A team repo calls the central workflow on its events, as asf-demo does in
 `.github/workflows/factory-events.yml`:
 
 ```yaml
+run-name: factory · ${{ inputs.repo || github.repository }}#${{ inputs.number || github.event.issue.number || github.event.pull_request.number }} · try ${{ inputs.try || '1' }}
 on:
   issues: { types: [opened, edited, labeled] }
   issue_comment: { types: [created, edited] }
@@ -177,7 +192,9 @@ jobs:
     secrets: inherit
 ```
 
-The `if:` keeps the App's own events out, but for the runs the factory starts itself through
+The `run-name` carries the subject: a called workflow's own isn't used, and the factory reads
+whether a subject has a run at work from the names of the runs in progress. The `if:` keeps the
+App's own events out, but for the runs the factory starts itself through
 `workflow_dispatch`, which share the subject's concurrency group in the team repo. The factory
 works as the platform team's App, with installation tokens; the App, its variables and secrets
 (`FACTORY_APP_CLIENT_ID`, `FACTORY_APP_PRIVATE_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`) live in the
@@ -217,8 +234,8 @@ To set it up:
    `main`, `JIRA_API_TOKEN`, `JIRA_EMAIL` (the service account's) and `JIRA_WEBHOOK_SECRET`. The
    receiver starts a run of `factory.yml` in asf-demo per event, with the event as its input; an
    event of the service account's own starts nothing.
-2. In asf-demo's Actions: the secret `JIRA_API_TOKEN` and the variable `JIRA_EMAIL`, for the run,
-   and its tool server, whose environment the agent can read until the sandbox (#74).
+2. In asf-demo's Actions: the secret `JIRA_API_TOKEN` and the variable `JIRA_EMAIL`, for the run
+   and its tool server, in the runner's process alone.
 3. One admin webhook in Jira (System → WebHooks) to the receiver's `/api/jira`, with JQL
    `project = POR`, the events Issue created, Issue updated, Comment created and Comment updated,
    and the secret: the receiver checks its `X-Hub-Signature` (`sha256=<HMAC-SHA256 of the body>`).

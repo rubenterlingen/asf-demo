@@ -9,7 +9,7 @@ import { agentUserFrom } from "./agent-user.ts";
 import { connect, connectAsApp, type FactoryRepo, type Permissions } from "./github.ts";
 import type { Host, Run } from "./base.ts";
 import { eventFromWebhook, parseEvent, resume, type Event, type Webhook } from "./event.ts";
-import { parseKey, parseRepo, repoPath, type SubjectRef } from "./subject.ts";
+import { describeSubject, parseKey, parseRepo, repoPath, type SubjectRef } from "./subject.ts";
 
 export function required(name: string): string {
   const value = process.env[name];
@@ -83,12 +83,27 @@ export function connectRuns(): FactoryRepo {
 export const ownRepo = (): string => set("FACTORY_OWN_REPO") ?? required("GITHUB_REPOSITORY");
 
 /**
+ * Whether a run of the factory is at work on a subject, as Actions shows it (Q225): a run of
+ * `runs.repo` in progress, other than this one, whose name carries the subject, as the workflows'
+ * run-name has it: `factory · owner/name#42 · try 1`.
+ */
+export const actionsActiveRun =
+  (runs: FactoryRepo, self = process.env.GITHUB_RUN_ID) =>
+  async (subject: SubjectRef): Promise<boolean> => {
+    const name = `factory · ${describeSubject(subject)} · `;
+    return (await runs.gh.runsInProgress(runs.repo)).some(
+      (run) => run.name.startsWith(name) && String(run.id) !== self,
+    );
+  };
+
+/**
  * Starting a run on Actions: a dispatch of the workflow this run runs from, in the repo it runs
  * in, with the App's token, so the new run shares this one's concurrency group per subject.
  * GITHUB_WORKFLOW_REF names the workflow: a team repo's caller, or factory.yml itself.
  */
 export function actionsHost(): Host {
   return {
+    activeRun: (subject) => actionsActiveRun(connectRuns())(subject),
     startRun: async (subject, tryNumber) => {
       const runsIn = required("GITHUB_REPOSITORY");
       const [path = "", ref = ""] = required("GITHUB_WORKFLOW_REF").split("@");
@@ -163,7 +178,7 @@ export function readAgent(): { agent: AgentName; model: string; effort: Effort }
  * Files that pass state between the steps of one job, and each task's own. The runner's own in
  * `temp`, RUNNER_TEMP: the run's state and its private repo, from which it pushes. What the agent
  * works in or reads in the agent's folder (agentDir): its checkout, the run log, the MCP config,
- * and each task's folders.
+ * and each task's inputs.
  */
 export function stepFiles() {
   const temp = required("RUNNER_TEMP");
@@ -176,10 +191,8 @@ export function stepFiles() {
     agent,
     checkout: join(agent, "target"),
     logFile: join(agent, "run.log"),
-    /** The agent's MCP config, with the task's factory tool server (lib/tools/config.ts). */
+    /** The agent's MCP config: the run's factory tool server's URL and bearer (lib/tools/config.ts). */
     mcpConfig: join(agent, "factory-mcp.json"),
-    /** What the tool server knows of the task and the run. */
-    toolsScope: join(agent, "factory-tools.json"),
   };
 }
 

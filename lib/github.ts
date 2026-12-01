@@ -907,6 +907,16 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       await call("DELETE", "/installation/token");
     },
 
+    /** The runs of `repo`'s workflows at work now, newest first, up to 100: each its ID and its name. */
+    async runsInProgress(repo: string): Promise<{ id: number; name: string }[]> {
+      type Runs = { workflow_runs: { id: number; display_title: string }[] };
+      const { workflow_runs } = await call<Runs>(
+        "GET",
+        `/repos/${repo}/actions/runs?status=in_progress&per_page=100`,
+      );
+      return workflow_runs.map((run) => ({ id: run.id, name: run.display_title }));
+    },
+
     /**
      * Starts `.github/workflows/<file>` in `repo` on `ref`: the new run's ID, which API version
      * 2026-03-10 returns, or none when GitHub answers without it; and GitHub's clock then.

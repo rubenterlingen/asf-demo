@@ -208,6 +208,8 @@ export class FakeGitHub {
   failCalls: ((method: string, path: string) => boolean) | undefined;
   /** Makes every listing of a workflow's runs fail. */
   failRunListings = false;
+  /** Listing the repo's runs, as by their status, fails. */
+  failRunsListing = false;
   /** How many listings of a workflow's runs leave out its newest run, as one GitHub hasn't listed yet. */
   unlistedRuns = 0;
   /**
@@ -1060,6 +1062,7 @@ export class FakeGitHub {
       return { status: 200, body: { total_count: workflow_runs.length, workflow_runs } };
     }
     if (method === "GET" && path === "/runs") {
+      if (this.failRunsListing) return { status: 500, body: { message: "Boom" } };
       // Newest first, filtered by `status`, `per_page` (30 by default, at most 100) to a page.
       const status = query.get("status");
       const perPage = Math.min(Number(query.get("per_page") ?? 30), 100);
@@ -1152,8 +1155,20 @@ export class FakeGitHub {
     if (unexpected.length) {
       return { status: 422, body: { message: `Unexpected inputs provided: ${JSON.stringify(unexpected)}` } };
     }
+    // An expression's first part that is set: an input, the repo, or a quoted literal.
+    const value = (part: string): string => {
+      const input = /^inputs\.([\w-]+)$/.exec(part)?.[1];
+      if (input !== undefined) return inputs[input] ?? "";
+      if (part === "github.repository") return FACTORY_REPO;
+      return /^'(.*)'$/.exec(part)?.[1] ?? "";
+    };
     const fill = (text: string) =>
-      text.replace(/\$\{\{\s*inputs\.([\w-]+)\s*\}\}/g, (_, name: string) => inputs[name] ?? "");
+      text.replace(/\$\{\{\s*(.+?)\s*\}\}/g, (_, expression: string) =>
+        expression
+          .split("||")
+          .map((part) => value(part.trim()))
+          .reduce((first, next) => first || next, ""),
+      );
     const title = fill(/^run-name: (.+)$/m.exec(yaml)?.[1] ?? file);
     const group = fill(/^concurrency:\n {2}group: (.+)$/m.exec(yaml)?.[1] ?? "");
     const cancel = /^concurrency:\n.*\n {2}cancel-in-progress: true$/m.test(yaml);
@@ -1182,6 +1197,19 @@ export class FakeGitHub {
     this.writes.push(`start ${file}`);
     const url = `https://api.github.com/repos/${FACTORY_REPO}/actions/runs/${String(run.id)}`;
     return { status: 200, body: { workflow_run_id: run.id, run_url: url, html_url: url } };
+  }
+
+  /**
+   * A run of the factory at work on `key` in this repo, as Actions lists it while its job runs:
+   * dispatched as a run of its own would be, and in progress.
+   */
+  runAtWork(key: string): WorkflowRun {
+    this.startWorkflow("factory-events.yml", "main", { repo: this.repo, number: key, try: "1" });
+    const run = this.workflowRuns.at(-1);
+    if (!run) throw new Error("No run started.");
+    run.status = "in_progress";
+    run.startedAt = this.now();
+    return run;
   }
 
   /** The artifacts uploaded so far, by name; an artifact's ID is its place in this list, from 1. */

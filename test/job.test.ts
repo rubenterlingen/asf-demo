@@ -901,7 +901,7 @@ test("the runner runs the target's factory:setup in its checkout before the agen
   assert.ok(env.PATH?.includes(world.bin), "the run's PATH");
 });
 
-test("the runner runs factory:setup only for a task that may change code: implement does, plan and review skip it", async () => {
+test("the runner runs factory:setup before the agent only for implement: plan, review and comment response skip it", async () => {
   const marker = join(world.dir, "setup-ran");
   world.commitToMain({
     "package.json": packageJson(`node -e "require('fs').writeFileSync(process.argv[1], '')" ${marker}`),
@@ -913,6 +913,7 @@ test("the runner runs factory:setup only for a task that may change code: implem
   for (const [task, number] of [
     ["plan", 7],
     ["review", 8],
+    ["comment-response", 8],
   ] as const) {
     const job = world.job({ number, task, claude: { reply: "Done." } });
     const { begin, run } = await job.all();
@@ -929,6 +930,48 @@ test("the runner runs factory:setup only for a task that may change code: implem
   const { run } = await world.job({ number: 7 }).all();
   assert.equal(run.code, 0, run.output);
   assert.ok(existsSync(marker), "implement runs factory:setup");
+});
+
+test("comment response runs factory:setup with prepare_checkout when it will change code, once per run", async () => {
+  const marker = join(world.dir, "setup-ran");
+  world.commitToMain({
+    "package.json": packageJson(
+      `node -e "require('fs').appendFileSync(process.argv[1], 'ran\\n')" ${marker}`,
+    ),
+  });
+  world.branch("agent/7");
+  world.gh.addSubject(7, "ticket");
+  world.gh.addSubject(8, "pr", "agent/7");
+  const out = join(world.dir, "tools.json");
+  const job = world.job({
+    number: 8,
+    task: "comment-response",
+    claude: {
+      tasks: {
+        "comment-response": {
+          tools: { calls: [{ name: "prepare_checkout" }, { name: "prepare_checkout" }], out },
+          reply: "Done.",
+        },
+      },
+    },
+  });
+
+  const { run } = await job.all();
+
+  assert.equal(run.code, 0, run.output);
+  assert.match(run.output, /comment-response skips factory:setup\./, "not before the agent");
+  assert.equal(readFileSync(marker, "utf8"), "ran\n", "once");
+  const answers = JSON.parse(readFileSync(out, "utf8")) as {
+    content: { text: string }[];
+    isError?: boolean;
+  }[];
+  assert.deepEqual(
+    answers.map((a) => [a.isError ?? false, a.content[0]?.text]),
+    [
+      [false, "factory:setup ran: the checkout is ready."],
+      [false, "factory:setup already ran in this run: the checkout is ready."],
+    ],
+  );
 });
 
 test("factory:setup runs with the package manager the repo names", async () => {
@@ -1492,7 +1535,7 @@ test("each task's agent reads the repo with git, and gets no gh token: its tool 
   }
 });
 
-test("the agent writes through the run's factory tools, on Claude Code and on Copilot, whose server holds a token that can't push", async () => {
+test("the agent writes through the run's factory tools, on Claude Code and on Copilot: its MCP config holds only the server's URL and the run's bearer", async () => {
   for (const [agent, number] of [
     ["claude", 7],
     ["copilot", 9],
@@ -1520,15 +1563,21 @@ test("the agent writes through the run's factory tools, on Claude Code and on Co
       "reply",
       "with the run's tag",
     );
-    const config = JSON.parse(readFileSync(join(job.agentDir, "factory-mcp.json"), "utf8")) as {
-      mcpServers: { factory: { env: Record<string, string> } };
+    const text = readFileSync(join(job.agentDir, "factory-mcp.json"), "utf8");
+    const config = JSON.parse(text) as {
+      mcpServers: { factory: { type: string; url: string; headers: Record<string, string> } };
     };
     assert.deepEqual(Object.keys(config.mcpServers), ["factory"], "the server is named factory");
-    assert.deepEqual(
-      world.gh.tokenPermissions.get(config.mcpServers.factory.env.FACTORY_TOOLS_TOKEN ?? ""),
-      { issues: "write", pull_requests: "write", checks: "read", statuses: "read", contents: "read" },
-      "Issues and Pull requests, never Contents: write",
-    );
+    const { type, url, headers, ...rest } = config.mcpServers.factory;
+    assert.equal(type, "http");
+    assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+    assert.deepEqual(Object.keys(headers), ["Authorization"]);
+    assert.match(headers.Authorization ?? "", /^Bearer \S{32,}$/);
+    assert.deepEqual(rest, agent === "copilot" ? { tools: ["*"] } : {}, "nothing else: no command, no env");
+    for (const token of world.gh.tokenPermissions.keys())
+      assert.ok(!text.includes(token), "no token of the App's is in the config");
+    // The server stopped with the run: its URL answers no more.
+    await assert.rejects(fetch(url, { method: "POST", headers, body: "{}" }));
     assert.match(job.uploadedLog() ?? "", /factory reply ok/, "the call is in the run log");
     const flags = readFileSync(args, "utf8");
     if (agent === "copilot") {

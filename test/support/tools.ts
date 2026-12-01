@@ -1,40 +1,37 @@
-// Starts the factory tool server (lib/tools/server.ts) as the agent's CLI does, over stdio, against the
-// fakes, and talks MCP to it: a test calls the tools as an agent would.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { createInterface } from "node:readline";
+// Starts the run's factory tool server (lib/tools/server.ts) as the runner does, in this process,
+// serves one task's tools against the fakes, and talks MCP to it over HTTP, with the run's bearer,
+// as the agent's CLI does: a test calls the tools as an agent would.
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { connectAsApp, type Permissions } from "../../lib/github.ts";
 import { parseRepo } from "../../lib/subject.ts";
 import { TOOLS_TOKEN } from "../../lib/tools/config.ts";
 import type { ToolScope } from "../../lib/tools/scope.ts";
+import { startToolServer, taskTools, type ToolHost } from "../../lib/tools/server.ts";
 import { APP_KEYS, CLIENT_ID } from "./fake-github.ts";
 import { REPO, type World } from "./world.ts";
-
-const ROOT = resolve(import.meta.dirname, "../..");
 
 /** The run's reply tag in the scope the tests start the server with. */
 export const REPLY_TAG = "<!-- factory-reply 9001-1 2026-01-01T00:00:00.000Z task=test -->";
 
 export type ToolResult = { text: string; isError: boolean };
 
+/** What a test gives the task's tools beside its scope. */
+export type TaskOptions = {
+  /** The run's other secret values, which no write may hold. */
+  secrets?: string[];
+  /** What prepare_checkout runs, for a task that may change code. */
+  prepareCheckout?: () => Promise<string>;
+};
+
 export class Tools {
-  private readonly child: ChildProcessWithoutNullStreams;
-  private readonly waiting = new Map<number, (message: Record<string, unknown>) => void>();
   private next = 1;
   readonly scope: ToolScope;
-  stderr = "";
+  readonly host: ToolHost;
 
-  private constructor(child: ChildProcessWithoutNullStreams, scope: ToolScope) {
-    this.child = child;
+  private constructor(host: ToolHost, scope: ToolScope) {
+    this.host = host;
     this.scope = scope;
-    child.stderr.on("data", (chunk: Buffer) => (this.stderr += chunk.toString()));
-    createInterface({ input: child.stdout }).on("line", (line) => {
-      const message = JSON.parse(line) as Record<string, unknown>;
-      const id = message.id as number;
-      this.waiting.get(id)?.(message);
-      this.waiting.delete(id);
-    });
   }
 
   /**
@@ -45,7 +42,7 @@ export class Tools {
   static async start(
     world: World,
     scope: Partial<ToolScope> & { task: string; key: string },
-    env: Record<string, string> = {},
+    options: TaskOptions = {},
     permissions: Permissions = TOOLS_TOKEN,
   ): Promise<Tools> {
     const { token } = await connectAsApp({
@@ -69,37 +66,43 @@ export class Tools {
       failFile: join(world.dir, "tools-failed"),
       ...rest,
     };
-    const scopeFile = join(world.dir, "tools-scope.json");
-    writeFileSync(scopeFile, JSON.stringify(full));
-    const child = spawn(process.execPath, [join(ROOT, "lib/tools/server.ts"), scopeFile], {
-      cwd: world.dir,
-      env: {
-        PATH: process.env.PATH,
-        NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE,
-        ...world.env,
-        FACTORY_TOOLS_TOKEN: token,
-        ...env,
-      },
-    });
-    const tools = new Tools(child, full);
+    const host = await startToolServer();
+    host.serve(
+      taskTools({
+        scope: full,
+        token,
+        secrets: options.secrets ?? [],
+        env: world.env,
+        ...(options.prepareCheckout ? { prepareCheckout: options.prepareCheckout } : {}),
+      }),
+    );
+    const tools = new Tools(host, full);
     await tools.request("initialize", {
       protocolVersion: "2025-06-18",
       capabilities: {},
       clientInfo: { name: "test", version: "1" },
     });
-    tools.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+    await tools.post({ jsonrpc: "2.0", method: "notifications/initialized" });
     return tools;
   }
 
-  request(method: string, params: unknown = {}): Promise<Record<string, unknown>> {
-    const id = this.next++;
-    return new Promise((done, fail) => {
-      this.waiting.set(id, done);
-      this.child.once("exit", () => {
-        fail(new Error(`The tool server exited: ${this.stderr}`));
-      });
-      this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+  /** POSTs `body` to the server with `bearer`, the run's by default. */
+  post(body: unknown, bearer: string | null = this.host.bearer): Promise<Response> {
+    return fetch(this.host.url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        ...(bearer === null ? {} : { Authorization: `Bearer ${bearer}` }),
+      },
+      body: JSON.stringify(body),
     });
+  }
+
+  async request(method: string, params: unknown = {}): Promise<Record<string, unknown>> {
+    const response = await this.post({ jsonrpc: "2.0", id: this.next++, method, params });
+    if (!response.ok) throw new Error(`The tool server answered ${String(response.status)}.`);
+    return (await response.json()) as Record<string, unknown>;
   }
 
   /** The names of the tools the server offers. */
@@ -126,9 +129,6 @@ export class Tools {
   }
 
   async stop(): Promise<void> {
-    if (this.child.exitCode !== null) return;
-    const exited = new Promise((done) => this.child.once("exit", done));
-    this.child.stdin.end();
-    await exited;
+    await this.host.stop();
   }
 }

@@ -1,48 +1,98 @@
-// The factory tool server, as the agent's CLI starts it over stdio for one run:
-// node lib/tools/server.ts <scope file>. Its credentials come in its environment: FACTORY_TOOLS_TOKEN,
-// a token for the target repo with Issues and Pull requests write alone, never Contents write;
-// FACTORY_TOOLS_FACTORY_TOKEN, for a retro's factory tickets; Jira's, as lib/jira.ts reads them; and
-// FACTORY_TOOLS_SECRETS, a JSON list of the run's other secret values, which no write may hold.
+// The run's factory tool server (Q200, Q226): the runner starts it once per run, in its own process
+// and as its own OS user, never the agent's, on 127.0.0.1 at a port the OS picks, with a random
+// bearer of the run's. The agent's MCP config holds only its URL and that bearer (config.ts): the
+// tokens the tools write with live in the runner's process alone. One tool list for the whole run;
+// each task's own scope, tokens and rules come in with `serve` at the task's start, and go at its
+// end, when every call is refused until the next task. The runner stops it as the run ends.
+import { randomBytes } from "node:crypto";
 import { connect, githubIssues } from "../github.ts";
 import { parseRepo } from "../subject.ts";
-import { connectTrackers } from "../trackers.ts";
-import { serveMcp } from "./mcp.ts";
-import { readScope } from "./scope.ts";
-import { factoryTools, type Filing } from "./tools.ts";
 import type { TicketTracker } from "../tracker.ts";
+import { connectTrackers } from "../trackers.ts";
+import { serveMcp, type ToolServer } from "./mcp.ts";
+import type { ToolScope } from "./scope.ts";
+import { factoryTools, listTools, type Filing } from "./tools.ts";
 
-/** The environment variables whose values are the run's secrets, wherever the server finds them. */
+/** The run's tool server: where the agent reaches it, with what, and the task it serves now. */
+export type ToolHost = {
+  url: string;
+  /** The run's own bearer: it unlocks this server's tools, for this run, and nothing else. */
+  bearer: string;
+  /** Serves `task`'s tools from now on; none between tasks, when every call is refused. */
+  serve: (task: ToolServer | undefined) => void;
+  stop: () => Promise<void>;
+};
+
+/** Starts the run's tool server, serving no task yet. */
+export async function startToolServer(): Promise<ToolHost> {
+  const bearer = randomBytes(32).toString("base64url");
+  let current: ToolServer | undefined;
+  const listener = await serveMcp(
+    {
+      name: "factory",
+      version: "1",
+      list: listTools,
+      call: (name, args) =>
+        current
+          ? current.call(name, args)
+          : Promise.resolve({
+              text: "No task is at work: the factory tools wait for the next.",
+              isError: true,
+            }),
+    },
+    bearer,
+  );
+  return {
+    url: listener.url,
+    bearer,
+    serve: (task) => {
+      current = task;
+    },
+    stop: listener.stop,
+  };
+}
+
+/** The environment variables whose values are the run's secrets, which no write may hold. */
 const SECRET_VARIABLES = [
-  "FACTORY_TOOLS_TOKEN",
-  "FACTORY_TOOLS_FACTORY_TOKEN",
+  "FACTORY_APP_PRIVATE_KEY",
+  "FACTORY_ACTIONS_TOKEN",
   "JIRA_API_TOKEN",
   "CLAUDE_CODE_OAUTH_TOKEN",
   "COPILOT_GITHUB_TOKEN",
 ];
 
-/** The factory's own tracker as a run's server holds it: it files tickets, and reads none. */
+/** The factory's own tracker as a task's tools hold it: it files tickets, and reads none. */
 const filingOnly = (tracker: TicketTracker): Filing["tracker"] => ({
   create: (repo, ticket) => tracker.create(repo, ticket),
   reference: (ticket, from) => tracker.reference(ticket, from),
 });
 
-const [scopeFile] = process.argv.slice(2);
-if (!scopeFile) throw new Error("Usage: node lib/tools/server.ts <scope file>");
-const scope = readScope(scopeFile);
-const token = process.env.FACTORY_TOOLS_TOKEN;
-if (!token) throw new Error("FACTORY_TOOLS_TOKEN is not set.");
-const gh = connect({ apiUrl: scope.apiUrl, token });
-const factoryToken = process.env.FACTORY_TOOLS_FACTORY_TOKEN;
-const secrets = [
-  ...(JSON.parse(process.env.FACTORY_TOOLS_SECRETS ?? "[]") as string[]),
-  ...SECRET_VARIABLES.map((name) => process.env[name] ?? ""),
-].filter(Boolean);
-
-await serveMcp(
-  factoryTools({
+/**
+ * One task's tools: `scope`, the git host with `token` (TOOLS_TOKEN's permissions on the target),
+ * a retro's `factoryToken` for its factory tickets, Jira's credentials from `env`, and the run's
+ * `secrets`, beside `env`'s and the tokens, which no write may hold.
+ */
+export function taskTools({
+  scope,
+  token,
+  factoryToken,
+  secrets,
+  env,
+  prepareCheckout,
+}: {
+  scope: ToolScope;
+  token: string;
+  factoryToken?: string;
+  secrets: readonly string[];
+  env: NodeJS.ProcessEnv;
+  /** Runs the target's factory:setup, once per job: what prepare_checkout says it did. */
+  prepareCheckout?: () => Promise<string>;
+}): ToolServer {
+  const gh = connect({ apiUrl: scope.apiUrl, token });
+  return factoryTools({
     scope,
     gh,
-    trackers: connectTrackers(gh, process.env),
+    trackers: connectTrackers(gh, env),
     ...(scope.factory && factoryToken
       ? {
           factory: {
@@ -51,8 +101,12 @@ await serveMcp(
           },
         }
       : {}),
-    secrets,
-  }),
-  process.stdin,
-  process.stdout,
-);
+    secrets: [
+      token,
+      factoryToken ?? "",
+      ...secrets,
+      ...SECRET_VARIABLES.map((name) => env[name] ?? ""),
+    ].filter(Boolean),
+    ...(prepareCheckout ? { prepareCheckout } : {}),
+  });
+}

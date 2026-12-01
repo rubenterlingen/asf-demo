@@ -31,6 +31,8 @@ export type DoneStep = Step & {
   pushed?: boolean;
   /** A person stopped the task before it finished: its work, if any, went to `agent/<key>-wip`, never the run's branch. */
   stopped?: boolean;
+  /** The agent's session, which the same task right after it carries on (Q229). */
+  session?: string;
 };
 
 /** What a person's entry asks of the task at work, as the classifier sorts it (Q216). */

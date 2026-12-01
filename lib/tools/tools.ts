@@ -1,8 +1,9 @@
 // The factory tools: the agent's only route out, in the glossary's verbs, built on the ticket
 // tracker (lib/tracker.ts) and the git host. The rules live here, in code, not in the prompts:
-// a task gets only its own tools (lib/tasks.ts `tools`), scope comes from the run (scope.ts),
-// every call goes in the run log, and every write is scanned for the run's secrets, checked
-// against the run's earlier writes, and has its mentions of strangers made plain text.
+// one tool list for the whole run (Q226, Q227), and rules keyed to the running task (ruledOut,
+// hand_off's targets and plan gate), scope comes from the run (scope.ts), every call goes in the
+// run log, and every write is scanned for the run's secrets, checked against the run's earlier
+// writes, and has its mentions of strangers made plain text.
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readTag, workingBody, workingComments } from "../reply.ts";
@@ -11,7 +12,15 @@ import { RETRO_TICKET } from "../labels.ts";
 import { commentsOn } from "../comments.ts";
 import { repeatLimit, sameSubject, stepName } from "../runs.ts";
 import { GITHUB_KEY, isKey, type SubjectRef, type TargetRepo } from "../subject.ts";
-import { handsOffToOf, isTask, labelOf, mustReview, toolsOf } from "../tasks.ts";
+import {
+  afterCloseOf,
+  handsOffToOf,
+  isTask,
+  labelOf,
+  mustReview,
+  preparesCheckout,
+  prOf as deliversPr,
+} from "../tasks.ts";
 import type { SubjectView, TicketTracker } from "../tracker.ts";
 import { namingTicket, prNaming, ticketsOfPr, type Trackers } from "../trackers.ts";
 import type { ToolAnswer, ToolDefinition, ToolServer } from "./mcp.ts";
@@ -32,6 +41,8 @@ export type ToolContext = {
   factory?: Filing;
   /** The run's secret values, which no write may hold. */
   secrets: readonly string[];
+  /** Runs the target's factory:setup in the checkout, once per job: what it did, in a line. */
+  prepareCheckout?: () => Promise<string>;
 };
 
 /** A ticket tracker that only files tickets, and the repo it files them in. */
@@ -574,6 +585,15 @@ const TOOLS: Record<ToolName, Tool> = {
       return { linked: ref };
     },
   },
+
+  prepare_checkout: {
+    description:
+      "Sets your checkout up for changing code: runs the target repo's own factory:setup, once per run, so its tools, such as browsers for e2e tests, are in place for its checks. Call it before you change code, and only then.",
+    params: {},
+    write: false,
+    run: async (_, { prepareCheckout }) =>
+      prepareCheckout ? await prepareCheckout() : refuse("This run can't prepare its checkout."),
+  },
 };
 
 /** A parameter as JSON Schema. */
@@ -612,10 +632,53 @@ function fits(param: Param, value: unknown): boolean {
 
 const isTool = (name: string): name is ToolName => Object.hasOwn(TOOLS, name);
 
-/** The factory tool server for one run: the task's own tools, under its rules. */
+/**
+ * Why `task` may not call `name`, or undefined when it may: the rules keyed to the running task,
+ * as every task lists the same tools.
+ */
+function ruledOut(name: ToolName, task: string): string | undefined {
+  switch (name) {
+    case "submit_review":
+      return task === "review" ? undefined : "submit_review is review's alone.";
+    case "write_plan":
+      return task === "plan" ? undefined : "write_plan is plan's alone.";
+    case "open_pr":
+      return deliversPr(task)
+        ? undefined
+        : `${task} opens no PR: open_pr is for a task whose commits go in one.`;
+    case "file_retro_ticket":
+    case "read_run_log":
+      return afterCloseOf(task) ? undefined : `${name} is a retro's alone.`;
+    case "prepare_checkout":
+      return preparesCheckout(task) ? undefined : `${task} never gets factory:setup: it changes no code.`;
+    default:
+      return undefined;
+  }
+}
+
+/** The tools every task of a run lists, as `tools/list` describes them. */
+export function listTools(): ToolDefinition[] {
+  return (Object.keys(TOOLS) as ToolName[]).map((name) => {
+    const { description, params } = TOOLS[name];
+    const required = Object.entries(params)
+      .filter(([, p]) => !p.optional)
+      .map(([key]) => key);
+    return {
+      name,
+      description,
+      inputSchema: {
+        type: "object",
+        properties: Object.fromEntries(Object.entries(params).map(([key, p]) => [key, schemaOf(p)])),
+        required,
+        additionalProperties: false,
+      },
+    };
+  });
+}
+
+/** One task's factory tools: the run's list, under the task's rules. */
 export function factoryTools(context: ToolContext): ToolServer {
   const { scope } = context;
-  const own = toolsOf(scope.task);
   const subject = scope.subject;
   const tracker = context.trackers.of(subject);
   // The people in the conversation as the run started: the only ones a write may mention.
@@ -639,7 +702,9 @@ export function factoryTools(context: ToolContext): ToolServer {
       log(`factory ${name} ${what} ${String(Date.now() - started)}ms ${shown(args, context.secrets)}`);
     };
     try {
-      if (!isTool(name) || !own.includes(name)) return refuse(`${name} isn't one of ${scope.task}'s tools.`);
+      if (!isTool(name)) return refuse(`${name} isn't one of the factory's tools.`);
+      const ruled = ruledOut(name, scope.task);
+      if (ruled) refuse(ruled);
       const tool = TOOLS[name];
       for (const [key, param] of Object.entries(tool.params)) {
         const value = args[key];
@@ -692,23 +757,5 @@ export function factoryTools(context: ToolContext): ToolServer {
     }
   };
 
-  const list = (): ToolDefinition[] =>
-    own.map((name) => {
-      const { description, params } = TOOLS[name];
-      const required = Object.entries(params)
-        .filter(([, p]) => !p.optional)
-        .map(([key]) => key);
-      return {
-        name,
-        description,
-        inputSchema: {
-          type: "object",
-          properties: Object.fromEntries(Object.entries(params).map(([key, p]) => [key, schemaOf(p)])),
-          required,
-          additionalProperties: false,
-        },
-      };
-    });
-
-  return { name: "factory", version: "1", list, call };
+  return { name: "factory", version: "1", list: listTools, call };
 }

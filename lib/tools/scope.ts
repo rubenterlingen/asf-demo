@@ -1,9 +1,9 @@
-// What the factory tool server knows of its task, from a file the runner writes before the task:
-// the task, its subject, its tags, and what the run as a whole knows. The agent never names any of it in a call: no tool takes a repo, project or URL.
-import { readFileSync } from "node:fs";
+// What the factory tool server knows of the task at work, which the runner hands it at the task's
+// start (server.ts): the task, its subject, its tags, and what the run as a whole knows. The agent
+// never names any of it in a call: no tool takes a repo, project or URL.
 import type { SubjectRef } from "../subject.ts";
 
-/** The factory tools, by name: the reads, then the writes. */
+/** The factory tools, by name: the reads, the writes, then the one that sets the checkout up. */
 export const READ_TOOLS = ["read_conversation", "find_tickets", "read_checks", "read_run_log"] as const;
 export const WRITE_TOOLS = [
   "reply",
@@ -17,11 +17,13 @@ export const WRITE_TOOLS = [
   "file_ticket",
   "link_ticket",
 ] as const;
-export type ToolName = (typeof READ_TOOLS)[number] | (typeof WRITE_TOOLS)[number];
+export const CHECKOUT_TOOLS = ["prepare_checkout"] as const;
+export type ToolName =
+  (typeof READ_TOOLS)[number] | (typeof WRITE_TOOLS)[number] | (typeof CHECKOUT_TOOLS)[number];
 
 /**
- * What the run as a whole knows, which outlasts each task's server: the runner keeps it, and hands
- * it to every task's server in its scope. The server keeps none of its own.
+ * What the run as a whole knows, which outlasts each task: the runner keeps it, and hands it to the
+ * server with every task's scope. The server keeps none of its own.
  */
 export type RunScope = {
   /** The run's own subject, where its working comment is. */
@@ -54,10 +56,7 @@ export type ToolScope = {
   head?: string;
   /** The run log, where each call gets a line (lib/run-log.ts). */
   runLog: string;
-  /**
-   * The writes the task has made, one JSON line each: the server reads it on every call, as the
-   * agent's CLI may start it afresh for each of its iterations.
-   */
+  /** The writes the task has made, one JSON line each, in the runner's own folder: the server reads it on every call. */
   journal: string;
   /** Written when a write held a secret: the run has failed, and End fails it. */
   failFile: string;
@@ -66,5 +65,3 @@ export type ToolScope = {
   /** The factory's own repo, owner/name: a retro's factory tickets go in its tracker. */
   factory?: string;
 };
-
-export const readScope = (file: string): ToolScope => JSON.parse(readFileSync(file, "utf8")) as ToolScope;

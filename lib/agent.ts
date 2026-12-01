@@ -1,5 +1,8 @@
-// Runs a task's prompt through Sandcastle, on Claude Code or GitHub Copilot CLI, in the target checkout.
+// Runs a task's prompt through Sandcastle, on Claude Code or GitHub Copilot CLI, in the target
+// checkout, with the run's factory tools; or asks one short question with no tools at all. What is
+// particular to each CLI, its flags and its MCP config, lives here alone.
 import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { claudeCode, copilot, Output, run } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import type { Result } from "./base.ts";
@@ -24,8 +27,12 @@ export type Task = {
   checkout: string;
   /** The run log: Sandcastle's lines and the tool server's, each with its time (lib/run-log.ts). */
   logFile: string;
-  /** The MCP config that starts the run's factory tool server (lib/tools/config.ts). */
+  /** The MCP config that names the run's factory tool server (lib/tools/config.ts). */
   mcpConfig: string;
+  /** The agent's home folder, where its CLI keeps its sessions. */
+  home: string;
+  /** The session of the same task's earlier run, which this run carries on (Q229); none starts afresh. */
+  resume?: string;
   signal: AbortSignal;
   /**
    * How the CLI's command runs as the agent's own OS user (lib/agent-user.ts), keeping only the
@@ -73,13 +80,37 @@ function withFlags<T extends { buildPrintCommand: (options: never) => { command:
   };
 }
 
-/** The CLI as Sandcastle runs it, with `flags`, as the agent's own user when `as` is given. */
-const cli = (agent: AgentName, model: string, effort: Effort, flags: string, as?: RunAs) => {
+/**
+ * The CLI as Sandcastle runs it, with `flags`, as the agent's own user when `as` is given, finding
+ * its sessions in `home`, the agent's home, for a resume.
+ */
+const cli = (agent: AgentName, model: string, effort: Effort, flags: string, home: string, as?: RunAs) => {
   const user = as ? { run: as, name: agent } : undefined;
   return agent === "copilot"
-    ? withFlags(copilot(model, { captureSessions: false, effort }), flags, user)
-    : withFlags(claudeCode(model, { effort }), flags, user);
+    ? withFlags(
+        copilot(model, {
+          captureSessions: false,
+          effort,
+          sessionStorage: { hostSessionsDir: join(home, ".copilot", "session-state") },
+        }),
+        flags,
+        user,
+      )
+    : withFlags(
+        claudeCode(model, { effort, sessionStorage: { hostProjectsDir: join(home, ".claude", "projects") } }),
+        flags,
+        user,
+      );
 };
+
+/**
+ * The entry of the run's factory tool server in the CLI's MCP config: its URL, and the run's bearer
+ * in the header each request carries. Copilot CLI lists the tools it may call; `*` is all of them.
+ */
+export function mcpServerOf(agent: AgentName, { url, bearer }: { url: string; bearer: string }) {
+  const server = { type: "http", url, headers: { Authorization: `Bearer ${bearer}` } };
+  return agent === "copilot" ? { ...server, tools: ["*"] } : server;
+}
 
 /**
  * Copilot CLI's flags for the run's factory tool server, and `--allow-all-paths`: Sandcastle passes
@@ -99,25 +130,53 @@ const toolFlags = (agent: AgentName, mcpConfig: string): string =>
     ? `--allow-all-paths --additional-mcp-config ${quote(`@${mcpConfig}`)} --disable-builtin-mcps`
     : `--mcp-config ${quote(mcpConfig)}`;
 
-/** Succeeds only when the agent emits the completion signal within `maxIterations`. */
-export async function runTask(task: Task): Promise<{ result: Result; message?: string }> {
+/**
+ * The flags that leave a question's CLI no tools at all: none of its own, and no MCP server, the
+ * target's, the user's or the CLI's built-in ones.
+ */
+const NO_TOOLS: Record<AgentName, string> = {
+  claude: `--tools '' --strict-mcp-config`,
+  copilot: `--available-tools '' --disable-builtin-mcps`,
+};
+
+/** The session a run's agent worked in: its last iteration's, if the CLI named one. */
+const sessionOf = (iterations: readonly { sessionId?: string }[]): string | undefined =>
+  iterations.findLast((i) => i.sessionId)?.sessionId;
+
+/**
+ * Succeeds only when the agent emits the completion signal within `maxIterations`: one, for a run
+ * that resumes a session, as Sandcastle resumes only a run's first. With the agent's session, for
+ * a later resume.
+ */
+export async function runTask(task: Task): Promise<{ result: Result; message?: string; session?: string }> {
   const log = openRunLog(task.logFile);
   try {
     const outcome = await run({
       name: task.name,
-      agent: cli(task.agent, task.model, task.effort, toolFlags(task.agent, task.mcpConfig), task.as),
+      agent: cli(
+        task.agent,
+        task.model,
+        task.effort,
+        toolFlags(task.agent, task.mcpConfig),
+        task.home,
+        task.as,
+      ),
       sandbox: noSandbox(),
       cwd: task.checkout,
       promptFile: task.promptFile,
       promptArgs: referencedArgs(await readFile(task.promptFile, "utf8"), task.promptArgs),
-      maxIterations: task.maxIterations,
+      maxIterations: task.resume ? 1 : task.maxIterations,
+      ...(task.resume ? { resumeSession: task.resume } : {}),
       logging: { type: "file", path: log.sandcastleLog },
       signal: task.signal,
     });
-    if (outcome.completionSignal !== undefined) return { result: "success" };
+    const session = sessionOf(outcome.iterations);
+    const withSession = session ? { session } : {};
+    if (outcome.completionSignal !== undefined) return { result: "success", ...withSession };
     return {
       result: "failed",
       message: `The agent never emitted the completion signal (${String(outcome.iterations.length)} iterations).`,
+      ...withSession,
     };
   } catch (error) {
     if (task.signal.aborted) return { result: "cancelled" };
@@ -127,17 +186,22 @@ export async function runTask(task: Task): Promise<{ result: Result; message?: s
   }
 }
 
-/** A short call that answers with one word in an XML tag: the agent, its prompt and where it runs. */
+/**
+ * A short call that answers with one word in an XML tag: the agent, its prompt, and the folder it
+ * runs in, which should hold nothing: an empty one of its own, outside any checkout.
+ */
 export type Question = Pick<
   Task,
-  "agent" | "name" | "promptFile" | "promptArgs" | "model" | "checkout" | "logFile" | "signal" | "as"
+  "agent" | "name" | "promptFile" | "promptArgs" | "model" | "logFile" | "signal" | "as" | "home"
 > & {
   /** The tag the answer comes in, which the prompt names. */
   tag: string;
+  /** Where the CLI runs: an empty folder, so no repo's instructions or MCP servers load. */
+  dir: string;
 };
 
 /**
- * Asks the agent one short question, with no factory tools and a low effort: what it printed in
+ * Asks the agent one short question, with no tools at all and a low effort: what it printed in
  * `question.tag`, or undefined when it printed none, failed or was stopped.
  */
 export async function ask(question: Question): Promise<string | undefined> {
@@ -145,9 +209,9 @@ export async function ask(question: Question): Promise<string | undefined> {
   try {
     const outcome = await run({
       name: question.name,
-      agent: cli(question.agent, question.model, "low", "", question.as),
+      agent: cli(question.agent, question.model, "low", NO_TOOLS[question.agent], question.home, question.as),
       sandbox: noSandbox(),
-      cwd: question.checkout,
+      cwd: question.dir,
       promptFile: question.promptFile,
       promptArgs: referencedArgs(await readFile(question.promptFile, "utf8"), question.promptArgs),
       maxIterations: 1,

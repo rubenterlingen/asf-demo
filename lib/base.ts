@@ -268,8 +268,10 @@ export async function endTask(ctx: BaseContext, run: Run, state: RunState, step:
   state.checklist.done = state.checklist.steps.length;
 }
 
-/** What the run's end needs beside the base: how to start a run, on its host. */
+/** The host the factory's runs run on, as the core reaches it: whether a run is at work, how to start one. */
 export type Host = {
+  /** Whether a run of the factory is at work on `subject` now, other than this one (Q225). */
+  activeRun: (subject: SubjectRef) => Promise<boolean>;
   /** Starts a run of the factory on `subject`, as try `tryNumber`: a resume, as the router reads it. */
   startRun: (subject: SubjectRef, tryNumber: number) => Promise<void>;
 };

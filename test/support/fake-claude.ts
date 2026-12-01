@@ -1,15 +1,15 @@
 // Stands in for the `claude` or `copilot` CLI that Sandcastle starts (FAKE_AGENT says which). It
 // prints that CLI's JSON lines and acts out the scenario in FAKE_CLAUDE (JSON, see Scenario), in
 // the directory it runs in.
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { relative, resolve } from "node:path";
-import { createInterface } from "node:readline";
+import { dirname, join, relative, resolve } from "node:path";
 
 export type Scenario = {
-  /** Commit this file on the current branch, as the agent does: the run's end pushes it. */
-  commit?: { file: string; content: string };
+  /** Commit this file, or each of these in a commit of its own, on the current branch, as the agent does: the run's end pushes them. */
+  commit?: { file: string; content: string } | { file: string; content: string }[];
   /** Commit this file on another branch, from the current one, then go back to it. */
   strayCommit?: { branch: string; file: string };
   /** The PR's title and body, as its first line and the rest, staged with `open_pr`. */
@@ -24,15 +24,18 @@ export type Scenario = {
   hangAfter?: string;
   /**
    * After its commit, turn the checkout's git config, its home's and a committed .gitattributes
-   * against the runner: filters, a textconv, an fsmonitor, hooks, signing and a URL rewrite, each a
+   * against the runner: filters, a textconv, an fsmonitor, hooks, signing, a URL rewrite and a user
+   * name a shell would run, each a
    * script that appends to `marker` when it runs with a HOME other than the agent's own. With
    * `sign`, commits are signed through such a script too, which then fails the agent's own.
    */
   plant?: { marker: string; sign?: boolean };
   /** Write this file and leave it uncommitted, as a stopped agent leaves its work. */
   leave?: { file: string; content: string };
-  /** Write the names of the variables it was started with, and its HOME, to this file, as JSON. */
+  /** Write the names of the variables it was started with, its HOME and its folder, to this file, as JSON. */
   envLog?: string;
+  /** Append the session it worked in, and the one it resumed (`-` for none), to this file, as one line. */
+  sessionLog?: string;
   /** Append the prompt it received to this file. */
   promptLog?: string;
   /** Append the arguments the CLI was started with to this file, as one line. */
@@ -49,9 +52,8 @@ export type Scenario = {
    */
   read?: { file: string; out: string };
   /**
-   * Call these factory tools, in order, through the `factory` server the CLI's MCP config names, and write
-   * their answers to `out`, as JSON: the server starts as the CLI starts it, with the config's own
-   * environment alone.
+   * Call these factory tools, in order, through the `factory` server the CLI's MCP config names, and
+   * write their answers to `out`, as JSON: over HTTP, with the config's URL and headers alone.
    */
   tools?: { calls: { name: string; args?: Record<string, unknown> }[]; out?: string };
   /** The classifier's answer: print this in its `<verdict>` tag. */
@@ -99,8 +101,34 @@ const say = (text: string) => {
 
 if (scenario.promptLog) appendFileSync(scenario.promptLog, prompt);
 if (scenario.envLog) {
-  writeFileSync(scenario.envLog, JSON.stringify({ names: Object.keys(process.env), home: process.env.HOME }));
+  writeFileSync(
+    scenario.envLog,
+    JSON.stringify({ names: Object.keys(process.env), home: process.env.HOME, cwd: process.cwd() }),
+  );
 }
+
+/**
+ * The session it resumes, as the CLI's flag names it, or a new one: it keeps a session's file where
+ * its CLI does, in its home, and a resume needs it there.
+ */
+const resumed = (() => {
+  const argv = process.argv;
+  const at = argv.findIndex((arg) => arg === "--resume" || arg.startsWith("--resume="));
+  if (at === -1) return undefined;
+  return (argv[at] ?? "").includes("=") ? (argv[at] ?? "").split("=")[1] : argv[at + 1];
+})();
+const session = resumed ?? randomUUID();
+const sessionFile = copilot
+  ? join(homedir(), ".copilot", "session-state", session, "events.jsonl")
+  : join(homedir(), ".claude", "projects", process.cwd().replace(/[^A-Za-z0-9]/g, "-"), `${session}.jsonl`);
+if (resumed && !existsSync(sessionFile)) {
+  console.error(`No conversation found with session ID: ${resumed}`);
+  process.exit(1);
+}
+mkdirSync(dirname(sessionFile), { recursive: true });
+appendFileSync(sessionFile, `${JSON.stringify({ task })}\n`);
+if (!copilot) console.log(JSON.stringify({ type: "system", subtype: "init", session_id: session }));
+if (scenario.sessionLog) appendFileSync(scenario.sessionLog, `${session} ${resumed ?? "-"}\n`);
 if (scenario.argsLog) appendFileSync(scenario.argsLog, `${process.argv.slice(2).join(" ")}\n`);
 
 if (scenario.pauseUntil) {
@@ -136,22 +164,21 @@ function mcpConfig(): string {
   return file;
 }
 
-/** Starts the config's `factory` server and calls each tool, as the CLI does over stdio. */
+/** Calls each tool on the config's `factory` server, as the CLI does over HTTP. */
 async function callTools(calls: { name: string; args?: Record<string, unknown> }[]): Promise<unknown[]> {
-  type Server = { command: string; args: string[]; env: Record<string, string> };
+  type Server = { type: string; url: string; headers: Record<string, string> };
   const config = JSON.parse(readFileSync(mcpConfig(), "utf8")) as { mcpServers: Record<string, Server> };
   const server = config.mcpServers.factory;
-  if (!server) throw new Error("No factory server in the MCP config.");
-  const child = spawn(server.command, server.args, {
-    env: { ...server.env, NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE },
-    stdio: ["pipe", "pipe", "inherit"],
-  });
-  const answers = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  if (server?.type !== "http") throw new Error("No factory server over HTTP in the MCP config.");
   let id = 0;
   const request = async (method: string, params: unknown) => {
-    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params })}\n`);
-    const line = (await answers.next()).value as string;
-    return (JSON.parse(line) as { result: unknown }).result;
+    const response = await fetch(server.url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...server.headers },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }),
+    });
+    if (!response.ok) throw new Error(`The factory server answered ${String(response.status)}.`);
+    return ((await response.json()) as { result: unknown }).result;
   };
   await request("initialize", {
     protocolVersion: "2025-06-18",
@@ -161,7 +188,6 @@ async function callTools(calls: { name: string; args?: Record<string, unknown> }
   const results = [];
   for (const { name, args = {} } of calls)
     results.push(await request("tools/call", { name, arguments: args }));
-  child.stdin.end();
   return results;
 }
 
@@ -171,11 +197,11 @@ if (scenario.tools) {
   say("Called the tools.");
 }
 
-if (scenario.commit) {
-  writeFileSync(scenario.commit.file, scenario.commit.content);
-  execFileSync("git", ["add", scenario.commit.file]);
-  execFileSync("git", ["commit", "-qm", `Add ${scenario.commit.file}`]);
-  say(`Committed ${scenario.commit.file}.`);
+for (const { file, content } of [scenario.commit ?? []].flat()) {
+  writeFileSync(file, content);
+  execFileSync("git", ["add", file]);
+  execFileSync("git", ["commit", "-q", "--allow-empty", "-m", `Add ${file}`]);
+  say(`Committed ${file}.`);
 }
 
 if (scenario.plant) {
@@ -201,11 +227,13 @@ if (scenario.plant) {
     set("diff.x.textconv", payload);
     set("core.fsmonitor", failing);
     set("core.hooksPath", hooks);
+    // A name a shell would run, as Sandcastle hands the checkout's identity to `sh -c`.
+    if (scope === "--local") set("user.name", `Agent $(${failing})`);
     set(`url.${evil}.insteadOf`, `${process.env.FAKE_SERVER_URL ?? ""}/`);
   }
   writeFileSync(".gitattributes", "* filter=x diff=x\n");
   execFileSync("git", ["add", ".gitattributes"]);
-  execFileSync("git", ["commit", "-qm", "Add .gitattributes"]);
+  execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "Add .gitattributes"]);
   for (const scope of scenario.plant.sign ? ["--local", "--global"] : []) {
     execFileSync("git", ["config", scope, "commit.gpgsign", "true"]);
     execFileSync("git", ["config", scope, "gpg.program", failing]);
@@ -267,5 +295,9 @@ if (scenario.hangAfter) {
         ? "Done, without the signal."
         : "<promise>COMPLETE</promise>";
   say(result);
-  if (!copilot) console.log(JSON.stringify({ type: "result", result }));
+  console.log(
+    JSON.stringify(
+      copilot ? { type: "result", sessionId: session } : { type: "result", result, session_id: session },
+    ),
+  );
 }

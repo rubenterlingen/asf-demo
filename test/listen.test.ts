@@ -207,6 +207,44 @@ test("a stop ends the run with a reply saying where it got to, and starts nothin
   assert.deepEqual(world.filesOn("agent/7-wip")?.sort(), ["README.md", "page.md"]);
 });
 
+for (const agent of ["claude", "copilot"] as const) {
+  test(`the classifier gets no tools at all: no MCP server, none of the CLI's own, in an empty folder outside the checkout (${agent})`, async () => {
+    world.gh.addSubject(7, "ticket").labels.push("agent");
+    const args = join(world.dir, "classify-args");
+    const env = join(world.dir, "classify-env");
+    const job = world.job({
+      number: 7,
+      task: "implement",
+      agent,
+      pollMs: 200,
+      agentMinutes: 0.5,
+      claude: {
+        tasks: {
+          implement: { hangAfter: hung },
+          classify: { argsLog: args, envLog: env, verdict: "stop" },
+        },
+      },
+    });
+
+    await job.begin();
+    const running = job.run();
+    await until(() => existsSync(hung), "implement to start");
+    world.gh.comment(7, "ruben", "Stop, we're dropping this.");
+    const run = await running;
+    await job.end();
+
+    assert.equal(run.code, 0, run.output);
+    const flags = readFileSync(args, "utf8");
+    assert.doesNotMatch(flags, /--mcp-config|--additional-mcp-config/, "no MCP config");
+    if (agent === "claude") assert.match(flags, /--tools {2}--strict-mcp-config/);
+    else assert.match(flags, /--available-tools {2}--disable-builtin-mcps/);
+    const { cwd } = JSON.parse(readFileSync(env, "utf8")) as { cwd: string };
+    assert.notEqual(cwd, job.checkout);
+    assert.ok(!cwd.startsWith(`${job.checkout}/`), "outside the checkout");
+    assert.equal(existsSync(cwd), false, "its folder goes once it answered");
+  });
+}
+
 test("a redirect that stops a task with no work yet pushes nothing, and the next task is told so", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const planPrompt = join(world.dir, "plan-prompt");

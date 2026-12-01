@@ -1,24 +1,19 @@
-// The runner: does a run's tasks one after the other, in one job. Each task is a fresh CLI call
-// with its own prompt and its own factory tool server, whose scope carries what the run as a whole
-// knows. After each task, the run goes on with the next (lib/runs.ts nextStep) or ends; new human
+// The runner: does a run's tasks one after the other, in one job. Each task is a CLI call with its
+// own prompt, against the run's one factory tool server, which the runner starts as itself and
+// hands each task's scope, carrying what the run as a whole knows (lib/tools/server.ts). The same
+// task again right after itself resumes its agent's session (Q229). After each task, the run goes on with the next (lib/runs.ts nextStep) or ends; new human
 // input is read at each task boundary. While a task works, the runner listens (lib/listen.ts), and
 // one short agent call sorts each new entry: continue, redirect or stop (Q216). A stopped task's work
 // goes to the run's `-wip` branch (Q219). After a normal end, or a limit's needs-human, the run
 // listens on for a while, and new input there wakes it for its next task (Q222). The agent runs as
 // its own OS user where the job has one (lib/agent-user.ts). Host-agnostic: the entry point hands it
 // its clients, its files and how to mint tokens.
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import type { AgentName, Effort, RunAs } from "./agent.ts";
 import { ask, runTask } from "./agent.ts";
-import {
-  asAgent,
-  asAgentUser,
-  seenBy,
-  shareWithAgentUser,
-  stopAgentUser,
-  type AgentUser,
-} from "./agent-user.ts";
+import { asAgent, asAgentUser, shareWithAgentUser, stopAgentUser, type AgentUser } from "./agent-user.ts";
 import {
   beginTask,
   checklistOf,
@@ -51,6 +46,7 @@ import {
   JOB_MINUTES,
   nextStep,
   redirectStep,
+  sameSubject,
   staysInRun,
   stepName,
   type Next,
@@ -58,29 +54,38 @@ import {
   type Step,
   type Verdict,
 } from "./runs.ts";
-import { runSetup, skipSetup } from "./setup.ts";
+import { runSetup, SETUP_SCRIPT, skipSetup } from "./setup.ts";
 import { repoPath, subjectName, type SubjectRef } from "./subject.ts";
 import {
+  afterCloseOf,
   limitsOf,
   nameOf,
   mustReply,
+  preparesCheckout,
   replyMark,
   runsSetup,
   showsConversation,
-  toolsOf,
   workingText,
   type TaskName,
 } from "./tasks.ts";
-import { FACTORY_TOKEN, TOOLS_TOKEN, toolSecrets, writeToolServer } from "./tools/config.ts";
+import { FACTORY_TOKEN, TOOLS_TOKEN, writeMcpConfig } from "./tools/config.ts";
+import { startToolServer, taskTools, type ToolHost } from "./tools/server.ts";
 import { handOffs, readJournal, stagedPr } from "./tools/journal.ts";
 import { prNamingText, type Trackers } from "./trackers.ts";
 import { element, escapeText } from "./xml.ts";
-import { headOf, setAgentToken, setAsideStoppedWork, type Push, type SetAside } from "./workspace.ts";
+import {
+  emptyRepo,
+  headOf,
+  setAgentToken,
+  setAsideStoppedWork,
+  type Push,
+  type SetAside,
+} from "./workspace.ts";
 
 /**
- * The files of a run on its runner: the runner's own, in `temp` and its clone `repo`, and in the
- * agent's folder `agent` what the agent works in and reads: per task, a journal, a mark of a failed
- * write and inputs.
+ * The files of a run on its runner: the runner's own, in `temp` and its clone `repo`, per task a
+ * journal of its writes and a mark of a failed write; and in the agent's folder `agent` what the
+ * agent works in and reads: its checkout, the MCP config and each task's inputs.
  */
 export type RunFiles = {
   repo: string;
@@ -89,8 +94,7 @@ export type RunFiles = {
   stateFile: string;
   logFile: string;
   mcpConfig: string;
-  toolsScope: string;
-  /** The folder for each task's own files. */
+  /** The runner's own folder, which the agent's user can't reach. */
   temp: string;
 };
 
@@ -154,11 +158,11 @@ type Ears = { listener: Listener; heard?: Heard; readAt?: string };
 const GRACE_MS = 2000;
 
 /**
- * A task's own files, by its place in the run, in the agent's folder: its journal and its failure
- * mark in a folder the runner makes for the task and shares with the agent's user, and its inputs.
+ * A task's own files, by its place in the run: its journal and its failure mark, which only the
+ * tool server writes, in the runner's own folder; its inputs, which the agent reads, in the agent's.
  */
 const taskFiles = (files: RunFiles, index: number) => {
-  const dir = join(files.agent, `task-${String(index)}`);
+  const dir = join(files.temp, "factory-tasks", `task-${String(index)}`);
   return {
     dir,
     journal: join(dir, "factory-tools-journal.jsonl"),
@@ -177,9 +181,27 @@ const jobEndsAt = (state: RunState) => state.startedAt + JOB_MINUTES * 60_000;
 export async function runTasks(ctx: RunnerContext): Promise<RunState["end"]> {
   const state = await readState(ctx.stateFile);
   if (!state) return undefined;
-  const save = () => writeState(ctx.stateFile, state);
   const ears: Ears = { listener: new Listener() };
   await shareRunFiles(ctx);
+  // The run's one tool server, as the runner: the agent's config holds its URL and bearer alone.
+  const tools = await startToolServer();
+  try {
+    await writeMcpConfig(ctx.files.mcpConfig, ctx.agent.agent, tools);
+    if (ctx.agentUser) await shareWithAgentUser(ctx.agentUser, [ctx.files.mcpConfig]);
+    return await doTasks(ctx, state, ears, tools);
+  } finally {
+    await tools.stop();
+  }
+}
+
+/** The run's tasks, from its current step, with the run's `tools`; what runTasks returns. */
+async function doTasks(
+  ctx: RunnerContext,
+  state: RunState,
+  ears: Ears,
+  tools: ToolHost,
+): Promise<RunState["end"]> {
+  const save = () => writeState(ctx.stateFile, state);
   while (state.current || (await listenOn(ctx, state, ears))) {
     const step = state.current;
     if (!step) break;
@@ -200,7 +222,7 @@ export async function runTasks(ctx: RunnerContext): Promise<RunState["end"]> {
     try {
       const { gh, token, trackers } = await ctx.connect();
       fresh = { ...ctx, gh, trackers };
-      ({ result, outcome, why } = await doTask(fresh, token, state, step, index, ears));
+      ({ result, outcome, why } = await doTask(fresh, token, state, step, index, ears, tools));
     } catch (error) {
       console.error(error);
       result = ctx.signal.aborted ? "cancelled" : "failed";
@@ -250,16 +272,10 @@ export async function runTasks(ctx: RunnerContext): Promise<RunState["end"]> {
   return state.end;
 }
 
-/**
- * Shares the run's checkout, the agent's home and the run log with the agent's own user, when it
- * has one: the agent works in them, and its tool server writes to the log.
- */
+/** Shares the run's checkout and the agent's home with the agent's own user, when it has one: the agent works in them. */
 async function shareRunFiles(ctx: RunnerContext): Promise<void> {
   if (!ctx.agentUser) return;
-  const { files } = ctx;
-  mkdirSync(dirname(files.logFile), { recursive: true });
-  appendFileSync(files.logFile, "");
-  await shareWithAgentUser(ctx.agentUser, [files.checkout, ctx.home, files.logFile]);
+  await shareWithAgentUser(ctx.agentUser, [ctx.files.checkout, ctx.home]);
 }
 
 /** How a CLI runs as the agent's own user, if it has one. */
@@ -372,10 +388,10 @@ async function doTask(
   step: Step,
   index: number,
   ears: Ears,
+  tools: ToolHost,
 ): Promise<{ result: Result; outcome?: Outcome; why?: string }> {
   const { run, files } = ctx;
   const own = taskFiles(files, index);
-  // The agent's user can't write in the agent's folder itself: only in what the runner shares.
   mkdirSync(own.dir, { recursive: true });
   await beginTask(ctx, run, state, step);
   const tracker = ctx.trackers.of(step.subject);
@@ -404,63 +420,55 @@ async function doTask(
     })),
   };
 
-  // A setup that fails fails the task: the agent never starts.
-  if (runsSetup(step.task) && !state.setupRan) {
+  // factory:setup, once per job (Q223, Q227): before implement's agent; a task that may change
+  // code otherwise runs it with prepare_checkout. A setup that fails before the agent fails the task.
+  const setUp = async (): Promise<string> => {
+    if (state.setupRan) return `${SETUP_SCRIPT} already ran in this run: the checkout is ready.`;
     await runSetup(files.checkout, files.logFile, ctx.env);
     state.setupRan = true;
-  } else if (!runsSetup(step.task)) {
-    await skipSetup(step.task, files.logFile);
-  }
+    return `${SETUP_SCRIPT} ran: the checkout is ready.`;
+  };
+  if (runsSetup(step.task)) await setUp();
+  else await skipSetup(step.task, files.logFile);
 
   // Each task's tokens are its own and fresh: a run outlasts an installation token's hour.
   const repo = repoPath(step.subject.repo);
   const gitToken = await ctx.mint(repo, { contents: "read" });
   await setAgentToken(asTheAgent(ctx), ctx.home, ctx.serverUrl, gitToken);
   const toolsToken = await ctx.mint(repo, TOOLS_TOKEN);
-  // A retro files its factory tickets in the factory's own repo: only its server gets a token there.
-  const filesFactoryTickets = toolsOf(step.task).includes("file_retro_ticket");
-  const factoryToken = filesFactoryTickets ? await ctx.mint(ctx.own, FACTORY_TOKEN) : undefined;
+  // A retro files its factory tickets in the factory's own repo: only its tools get a token there.
+  const factoryToken = afterCloseOf(step.task) ? await ctx.mint(ctx.own, FACTORY_TOKEN) : undefined;
   const runLogs = join(own.inputs, "logs");
   const tag = taskTag(run, step.task, startedAt, replyMark(step.task));
-  await writeToolServer({
-    scope: {
-      task: step.task,
-      run: {
-        subject: run.subject,
-        first: index === 0 && state.done.length === 0,
-        done: state.done.map((d) => ({
-          task: d.task,
-          key: d.subject.key,
-          ...(d.pushed ? { pushed: true } : {}),
-        })),
-        retroTickets: state.retroTickets,
-      },
-      runName: runName(run),
-      subject: step.subject,
-      apiUrl: ctx.apiUrl,
-      serverUrl: ctx.serverUrl,
-      replyTag: tag,
-      ...(state.workingComment === undefined ? {} : { workingComment: { id: state.workingComment } }),
-      branch: state.branch,
-      ...(view.kind === "pr" ? { head: (await ctx.gh.pull(issueRef(step.subject))).headOid } : {}),
-      runLog: files.logFile,
-      journal: own.journal,
-      failFile: own.failed,
-      ...(existsSync(runLogs) ? { runLogs } : {}),
-      ...(factoryToken ? { factory: ctx.own } : {}),
+  const toolScope = {
+    task: step.task,
+    run: {
+      subject: run.subject,
+      first: index === 0 && state.done.length === 0,
+      done: state.done.map((d) => ({
+        task: d.task,
+        key: d.subject.key,
+        ...(d.pushed ? { pushed: true } : {}),
+      })),
+      retroTickets: state.retroTickets,
     },
-    scopeFile: files.toolsScope,
-    configFile: files.mcpConfig,
-    token: toolsToken,
-    ...(factoryToken ? { factoryToken } : {}),
-    secrets: [gitToken],
-    env: ctx.env,
-    seen: (path) => seenBy(ctx.agentUser, path),
-  });
-  if (ctx.agentUser) {
-    const inputs = existsSync(own.inputs) ? [own.inputs] : [];
-    await shareWithAgentUser(ctx.agentUser, [own.dir, files.mcpConfig, files.toolsScope, ...inputs]);
-  }
+    runName: runName(run),
+    subject: step.subject,
+    apiUrl: ctx.apiUrl,
+    serverUrl: ctx.serverUrl,
+    replyTag: tag,
+    ...(state.workingComment === undefined ? {} : { workingComment: { id: state.workingComment } }),
+    branch: state.branch,
+    ...(view.kind === "pr" ? { head: (await ctx.gh.pull(issueRef(step.subject))).headOid } : {}),
+    runLog: files.logFile,
+    journal: own.journal,
+    failFile: own.failed,
+    ...(existsSync(runLogs) ? { runLogs } : {}),
+    ...(factoryToken ? { factory: ctx.own } : {}),
+  };
+  if (ctx.agentUser && existsSync(own.inputs)) await shareWithAgentUser(ctx.agentUser, [own.inputs]);
+  // The run's secrets beside its tokens, which no write and no push may hold.
+  const secrets = [token, ...ctx.secrets, toolsToken, gitToken, ...(factoryToken ? [factoryToken] : [])];
 
   await ears.listener.absorb(tracker, step.subject, view);
   ears.readAt = view.readAt;
@@ -477,10 +485,30 @@ async function doTask(
         hear: (on, entry) => hear(ctx, state, step, ears, interrupt, on, entry),
       })
     : undefined;
+  tools.serve(
+    taskTools({
+      scope: toolScope,
+      token: toolsToken,
+      ...(factoryToken ? { factoryToken } : {}),
+      secrets,
+      env: ctx.env,
+      ...(preparesCheckout(step.task) ? { prepareCheckout: setUp } : {}),
+    }),
+  );
   let result: Result;
+  let session: string | undefined;
   try {
-    result = await runAgent(ctx, step, promptArgs, interrupt.signal, jobEndsAt(state));
+    ({ result, session } = await runAgent(
+      ctx,
+      step,
+      promptArgs,
+      interrupt.signal,
+      jobEndsAt(state),
+      resumable(state, step),
+    ));
   } finally {
+    // No call of this task's agent is answered once its task is over.
+    tools.serve(undefined);
     await listening?.stop();
     // Nothing of the agent's outlives its task: its delivery, or its work set aside, comes after.
     await stopAgent(ctx);
@@ -492,7 +520,7 @@ async function doTask(
     head,
     serverUrl: ctx.serverUrl,
     token,
-    secrets: [token, ...ctx.secrets, ...toolSecrets(files.mcpConfig)],
+    secrets,
   };
   // The job's own cancel wins: the run doesn't go on to another task under a cancelled job.
   if (result === "cancelled" && interrupt.signal.aborted && ears.heard && !ctx.signal.aborted) {
@@ -532,7 +560,11 @@ async function doTask(
     await tracker.comment(step.subject, `${fallbackReply(step.task, "success", 1)}\n\n${tag}`);
 
   await endTask(ctx, run, state, step);
-  state.done.push({ ...step, ...(delivered.pushed ? { pushed: true } : {}) });
+  state.done.push({
+    ...step,
+    ...(delivered.pushed ? { pushed: true } : {}),
+    ...(session ? { session } : {}),
+  });
   state.retroTickets += journal.filter((d) => d.tool === "file_retro_ticket").length;
   let handOff: Step | undefined;
   for (const { task, on } of handOffs(own.journal)) {
@@ -553,9 +585,21 @@ async function doTask(
 }
 
 /**
+ * The session `step` carries on (Q229): the same task's, on the same subject, when it is the run's
+ * last and finished; a different task, or one a person stopped, starts afresh.
+ */
+function resumable(state: RunState, step: Step): string | undefined {
+  const last = state.done.at(-1);
+  if (!last || last.stopped || last.task !== step.task || !sameSubject(last.subject, step.subject))
+    return undefined;
+  return last.session;
+}
+
+/**
  * Runs the task's agent, stopped by the job's cancellation, by `interrupt`, or at the end of the
  * task's own time, which ends inside the job's. A task's time ends inside the run's: it never starts
- * past it (lib/runs.ts nextStep).
+ * past it (lib/runs.ts nextStep). It carries on `resume`, the session of the same task's last run,
+ * when given, and starts afresh when the CLI no longer has it. With the agent's session.
  */
 async function runAgent(
   ctx: RunnerContext,
@@ -563,7 +607,8 @@ async function runAgent(
   promptArgs: Record<string, string>,
   interrupt: AbortSignal,
   jobEndsAt: number,
-): Promise<Result> {
+  resume?: string,
+): Promise<{ result: Result; session?: string }> {
   const own = limitsOf(step.task);
   const { iterations } = own;
   const minutes = Math.min(
@@ -587,32 +632,44 @@ async function runAgent(
   interrupt.addEventListener("abort", interrupted);
   // Sandcastle waits for a stopped agent to exit by itself: past a grace period, the run goes on
   // without it, and stopAgent ends what's left.
-  const given = new Promise<{ result: Result; message?: string }>((done) => {
+  const given = new Promise<{ result: Result; message?: string; session?: string }>((done) => {
     controller.signal.addEventListener("abort", () => {
       setTimeout(() => {
         done({ result: "cancelled", message: "The agent didn't stop: left behind." });
       }, GRACE_MS).unref();
     });
   });
+  const agent = (session?: string) =>
+    runTask({
+      ...ctx.agent,
+      name: step.task,
+      promptFile: resolve(ctx.factoryRoot, "runner/tasks", step.task, "prompt.md"),
+      promptArgs,
+      maxIterations: iterations,
+      checkout: ctx.files.checkout,
+      logFile: ctx.files.logFile,
+      mcpConfig: ctx.files.mcpConfig,
+      home: ctx.home,
+      ...(session ? { resume: session } : {}),
+      signal: controller.signal,
+      ...(runAs(ctx) ? { as: runAs(ctx) } : {}),
+    });
+  const resumed = async () => {
+    if (!resume) return agent();
+    console.log(`Resuming ${step.task}'s session ${resume}.`);
+    const outcome = await agent(resume);
+    if (outcome.result !== "failed" || !outcome.message?.includes(`resumeSession "${resume}" not found`))
+      return outcome;
+    console.error(`${outcome.message}: ${step.task} starts afresh.`);
+    return agent();
+  };
   try {
-    const { result, message } = await Promise.race([
-      given,
-      runTask({
-        ...ctx.agent,
-        name: step.task,
-        promptFile: resolve(ctx.factoryRoot, "runner/tasks", step.task, "prompt.md"),
-        promptArgs,
-        maxIterations: iterations,
-        checkout: ctx.files.checkout,
-        logFile: ctx.files.logFile,
-        mcpConfig: ctx.files.mcpConfig,
-        signal: controller.signal,
-        ...(runAs(ctx) ? { as: runAs(ctx) } : {}),
-      }),
-    ]);
+    const { result, message, session } = await Promise.race([given, resumed()]);
     if (message) console.error(message);
-    if (result === "cancelled") return controller.signal.reason === outOfTime ? "timeout" : "cancelled";
-    return result;
+    const kept = session ? { session } : {};
+    if (result === "cancelled")
+      return { result: controller.signal.reason === outOfTime ? "timeout" : "cancelled", ...kept };
+    return { result, ...kept };
   } finally {
     clearTimeout(timer);
     ctx.signal.removeEventListener("abort", stop);
@@ -670,31 +727,50 @@ function interruptTask(interrupt: AbortController, verdict: Verdict): void {
   interrupt.abort(new Error(`A person's ${verdict} stopped the task.`));
 }
 
-/** One short agent call, with no factory tools, that sorts a person's entry: unsure is `continue`. */
+/** The classifier's answer to `entry`, as it printed it, or none. */
+async function askClassifier(
+  ctx: RunnerContext,
+  step: Step,
+  on: Watched,
+  entry: ConversationEntry,
+): Promise<string | undefined> {
+  // An empty folder of its own, outside any checkout: no repo's instructions or MCP servers load.
+  const dir = await mkdtemp(join(ctx.files.agent, "classify-"));
+  try {
+    await emptyRepo(dir);
+    if (ctx.agentUser) await shareWithAgentUser(ctx.agentUser, [dir]);
+    return await ask({
+      agent: ctx.agent.agent,
+      model: ctx.agent.model,
+      name: "classify",
+      promptFile: resolve(ctx.factoryRoot, "runner/classify/prompt.md"),
+      promptArgs: {
+        REPO: repoPath(on.ref.repo),
+        SUBJECT: subjectName(on.ref.key),
+        KIND: on.kind,
+        TASK: `${nameOf(step.task)} on ${subjectName(step.subject.key)}`,
+        ENTRY: element("entry", { kind: entry.kind, author: entry.author }, escapeText(entry.body)),
+      },
+      dir,
+      home: ctx.home,
+      logFile: ctx.files.logFile,
+      signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(ctx.classifyMs ?? CLASSIFY_MS)]),
+      tag: "verdict",
+      ...(runAs(ctx) ? { as: runAs(ctx) } : {}),
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** One short agent call, with no tools at all, that sorts a person's entry: unsure is `continue`. */
 async function classify(
   ctx: RunnerContext,
   step: Step,
   on: Watched,
   entry: ConversationEntry,
 ): Promise<Verdict> {
-  const answer = await ask({
-    agent: ctx.agent.agent,
-    model: ctx.agent.model,
-    name: "classify",
-    promptFile: resolve(ctx.factoryRoot, "runner/classify/prompt.md"),
-    promptArgs: {
-      REPO: repoPath(on.ref.repo),
-      SUBJECT: subjectName(on.ref.key),
-      KIND: on.kind,
-      TASK: `${nameOf(step.task)} on ${subjectName(step.subject.key)}`,
-      ENTRY: element("entry", { kind: entry.kind, author: entry.author }, escapeText(entry.body)),
-    },
-    checkout: ctx.files.checkout,
-    logFile: ctx.files.logFile,
-    signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(ctx.classifyMs ?? CLASSIFY_MS)]),
-    tag: "verdict",
-    ...(runAs(ctx) ? { as: runAs(ctx) } : {}),
-  });
+  const answer = await askClassifier(ctx, step, on, entry);
   const verdict = answer?.trim().toLowerCase();
   return verdict === "redirect" || verdict === "stop" ? verdict : "continue";
 }

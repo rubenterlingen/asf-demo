@@ -80,6 +80,36 @@ export const asAgentUser =
       command,
     ].join(" ");
 
+/** What Sandcastle's git calls take for the checkout's identity: the agent's is the agent's to write. */
+const HOST_IDENTITY = { name: "factory", email: "factory@localhost" };
+
+/**
+ * The environment of git commands the runner runs in the agent's checkout without the agent's own
+ * user, as Sandcastle's own calls there, which only read it. The checkout's config is the agent's,
+ * so what would run a program of its, or hand a credential to one, is set on the command line,
+ * which wins over every config file, those a config includes among them: no fsmonitor, no hooks
+ * and no credential helper; and an identity of the runner's, as Sandcastle writes the checkout's
+ * into a shell command. No system config, and as the global one `globalConfig`, a file of the
+ * runner's own that only Sandcastle writes, so neither's includes count; nothing fetched from a
+ * remote the agent's config names (GIT_NO_LAZY_FETCH).
+ */
+export function hostGitEnv(globalConfig: string): Record<string, string> {
+  const pinned = [
+    ["core.fsmonitor", "false"],
+    ["core.hooksPath", "/dev/null"],
+    ["credential.helper", ""],
+    ["user.name", HOST_IDENTITY.name],
+    ["user.email", HOST_IDENTITY.email],
+  ];
+  return {
+    GIT_CONFIG_PARAMETERS: pinned.map(([key = "", value = ""]) => `'${key}'='${value}'`).join(" "),
+    GIT_CONFIG_GLOBAL: globalConfig,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_NO_LAZY_FETCH: "1",
+    GIT_TERMINAL_PROMPT: "0",
+  };
+}
+
 /** A command as the runner starts it: the file, its arguments and its environment. */
 export type Command = { file: string; args: string[]; env: NodeJS.ProcessEnv };
 

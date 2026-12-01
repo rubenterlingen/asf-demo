@@ -2,9 +2,11 @@
 // working comment and agent:working. The runner (runner/run.ts) does the tasks after the install.
 import { beginRun } from "../../lib/base.ts";
 import {
+  actionsActiveRun,
   agentHome,
   agentUser,
   connectFromEnv,
+  connectRuns,
   FACTORY_ROOT,
   jobStarted,
   mask,
@@ -33,7 +35,13 @@ if (!event) {
   const line = await beginRun(
     run,
     event,
-    { gh, trackers, appLogin: login, stateFile },
+    {
+      gh,
+      trackers,
+      appLogin: login,
+      stateFile,
+      activeRun: (subject) => actionsActiveRun(connectRuns())(subject),
+    },
     async (step, view) => {
       const agentToken = await mintToken(repoPath(step.subject.repo), { contents: "read" });
       mask(agentToken);

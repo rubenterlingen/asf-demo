@@ -1,7 +1,8 @@
-// The target repo's own setup: its package.json script `factory:setup`, which Begin runs in the target
-// checkout before the agent of a task that may change code and run the repo's checks (`setup` in
-// lib/tasks.ts), so the agent finds the repo's tools in place, such as its browsers for e2e tests.
-// The other tasks skip it, as a setup can take minutes. The factory knows no repo's tools: the repo names
+// The target repo's own setup: its package.json script `factory:setup`, which the runner runs in the
+// target checkout at most once per job for a task that may change code and run the repo's checks
+// (`setup` in lib/tasks.ts): before implement's agent, or when the agent calls prepare_checkout. The
+// agent then finds the repo's tools in place, such as its browsers for e2e tests. Plan and review
+// never get it, as a setup can take minutes. The factory knows no repo's tools: the repo names
 // them. The script is target code, run on the runner before the sandbox (#74), like the agent
 // (docs/adr/0001), so it gets the run's environment without the factory's secrets.
 import { spawn } from "node:child_process";

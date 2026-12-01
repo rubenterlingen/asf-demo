@@ -1,11 +1,13 @@
 // Prepares the runner for the agent: the runner's own clone of the target repo on the run's
 // branch, the agent's checkout copied from it, the App's git identity and the agent's credentials,
 // and the skills and instructions in the home folder (never in the checkout). After each task, the
-// runner takes the agent's work as files, never through git in the agent's checkout, whose config
-// the agent can write: the agent's own git writes the work out as a tar, and the runner commits
-// it in its own clone, scans it and pushes it from there, with no config but its own.
+// runner takes the agent's commits as data, never through git in the agent's checkout, whose
+// config the agent can write: the agent's own git writes them to a bundle, which the runner fetches
+// into its own clone, scans and pushes from there, with no config but its own.
 import { execFile, spawn } from "node:child_process";
+import { createWriteStream } from "node:fs";
 import { appendFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { runAsAgent, type AsAgent, type Command } from "./agent-user.ts";
@@ -197,58 +199,69 @@ export type Push = {
   secrets: readonly string[];
 };
 
-/** Runs `from` into `to`: `from`'s output is `to`'s input. Throws when either fails. */
-async function pipe(from: Command, to: Command & { cwd: string }): Promise<void> {
-  const run = (command: Command, cwd?: string) =>
-    spawn(command.file, command.args, { env: command.env, ...(cwd ? { cwd } : {}), stdio: "pipe" });
-  const source = run(from);
-  const sink = run(to, to.cwd);
-  source.stdout.pipe(sink.stdin);
-  const ended = (child: ReturnType<typeof run>, name: string) =>
-    new Promise<void>((done, fail) => {
-      let errors = "";
-      child.stderr.on("data", (chunk: Buffer) => (errors += chunk.toString()));
+/** Runs `command`, its output into the file `out`. Throws when it fails. */
+async function runInto(command: Command, out: string): Promise<void> {
+  const child = spawn(command.file, command.args, { env: command.env, stdio: ["ignore", "pipe", "pipe"] });
+  let errors = "";
+  child.stderr.on("data", (chunk: Buffer) => (errors += chunk.toString()));
+  const [code] = await Promise.all([
+    new Promise<number | null>((done, fail) => {
       child.on("error", fail);
-      child.on("close", (code) => {
-        if (code === 0) done();
-        else fail(new Error(`${name} exited with ${String(code)}: ${errors.trim()}`));
-      });
-    });
-  await Promise.all([ended(source, from.args.join(" ")), ended(sink, to.file)]);
+      child.on("close", done);
+    }),
+    pipeline(child.stdout, createWriteStream(out)),
+  ]);
+  if (code !== 0) throw new Error(`${command.args.join(" ")} exited with ${String(code)}: ${errors.trim()}`);
 }
 
 /**
- * Commits the agent's `ref` in the runner's clone, on top of `base`, as files: the agent's git
- * writes the commit's files out as a tar, which the runner unpacks in a folder of its own, outside
- * its clone, and adds, deletions and all, with no config but its own (a .gitattributes's filters
- * are only names there). Its message is the agent's commits' since the task began. The new commit,
- * or undefined when its files are `base`'s.
+ * Brings the agent's `ref` into the runner's clone on top of `base`, its commits as the agent made
+ * them: the agent's own git writes them to a bundle, which the runner's git fetches as data, never
+ * reading the agent's config. Commits that don't descend from `base`, as after a rebase, become one
+ * commit of their files on it, with their messages. The new tip, or undefined when its files are
+ * `base`'s.
  */
-async function commitAgentWork(push: Push, ref: string, base: string): Promise<string | undefined> {
+async function takeAgentWork(push: Push, ref: string, base: string): Promise<string | undefined> {
   const git = runnerGit(push.repo, push.serverUrl, push.token);
+  const agentGit = (...args: string[]) =>
+    runAsAgent(push.as, "git", ["-C", push.checkout, ...args], push.checkout);
+  const tip = (await agentGit("rev-parse", "--verify", `${ref}^{commit}`)).trim();
+  // No commit since the task began, or since the run's branch.
+  if (tip === base || tip === push.head) return undefined;
+  // What the runner's clone has: where the task began, and the run's branch, when the agent has it.
+  const has = async (commit: string) =>
+    agentGit("cat-file", "-e", `${commit}^{commit}`).then(
+      () => true,
+      () => false,
+    );
+  const known = [push.head, ...((await has(base)) && base !== push.head ? [base] : [])];
   const scratch = await mkdtemp(`${push.repo}-work-`);
   try {
-    const tree = join(scratch, "tree");
-    await mkdir(tree);
-    await pipe(push.as("git", ["-C", push.checkout, "archive", "--format=tar", ref]), {
-      file: "tar",
-      args: ["-x", "-f", "-", "--no-same-owner"],
-      env: process.env,
-      cwd: tree,
-    });
-    const index = { GIT_INDEX_FILE: join(scratch, "index") };
-    await git(["read-tree", base], index);
-    await git(["--work-tree", tree, "add", "-A", "-f"], index);
-    const files = await git(["write-tree"], index);
-    if (files === (await git(["rev-parse", `${base}^{tree}`]))) return undefined;
-    const said = await runAsAgent(
-      push.as,
-      "git",
-      ["log", "--reverse", "--format=%B", `${push.head}..${ref}`],
-      push.checkout,
+    const bundle = join(scratch, "work.bundle");
+    // The agent's git writes the bundle to its output, which the runner keeps in its own folder.
+    await runInto(
+      push.as("git", ["-C", push.checkout, "bundle", "create", "-q", "-", ref, ...known.map((c) => `^${c}`)]),
+      bundle,
     );
-    const message = said.trim() || "The agent's work";
-    return await git(["commit-tree", files, "-p", base, "-m", message]);
+    await git(["fetch", "-q", "--no-tags", "--no-write-fetch-head", bundle, `+${ref}:refs/factory/work`]);
+    const fetched = await git(["rev-parse", "--verify", "refs/factory/work^{commit}"]);
+    await git(["update-ref", "-d", "refs/factory/work"]);
+    if ((await git(["rev-parse", `${fetched}^{tree}`])) === (await git(["rev-parse", `${base}^{tree}`])))
+      return undefined;
+    const descends = await git(["merge-base", "--is-ancestor", base, fetched]).then(
+      () => true,
+      () => false,
+    );
+    if (descends) return fetched;
+    const said = await git(["log", "--reverse", "--format=%B", fetched, "--not", base]);
+    return await git([
+      "commit-tree",
+      `${fetched}^{tree}`,
+      "-p",
+      base,
+      "-m",
+      said.trim() || "The agent's work",
+    ]);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
@@ -298,7 +311,7 @@ export async function pushBranch(push: Push): Promise<boolean> {
   const git = runnerGit(push.repo, push.serverUrl, push.token);
   const ref = `refs/heads/${push.branch}`;
   const base = await git(["rev-parse", ref]);
-  const commit = await commitAgentWork(push, ref, base);
+  const commit = await takeAgentWork(push, ref, base);
   if (commit) await git(["update-ref", ref, commit]);
   // New: on the run's branch, and on no branch of the target repo's as the clone last fetched it.
   const fresh = await git(["rev-list", "--count", ref, "--not", "--remotes=origin"]);
@@ -309,6 +322,28 @@ export async function pushBranch(push: Push): Promise<boolean> {
   // The next task of the run starts from what is pushed: its own push holds only its own commits.
   await git(["update-ref", `refs/remotes/origin/${push.branch}`, ref]);
   return true;
+}
+
+/**
+ * Makes `dir`, an empty folder of the runner's, a repo of one empty commit, with no config but
+ * git's defaults: where a question to the agent runs (lib/agent.ts ask), outside any checkout, as
+ * Sandcastle runs an agent only in a repo.
+ */
+export async function emptyRepo(dir: string): Promise<void> {
+  const env = { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  const git = (...args: string[]) => exec("git", args, { cwd: dir, env });
+  await git("init", "-q");
+  await git(
+    "-c",
+    "user.name=factory",
+    "-c",
+    "user.email=factory@localhost",
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "Empty",
+  );
 }
 
 /** The commit the agent's checkout is at, as the agent's git reads it. */
@@ -371,7 +406,7 @@ async function saveStoppedWork(
     await agentGit("commit", "-q", "--no-verify", "-m", "WIP: what the stopped task left uncommitted");
   }
   const base = await git(["rev-parse", `refs/heads/${push.branch}`]);
-  const commit = await commitAgentWork(push, "HEAD", base);
+  const commit = await takeAgentWork(push, "HEAD", base);
   if (!commit) return undefined;
   // Kept in the runner's clone first: a push that fails loses nothing the job still holds.
   await git(["update-ref", `refs/heads/${wip}`, commit]);

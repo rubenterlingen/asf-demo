@@ -5,7 +5,7 @@
 import { isInputEvent, type Event } from "./event.ts";
 import type { GitHub } from "./github.ts";
 import { changesSince } from "./input.ts";
-import { NEEDS_HUMAN, WORKING } from "./labels.ts";
+import { NEEDS_HUMAN } from "./labels.ts";
 import { handledBefore, hasDone, workingComments, type WorkingComment } from "./reply.ts";
 import { ROUTES } from "./routes.ts";
 import type { Step } from "./runs.ts";
@@ -20,6 +20,11 @@ export type RouterContext = {
   /** The target repo's ticket trackers: the router reads a subject from its own, and writes it through it. */
   trackers: Trackers;
   appLogin: string;
+  /**
+   * Whether a run of the factory is at work on a subject, as its host shows it (lib/base.ts Host):
+   * never a marker on the subject. None knows of no run at work.
+   */
+  activeRun?: (subject: SubjectRef) => Promise<boolean>;
 };
 
 /**
@@ -116,8 +121,9 @@ function resumeOn(subject: SubjectRef, view: SubjectView): Routed {
 }
 
 /**
- * The ticket of a PR from `agent/<key>`, by its key, when a run is at work on it: runs on two
- * subjects can overlap, so that run reads this PR at its task boundaries instead.
+ * The ticket of a PR from `agent/<key>`, by its key, when a run is at work on it, as the host shows
+ * it (Q204, Q225), working or listening after its tasks: runs on two subjects can overlap, so that
+ * run reads this PR instead.
  */
 async function ticketAtWork(
   view: SubjectView,
@@ -125,13 +131,15 @@ async function ticketAtWork(
   router: RouterContext,
 ): Promise<string | undefined> {
   const key = /^agent\/(.+)$/.exec(view.headRef ?? "")?.[1];
-  if (view.kind !== "pr" || !key || !isKey(key) || key === subject.key) return undefined;
+  if (view.kind !== "pr" || !key || !isKey(key) || key === subject.key || !router.activeRun) return undefined;
   const ticket = { repo: subject.repo, key };
   try {
-    const labels = (await router.trackers.of(ticket).read(ticket)).labels;
-    return labels.includes(WORKING) ? key : undefined;
+    return (await router.activeRun(ticket)) ? key : undefined;
   } catch (error) {
-    console.error(`${describeSubject(ticket)} can't be read, so this run goes on:`, error);
+    console.error(
+      `Whether ${describeSubject(ticket)} has a run at work is unknown, so this run goes on:`,
+      error,
+    );
     return undefined;
   }
 }

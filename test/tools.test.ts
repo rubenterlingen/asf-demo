@@ -1,11 +1,12 @@
-// The factory tools (lib/tools/), through its MCP server over stdio, as the agent's CLI talks to
-// it, against the fakes: the agent's only route out, and the rules it keeps in code.
+// The factory tools (lib/tools/), through the run's MCP server over HTTP, as the agent's CLI talks
+// to it, against the fakes: the agent's only route out, and the rules it keeps in code.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { afterEach, beforeEach, test } from "node:test";
 import { workingBody } from "../lib/reply.ts";
 import { BOT_LOGIN } from "./support/fake-github.ts";
 import { parseRepo } from "../lib/subject.ts";
+import { startToolServer } from "../lib/tools/server.ts";
 import { REPLY_TAG, Tools } from "./support/tools.ts";
 
 /** The tag of an earlier plan run's reply: plan asked on the ticket before this run. */
@@ -24,39 +25,129 @@ afterEach(async () => {
   await world.dispose();
 });
 
-test("a task gets only its own tools: review reads and reviews, and is refused the rest", async () => {
+test("one tool list for the whole run: every task lists the same tools, and the rules keyed to the task refuse the rest", async () => {
   world.gh.addSubject(44, "ticket");
   world.gh.addSubject(45, "ticket").labels.push("live-test");
-  tools = await Tools.start(world, { task: "review", key: "44" });
+  tools = await Tools.start(world, { task: "plan", key: "44" });
 
-  assert.deepEqual(await tools.list(), ["find_tickets", "read_checks", "read_conversation", "submit_review"]);
+  const all = [
+    "file_retro_ticket",
+    "file_ticket",
+    "find_tickets",
+    "hand_off",
+    "link_ticket",
+    "open_pr",
+    "prepare_checkout",
+    "read_checks",
+    "read_conversation",
+    "read_run_log",
+    "reply",
+    "set_labels",
+    "submit_review",
+    "update_working_comment",
+    "write_plan",
+  ];
+  assert.deepEqual(await tools.list(), all);
   const found = await tools.call("find_tickets", { label: "live-test" });
   assert.deepEqual(
     (JSON.parse(found.text) as { key: string }[]).map((t) => t.key),
     ["45"],
   );
-  const refused = await tools.call("set_labels", { add: ["bug"], remove: [] });
-  assert.equal(refused.isError, true);
-  assert.match(refused.text, /set_labels isn't one of review's tools/);
+  const refused = {
+    submit_review: await tools.call("submit_review", { summary: "Fine.", findings: [] }),
+    open_pr: await tools.call("open_pr", { title: "A PR", body: "Body." }),
+    file_retro_ticket: await tools.call("file_retro_ticket", { where: "target", title: "T", body: "B" }),
+    prepare_checkout: await tools.call("prepare_checkout"),
+    nothing: await tools.call("push"),
+  };
+  assert.match(refused.submit_review.text, /^submit_review is review's alone\.$/);
+  assert.match(refused.open_pr.text, /^plan opens no PR/);
+  assert.match(refused.file_retro_ticket.text, /^file_retro_ticket is a retro's alone\.$/);
+  assert.match(refused.prepare_checkout.text, /^plan never gets factory:setup/);
+  assert.match(refused.nothing.text, /^push isn't one of the factory's tools\.$/);
+  for (const answer of Object.values(refused)) assert.equal(answer.isError, true);
+  assert.deepEqual(world.gh.appReviews(44), []);
+  await tools.stop();
 
-  assert.deepEqual(world.gh.subject(45).labels, ["live-test"]);
-  assert.deepEqual(
-    tools.log.map((line) => line.replace(/ \d+ms/, "")),
-    [
-      'factory find_tickets ok {"label":"live-test"}',
-      "factory set_labels refused: set_labels isn't one of review's tools. " + '{"add":["bug"],"remove":[]}',
-    ],
+  // Review lists the same tools, and reviews; plan's write_plan is plan's alone.
+  world.gh.addSubject(46, "pr", "agent/44");
+  tools = await Tools.start(world, { task: "review", key: "46" });
+  assert.deepEqual(await tools.list(), all);
+  const plan = await tools.call("write_plan", { plan: "A plan." });
+  assert.match(plan.text, /^write_plan is plan's alone\.$/);
+  assert.match(
+    tools.log.at(-1) ?? "",
+    /^factory write_plan refused: write_plan is plan's alone\. \d+ms \{"plan":"A plan\."\}$/,
     "every call goes in the run log",
   );
 });
 
+test("the tool server listens on 127.0.0.1 and answers only the run's own bearer", async () => {
+  world.gh.addSubject(7, "ticket");
+  tools = await Tools.start(world, { task: "plan", key: "7" });
+  const list = { jsonrpc: "2.0", id: 1, method: "tools/list" };
+
+  assert.equal(new URL(tools.host.url).hostname, "127.0.0.1");
+  assert.ok(tools.host.bearer.length >= 32, "a long random bearer");
+  assert.equal((await tools.post(list, null)).status, 401);
+  assert.equal((await tools.post(list, "not-the-bearer")).status, 401);
+  assert.equal((await tools.post(list, `${tools.host.bearer}x`)).status, 401);
+  const ok = await tools.post(list);
+  assert.equal(ok.status, 200);
+  assert.match(ok.headers.get("content-type") ?? "", /^application\/json/);
+  // A stream of the server's own isn't offered.
+  const stream = await fetch(tools.host.url, { headers: { Authorization: `Bearer ${tools.host.bearer}` } });
+  assert.equal(stream.status, 405);
+  // A notification gets no body.
+  assert.equal((await tools.post({ jsonrpc: "2.0", method: "notifications/initialized" })).status, 202);
+
+  // Another run's server has a bearer of its own.
+  const other = await startToolServer();
+  try {
+    assert.notEqual(other.bearer, tools.host.bearer);
+    assert.equal((await tools.post(list, other.bearer)).status, 401);
+  } finally {
+    await other.stop();
+  }
+});
+
+test("between tasks the server still lists the run's tools, and refuses every call", async () => {
+  world.gh.addSubject(7, "ticket");
+  tools = await Tools.start(world, { task: "plan", key: "7" });
+  tools.host.serve(undefined);
+
+  assert.ok((await tools.list()).includes("reply"));
+  const reply = await tools.call("reply", { text: "Late." });
+
+  assert.equal(reply.isError, true);
+  assert.match(reply.text, /No task is at work/);
+  assert.deepEqual(world.gh.replies(7), []);
+});
+
+test("prepare_checkout runs factory:setup for a task that may change code: comment response and retro, never plan or review", async () => {
+  world.gh.addSubject(8, "pr", "agent/7");
+  let ran = 0;
+  const prepareCheckout = () => Promise.resolve(`ran ${String(++ran)}`);
+  for (const task of ["comment-response", "retro", "implement"]) {
+    tools = await Tools.start(world, { task, key: "8" }, { prepareCheckout });
+    const answer = await tools.call("prepare_checkout");
+    assert.equal(answer.isError, false, `${task}: ${answer.text}`);
+    await tools.stop();
+  }
+  for (const task of ["plan", "review"]) {
+    tools = await Tools.start(world, { task, key: "8" }, { prepareCheckout });
+    const answer = await tools.call("prepare_checkout");
+    assert.equal(answer.isError, true, task);
+    assert.match(answer.text, new RegExp(`^${task} never gets factory:setup`));
+    await tools.stop();
+  }
+  tools = undefined;
+  assert.equal(ran, 3);
+});
+
 test("a write that holds a secret is refused, stays out of the run log, and fails the run", async () => {
   world.gh.addSubject(7, "ticket");
-  tools = await Tools.start(
-    world,
-    { task: "plan", key: "7" },
-    { FACTORY_TOOLS_SECRETS: '["hunter2-value"]' },
-  );
+  tools = await Tools.start(world, { task: "plan", key: "7" }, { secrets: ["hunter2-value"] });
 
   const leaked = await tools.call("reply", { text: "The key is hunter2-value." });
   const shaped = await tools.call("set_labels", { add: ["ghs_abcdefghijklmnop0123"], remove: [] });

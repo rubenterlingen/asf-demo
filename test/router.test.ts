@@ -139,9 +139,11 @@ test("an event without a route still starts the input task for unanswered input,
   assert.equal(await first({ number: 7, event: "issues", action: "labeled", label: "bug" }), "plan #7");
 });
 
-test("a PR run on agent/<key> while its ticket has a run at work posts nothing, and marks the input seen with 👀", async () => {
-  world.gh.addSubject(7, "ticket").labels.push("agent", "agent:working");
+test("a PR run on agent/<key> while its ticket has a run at work, as Actions lists it, posts nothing, and marks the input seen with 👀", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
   pr("agent");
+  // Working or listening after its tasks: no label says so, the host does.
+  const ticketRun = world.gh.runAtWork("7");
   const comment = world.gh.comment(8, "ruben", "Why fetchAll?");
   const reply = world.gh.reviewComment(8, "ruben", "And this?");
   const writes = world.gh.writes.length;
@@ -162,7 +164,27 @@ test("a PR run on agent/<key> while its ticket has a run at work posts nothing, 
     "a review has no reactions on GitHub: it gets none",
   );
   assert.deepEqual(world.gh.writes.slice(writes), [], "no comment, no label");
-  world.gh.subject(7).labels = ["agent"];
+  ticketRun.status = "completed";
+  assert.equal(await first({ number: 8, comment_id: comment.id }), "comment-response #8");
+});
+
+test("a ticket's agent:working label alone doesn't hold its PR's run back, nor a run at work on another subject", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent", "agent:working");
+  pr("agent");
+  world.gh.runAtWork("70");
+  world.gh.runAtWork("8").status = "completed";
+  const comment = world.gh.comment(8, "ruben", "Why fetchAll?");
+
+  assert.equal(await first({ number: 8, comment_id: comment.id }), "comment-response #8");
+});
+
+test("when Actions can't say whether the ticket has a run at work, the PR's run goes on", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  pr("agent");
+  world.gh.runAtWork("7");
+  world.gh.failRunsListing = true;
+  const comment = world.gh.comment(8, "ruben", "Why fetchAll?");
+
   assert.equal(await first({ number: 8, comment_id: comment.id }), "comment-response #8");
 });
 
