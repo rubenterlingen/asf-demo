@@ -24,7 +24,7 @@ import {
 } from "./base.ts";
 import { hearBeside } from "./beside.ts";
 import { prInput } from "./run-end.ts";
-import { deleteWip, deliver, type Push } from "./deliver.ts";
+import { deleteWip, deliver, pullBranch, reasonOf, type Push } from "./deliver.ts";
 import { issueRef } from "./github.ts";
 import { Listener } from "./listen.ts";
 import { promptArgsOf } from "./prepare.ts";
@@ -228,6 +228,19 @@ async function doTask(
   const own = taskFiles(files, index);
   mkdirSync(own.dir, { recursive: true });
   await beginTask(ctx, run, state, step);
+  try {
+    await pullBranch({
+      repo: files.repo,
+      checkout: files.checkout,
+      as: asTheAgent(ctx),
+      subject: step.subject,
+      branch: state.branch,
+      serverUrl: ctx.serverUrl,
+      token,
+    });
+  } catch (error) {
+    return { result: "failed", why: `Pulling ${state.branch} failed: ${reasonOf(error, [token])}` };
+  }
   const tracker = ctx.trackers.of(step.subject);
   const view = await tracker.read(step.subject);
   const startedAt = new Date(Date.parse(view.readAt) - READ_MARGIN_MS).toISOString();

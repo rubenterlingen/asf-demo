@@ -221,6 +221,41 @@ async function giveAgent(push: Push, ref: string): Promise<void> {
   }
 }
 
+/** What `pullBranch` needs: the clone, the agent's checkout, and the run's branch. */
+export type Pull = Pick<Push, "repo" | "checkout" | "as" | "subject" | "branch" | "serverUrl" | "token">;
+
+/**
+ * Brings the run's branch in the runner's clone up to date with the target repo's, as
+ * `git pull --ff-only` would, when the branch is there: a branch not yet pushed is skipped. The
+ * agent's checkout then starts from the result. Throws when the branch can't fast-forward.
+ */
+export async function pullBranch(pull: Pull): Promise<void> {
+  const git = runnerGit(pull.repo, pull.serverUrl, pull.token);
+  const ref = `refs/heads/${pull.branch}`;
+  const url = cloneUrl(pull.serverUrl, pull.subject);
+  if (!(await git(["ls-remote", "--heads", url, ref]))) return;
+  await git(["fetch", "-q", url, ref]);
+  const [local, remote] = [await git(["rev-parse", ref]), await git(["rev-parse", "FETCH_HEAD"])];
+  if (local === remote) return;
+  const isAncestor = (a: string, b: string) =>
+    git(["merge-base", "--is-ancestor", a, b]).then(
+      () => true,
+      () => false,
+    );
+  if (await isAncestor(remote, local)) return;
+  if (!(await isAncestor(local, remote))) {
+    throw new Error(
+      `${pull.branch} on the target repo has diverged from the run's copy, so it can't fast-forward.`,
+    );
+  }
+  await git(["update-ref", ref, remote]);
+  await giveAgent({ ...pull, head: "", secrets: [] }, ref);
+  const agentGit = (...args: string[]) =>
+    runAsAgent(pull.as, "git", ["-C", pull.checkout, ...args], pull.checkout);
+  await agentGit("reset", "-q", "--hard", ref);
+  await git(["update-ref", `refs/remotes/origin/${pull.branch}`, ref]);
+}
+
 /**
  * Pushes the run's branch with the agent's work on it, when it has commits the target repo doesn't:
  * the files of the agent's branch, committed in the runner's own clone; that branch only, to the
@@ -254,7 +289,7 @@ export const wipBranch = (branch: string, key: string): string =>
 export type SetAside = { branch: string } | { why: string };
 
 /** Why a command failed, in one short line without the run's secrets, for a reply. */
-function reasonOf(error: unknown, secrets: readonly string[]): string {
+export function reasonOf(error: unknown, secrets: readonly string[]): string {
   const { stderr, message } = error as { stderr?: unknown; message?: unknown };
   const said = typeof stderr === "string" && stderr.trim() ? stderr : String(message ?? error);
   const line = said.trim().split("\n").filter(Boolean).at(-1) ?? "it failed";
