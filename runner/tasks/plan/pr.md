@@ -33,7 +33,7 @@ Each fact about the repo that a reply states rests on files you opened in this r
    - A request to note something for later, as "note the two issues for a retro": file each with `file_ticket`, as a follow-up, and draft a reply that names what was filed. `file_retro_ticket` is the retro task's alone: retro tickets are the factory's own improvement proposals, so a person's request is never one. A reply tells the person what this run did, not an earlier refusal over again. When the request names nothing you can pin down, draft one short question.
    - A greeting or a thank-you: draft a one-line reply. On a first reply, say what you can do here: answer, change the code, or review.
 3. Hand off what you noted, with `hand_off`: `implement` with `approval`, the `url` of the entry that asks for the change, and `instruction`, what implement builds, complete enough to build from; or `review`.
-4. Post every draft with `reply`, in the order they go out, each in its entry's place, and each but the last with `more: true`, so only the last carries the run's tag:
+4. When a draft ends on a question for a human that the run leaves unanswered, add `needs-human` with `set_labels` first: it is the humans' turn. A draft that hands off, or answers without a question, leaves it off. Then post every draft with `reply`, in the order they go out, each in its entry's place, and each but the last with `more: true`, so only the last carries the run's tag:
    - An entry that is a review comment: in its thread, with `thread` set to the `id` of the entry's `<review_thread>`.
    - Every other entry: a comment on the PR, without `thread`.
 

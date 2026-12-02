@@ -14,6 +14,6 @@ When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the 
 
 Edit the "Label in our tracker" column to match whatever vocabulary you actually use.
 
-`needs-human`: the factory is stuck and waits for a human. Only the chain guard adds it; human input, or a human's push to a PR, takes it off.
+`needs-human`: it is a human's turn, the one label to filter on for what needs a person's attention. It is added when the factory is stuck (the chain guard: a failure or a limit), and when a run ends with a question for a human unanswered (a grilling round, a plan awaiting a go, a review awaiting a reply); not when it ends on a hand-off or with a PR open. Human input, or a human's push to a PR, takes it off, and it drives no task.
 
 `planned`: marks a settled plan. The plan task adds it when its frontier is empty; it drives no task.

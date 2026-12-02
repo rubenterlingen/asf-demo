@@ -836,10 +836,10 @@ test("plan runs its own prompt on a PR, with the input it answers, each in one p
   );
   assert.match(
     prompt,
-    /4\. Post every draft with `reply`, in the order they go out, each in its entry's place, and each but the last with `more: true`, so only the last carries the run's tag:/,
+    /Then post every draft with `reply`, in the order they go out, each in its entry's place, and each but the last with `more: true`, so only the last carries the run's tag:/,
     "the tag goes on the last answer only",
   );
-  assert.doesNotMatch(prompt, /needs-human/, "a question leaves the subject unstuck");
+  assert.match(prompt, /add `needs-human` with `set_labels` first/, "a question marks the humans' turn");
   assert.doesNotMatch(prompt, /\{\{/);
 });
 
@@ -896,7 +896,11 @@ test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptib
     /when part of the ask is already there, grill and plan the missing part, and name what's there/,
   );
   assert.match(prompt, /commit those docs to this branch, and the run pushes it after you\./);
-  assert.doesNotMatch(prompt, /needs-human/, "a question round leaves the ticket unstuck");
+  assert.match(
+    prompt,
+    /add `needs-human` with `set_labels` \(it is the humans. turn\), then post the round/,
+    "a question round marks the humans' turn",
+  );
   assert.doesNotMatch(prompt, /\{\{/);
 });
 
@@ -1262,7 +1266,8 @@ test("review runs its own prompt on a PR, with its spec, as an interruptible tas
   const prompt = readFileSync(log, "utf8");
   assert.match(prompt, /^You're reviewing PR #8 in rubenterlingen\/portfolio/);
   assert.match(prompt, /`code-review` skill/);
-  assert.match(prompt, /Post the review with `submit_review`, in one call/);
+  assert.match(prompt, /When the review has findings, add `needs-human` to the PR with `set_labels` first/);
+  assert.match(prompt, /Then post the review with `submit_review`, in one call/);
   assert.match(prompt, /its base branch and head commit from `read_conversation`/);
   assert.doesNotMatch(prompt, /\bgh |\.asf\/|factory-reply/, "review talks through the factory tools alone");
   assert.match(prompt, /None: the PR names no ticket\./);

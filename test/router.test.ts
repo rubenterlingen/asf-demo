@@ -290,6 +290,15 @@ test("needs-human holds back the App's events; a human's input or push lifts it"
   assert.deepEqual(world.gh.subject(8).labels, ["agent"]);
 });
 
+test("a human's comment after the App's question lifts needs-human and is answered by the plan", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent", "needs-human");
+  world.gh.comment(7, BOT_LOGIN, "❓ Q1 …");
+  const answer = world.gh.comment(7, "ruben", "Blue.");
+
+  assert.equal(await first({ number: 7, comment_id: answer.id }), "plan #7");
+  assert.deepEqual(world.gh.subject(7).labels, ["agent"]);
+});
+
 test("a human's edit to the App's comment isn't input; an edit to their own is", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent:plan");
   const question = world.gh.comment(7, BOT_LOGIN, "❓ Q1 …");
