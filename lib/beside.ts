@@ -24,7 +24,7 @@ import { sameSubject, stepName, type Step } from "./runs.ts";
 import { runName, type RunState } from "./state.ts";
 import { entryName, GRACE_MS } from "./stop.ts";
 import { repoPath, subjectName } from "./subject.ts";
-import { BESIDE, limitsOf, promptOf, workingText } from "./tasks.ts";
+import { BESIDE, limitsOf, modelOf, promptOf, workingText } from "./tasks.ts";
 import { TOOLS_TOKEN, writeMcpConfig } from "./tools/config.ts";
 import { taskTools, type ToolHost } from "./tools/server.ts";
 import { directionOf, readJournal, type Direction } from "./tools/journal.ts";
@@ -143,8 +143,9 @@ async function planBeside(
     const outcome = await Promise.race([
       left,
       runTask({
-        ...ctx.agent,
-        effort: ctx.agent.besideEffort ?? ctx.agent.effort,
+        agent: ctx.agent.agent,
+        effort: ctx.agent.effort,
+        model: modelOf(ctx.agent.models, "plan"),
         name: "plan",
         promptFile: resolve(ctx.factoryRoot, "runner/tasks", promptOf("plan", on.kind, true)),
         promptArgs: {

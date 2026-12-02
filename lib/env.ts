@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { AgentName, Effort } from "./agent.ts";
+import type { Models } from "./tasks.ts";
 import { agentUserFrom } from "./agent-user.ts";
 import { connect, connectAsApp, type FactoryRepo, type Permissions } from "./github.ts";
 import type { Host } from "./queue.ts";
@@ -156,21 +157,21 @@ export const agentHome = (): string => (agentUser() ? join(agentDir(), "home") :
 const isEffort = (level: string): level is Effort => ["low", "medium", "high"].includes(level);
 
 /**
- * The agent the run uses (FACTORY_AGENT, Claude by default), its model, its effort (FACTORY_EFFORT:
- * medium when it's unset or not one of low, medium and high), and the effort of a plan beside a
- * working task (FACTORY_BESIDE_EFFORT, Q275: the effort's when it's unset or not one of them).
+ * The agent the run uses (FACTORY_AGENT, Copilot by default), its models (FACTORY_MODEL_HIGH for plan
+ * and retro, FACTORY_MODEL_MEDIUM for the rest: lib/tasks.ts modelOf) and its effort (FACTORY_EFFORT:
+ * medium when it's unset or not one of low, medium and high), the same for every task.
  */
-export function readAgent(): { agent: AgentName; model: string; effort: Effort; besideEffort: Effort } {
+export function readAgent(): { agent: AgentName; models: Models; effort: Effort } {
   // A workflow passes an unset variable as an empty string.
   const set = (name: string) => (process.env[name] === "" ? undefined : process.env[name]);
   const level = set("FACTORY_EFFORT") ?? "medium";
   const effort = isEffort(level) ? level : "medium";
-  const beside = set("FACTORY_BESIDE_EFFORT") ?? effort;
-  const efforts = { effort, besideEffort: isEffort(beside) ? beside : effort };
-  const agent = set("FACTORY_AGENT") ?? "claude";
-  if (agent === "claude") return { agent, model: required("FACTORY_MODEL"), ...efforts };
-  // auto lets Copilot pick the model.
-  if (agent === "copilot") return { agent, model: set("FACTORY_COPILOT_MODEL") ?? "auto", ...efforts };
+  const models = {
+    high: set("FACTORY_MODEL_HIGH") ?? "claude-opus-5.5",
+    medium: set("FACTORY_MODEL_MEDIUM") ?? "claude-sonnet-5.5",
+  };
+  const agent = set("FACTORY_AGENT") ?? "copilot";
+  if (agent === "claude" || agent === "copilot") return { agent, models, effort };
   throw new Error(`FACTORY_AGENT must be claude or copilot, not '${agent}'.`);
 }
 

@@ -69,7 +69,7 @@ export type JobOptions = {
   runId?: string;
   /** The run's GITHUB_RUN_ATTEMPT: 1, or more for a re-run of `runId`. */
   attempt?: number;
-  /** The agent the run uses, as `vars.FACTORY_AGENT` picks it (default claude). */
+  /** The agent the run uses, as `vars.FACTORY_AGENT` picks it (the tests default to claude). */
   agent?: AgentName;
   /** The agent's effort, as `vars.FACTORY_EFFORT` sets it: unset by default, which a workflow passes as empty. */
   effort?: string;
@@ -89,8 +89,6 @@ export type JobOptions = {
   pollSteps?: string;
   /** How long a plan beside a working task gets, in ms; by default the runner's own 10 minutes. */
   besideMs?: number;
-  /** A plan's effort beside a working task, as `vars.FACTORY_BESIDE_EFFORT` sets it: unset by default. */
-  besideEffort?: string;
   /** How long the run listens after it ends, in minutes (FACTORY_LISTEN_MINUTES): by default 0, off. */
   listenMinutes?: number;
   /** Run the agent as its own OS user, `factory-agent`, through the fake `sudo` (test/support/fake-sudo.ts). */
@@ -500,7 +498,8 @@ export class Job {
       FACTORY_QUEUE: this.options.queue ?? "",
       FACTORY_APP_CLIENT_ID: CLIENT_ID,
       FACTORY_APP_PRIVATE_KEY: APP_KEYS.privateKey,
-      FACTORY_MODEL: "claude-opus-5-5",
+      FACTORY_MODEL_HIGH: "model-high",
+      FACTORY_MODEL_MEDIUM: "model-medium",
       FACTORY_AGENT_MINUTES: this.options.agentMinutes === undefined ? "" : String(this.options.agentMinutes),
       FACTORY_POLL_MS: this.options.pollMs === undefined ? "" : String(this.options.pollMs),
       FACTORY_POLL_STEPS: this.options.pollSteps ?? "30s",
@@ -513,10 +512,8 @@ export class Job {
       FACTORY_ACTIONS_TOKEN: ACTIONS_TOKEN,
       FACTORY_ARTIFACT_DIR: this.artifacts,
       CLAUDE_CODE_OAUTH_TOKEN: "fake-oauth-token",
-      FACTORY_AGENT: this.options.agent ?? "",
+      FACTORY_AGENT: this.options.agent ?? "claude",
       FACTORY_EFFORT: this.options.effort ?? "",
-      FACTORY_BESIDE_EFFORT: this.options.besideEffort ?? "",
-      FACTORY_COPILOT_MODEL: "copilot-fake-model",
       COPILOT_GITHUB_TOKEN: "fake-copilot-token",
       FAKE_CLAUDE: JSON.stringify(this.options.claude ?? {}),
       FAKE_HUNG_AGENTS: join(this.world.dir, "hung-agents"),

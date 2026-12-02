@@ -43,7 +43,7 @@ A bound on one run: no task finishes twice on a subject, but for one review-fix 
 _Avoid_: chain guard, loop guard
 
 **Plan beside a task**:
-The plan that a person's entry starts while implement or review works, one at a time per run: it answers, and directs the run with `direct_run`: carry on (with a note the next task picks up), redirect implement (implement stops, its work goes to the WIP branch, and it starts again with the instruction) or stop (the task stops, and the run's work ends). At most 10 minutes, which count toward the run; one that times out, fails or doesn't direct carries on. It works in a throwaway copy of the checkout, with its own bearer, and its writes are a reply, the plan and its direction.
+The plan that a person's entry starts while implement or review works, one at a time per run: it answers, and directs the run with `direct_run`: carry on (with a note the next task picks up), redirect implement (implement stops, its work goes to the WIP branch, and it starts again with the instruction) or stop (the task stops, and the run's work ends). At most 10 minutes, which count toward the run; one that times out, fails or doesn't direct carries on. It works in a throwaway copy of the checkout, with its own bearer, and its writes are a reply, the plan and its direction. It thinks on the same model and effort as plan.
 _Avoid_: classifier, verdict, interrupt, triage
 
 **WIP branch**:
