@@ -50,6 +50,10 @@ _Avoid_: classifier, verdict, interrupt, triage
 `agent/<key>-wip`, where a stopped task's work goes: its commits, and a WIP commit of what it left uncommitted, on the run's own branch, never on that branch. The stop's reply, or the next task's prompt, names it; a later task can carry on from it. When the push fails, the work stays in the runner's clone until the job ends, and the reply says it couldn't push it, and why.
 _Avoid_: stash, scratch branch
 
+**Needs-human**:
+The label `needs-human` on a ticket or PR whose turn it is a human's: the factory is stuck (a failure or a limit), or a run ended with a question for a human unanswered (a grilling round, a plan awaiting a go, a review awaiting a reply). Any human input, or a human's push to a PR, takes it off; it drives no task. While it's on, the App's own events there are ignored. The retro signal for it counts only the stuck case, not a question.
+_Avoid_: waiting-for-human
+
 **Warm window**:
 The minutes a run keeps listening after a normal end, a stop or a limit's `needs-human` (`FACTORY_LISTEN_MINUTES`, 10 by default, 0 for none), with `agent:working` off and no working comment. New input there starts the run's next task in the same job, and the window starts again after it; the same task again carries on its agent's session, a different one starts afresh. Never after a failure.
 _Avoid_: grace period, idle time
