@@ -104,10 +104,6 @@ _Avoid_: approval step, checkpoint
 The factory's comment, review summary or thread reply that ends a task: the agent's answer, or a short line saying the task finished or the run couldn't. Its hidden tag is how the factory remembers what it has handled there; a review's reply handles no input.
 _Avoid_: status update, response, status comment, intro comment
 
-**Working comment**:
-The factory's one comment per run that it is at work on the subject, with a checklist of the run's tasks, each done, stopped or failed, and a line per decision of a plan beside a task. It goes when the run ends, and the replies are comments of their own.
-_Avoid_: placeholder, status comment
-
 **Human input**:
 A comment, review or edit to a ticket or PR by someone allowed to direct the factory there; never the factory's own words.
 _Avoid_: user input, feedback
@@ -125,7 +121,7 @@ The first, light step of every trigger, outside the queue: it drops a trigger th
 _Avoid_: pre-filter, gate
 
 **Pending mark**:
-A trigger's ask of a queue, kept outside any run: the subject, the trigger, the try it asks for, and for a hand-off the App's comment that holds its task and instruction. A mark is a pointer, not authority: anyone who may push can write one, so the router reads back from the tracker what it claims, and deletes one whose claim doesn't hold. The factory writes one for every run it starts itself, as a retry or a hand-off. A mark goes only once its work is done, or handed on as a new mark; one that asks for nothing goes at the next routing, and a director's stop or cancel clears the stopped work's. Tries count per subject.
+A trigger's ask of a queue, kept outside any run: the subject, the trigger, the try it asks for, the checklist and notes a failed try leaves for the next one to resume from, and for a hand-off the App's comment that holds its task and instruction. A mark is a pointer, not authority: anyone who may push can write one, so the router reads back from the tracker what it claims, and deletes one whose claim doesn't hold. The factory writes one for every run it starts itself, as a retry or a hand-off. A mark goes only once its work is done, or handed on as a new mark; one that asks for nothing goes at the next routing, and a director's stop or cancel clears the stopped work's. Tries count per subject.
 _Avoid_: pending trigger, job, ticket in the queue
 
 **Router**:
