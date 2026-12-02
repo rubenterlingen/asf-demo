@@ -63,6 +63,10 @@ on:
       queue:
         description: The subject's queue (lib/tasks.ts queueOf), as agent/POR-1.
         required: true
+      factory-ref:
+        description: The ref of the factory's code to run. Only people with Actions write can dispatch, and they can already change workflows; retries and hand-offs leave it at main.
+        required: false
+        default: main
 
 permissions:
   actions: read # the runs' logs, which a retro reads
