@@ -69,7 +69,7 @@ export type JobOptions = {
   runId?: string;
   /** The run's GITHUB_RUN_ATTEMPT: 1, or more for a re-run of `runId`. */
   attempt?: number;
-  /** The agent the run uses, as `vars.FACTORY_AGENT` picks it (default claude). */
+  /** The agent the run uses, as `vars.FACTORY_AGENT` picks it (the tests default to claude). */
   agent?: AgentName;
   /** The agent's effort, as `vars.FACTORY_EFFORT` sets it: unset by default, which a workflow passes as empty. */
   effort?: string;
@@ -512,7 +512,7 @@ export class Job {
       FACTORY_ACTIONS_TOKEN: ACTIONS_TOKEN,
       FACTORY_ARTIFACT_DIR: this.artifacts,
       CLAUDE_CODE_OAUTH_TOKEN: "fake-oauth-token",
-      FACTORY_AGENT: this.options.agent ?? "",
+      FACTORY_AGENT: this.options.agent ?? "claude",
       FACTORY_EFFORT: this.options.effort ?? "",
       COPILOT_GITHUB_TOKEN: "fake-copilot-token",
       FAKE_CLAUDE: JSON.stringify(this.options.claude ?? {}),

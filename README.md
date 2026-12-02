@@ -100,7 +100,7 @@ how long it took.
 
 asf-demo's Actions variables choose how every task runs:
 
-- `FACTORY_AGENT`: `claude` (the default) or `copilot`, the CLI the agent runs on.
+- `FACTORY_AGENT`: `copilot` (the default) or `claude`, the CLI the agent runs on.
 - `FACTORY_MODEL_HIGH` and `FACTORY_MODEL_MEDIUM`: the Copilot model ids, set in `factory.yml`, not by
   a repo variable. High is Opus, for plan, a plan beside a task and retro; medium is Sonnet, for
   implement and review.

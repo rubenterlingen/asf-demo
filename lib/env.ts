@@ -157,7 +157,7 @@ export const agentHome = (): string => (agentUser() ? join(agentDir(), "home") :
 const isEffort = (level: string): level is Effort => ["low", "medium", "high"].includes(level);
 
 /**
- * The agent the run uses (FACTORY_AGENT, Claude by default), its models (FACTORY_MODEL_HIGH for plan
+ * The agent the run uses (FACTORY_AGENT, Copilot by default), its models (FACTORY_MODEL_HIGH for plan
  * and retro, FACTORY_MODEL_MEDIUM for the rest: lib/tasks.ts modelOf) and its effort (FACTORY_EFFORT:
  * medium when it's unset or not one of low, medium and high), the same for every task.
  */
@@ -167,7 +167,7 @@ export function readAgent(): { agent: AgentName; models: Models; effort: Effort 
   const level = set("FACTORY_EFFORT") ?? "medium";
   const effort = isEffort(level) ? level : "medium";
   const models = { high: required("FACTORY_MODEL_HIGH"), medium: required("FACTORY_MODEL_MEDIUM") };
-  const agent = set("FACTORY_AGENT") ?? "claude";
+  const agent = set("FACTORY_AGENT") ?? "copilot";
   if (agent === "claude" || agent === "copilot") return { agent, models, effort };
   throw new Error(`FACTORY_AGENT must be claude or copilot, not '${agent}'.`);
 }
