@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { APP_KEYS, FACTORY_REPO, CLIENT_ID, ACTIONS_TOKEN, FakeGitHub } from "./fake-github.ts";
 import { FakeJira, JIRA_EMAIL, JIRA_SECRET, JIRA_TOKEN } from "./fake-jira.ts";
 import type { AgentName } from "../../lib/agent.ts";
@@ -29,6 +29,32 @@ const ROOT = resolve(import.meta.dirname, "../..");
 /** The real git, which the fake one on a job's PATH runs. */
 const REAL_GIT = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
 export const REPO = "rubenterlingen/portfolio";
+
+let seedTemplateOrigin: string | undefined;
+function seedTemplate(): string {
+  if (seedTemplateOrigin) return seedTemplateOrigin;
+
+  const dir = mkdtempSync(join(tmpdir(), "factory-test-template-"));
+  try {
+    const origin = join(dir, "git", `${REPO}.git`);
+    mkdirSync(origin, { recursive: true });
+    git(origin, "init", "-q", "--bare", "-b", "main");
+    const seed = join(dir, "seed");
+    git(dir, "clone", "-q", origin, seed);
+    writeFileSync(join(seed, "README.md"), "# portfolio\n");
+    git(seed, "add", ".");
+    git(seed, "commit", "-qm", "Initial commit");
+    git(seed, "push", "-q", "origin", "main");
+    process.once("exit", () => {
+      rmSync(dir, { recursive: true, force: true });
+    });
+    seedTemplateOrigin = origin;
+    return origin;
+  } catch (error) {
+    rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
+}
 
 /** The workflow a run starts its next try or another subject's run with, as Actions names it. */
 export const WORKFLOW_REF = `${FACTORY_REPO}/.github/workflows/factory-events.yml@refs/heads/main`;
@@ -242,14 +268,8 @@ export class World {
   }
 
   private seedOrigin(): void {
-    mkdirSync(this.origin, { recursive: true });
-    git(this.origin, "init", "-q", "--bare", "-b", "main");
-    const seed = join(this.dir, "seed");
-    git(this.dir, "clone", "-q", this.origin, seed);
-    writeFileSync(join(seed, "README.md"), "# portfolio\n");
-    git(seed, "add", ".");
-    git(seed, "commit", "-qm", "Initial commit");
-    git(seed, "push", "-q", "origin", "main");
+    mkdirSync(dirname(this.origin), { recursive: true });
+    cpSync(seedTemplate(), this.origin, { recursive: true });
   }
 
   /**
