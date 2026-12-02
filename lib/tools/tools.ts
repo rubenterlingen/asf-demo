@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { readTag, workingBody, workingComments } from "../reply.ts";
 import { readLog } from "../artifacts.ts";
 import { GitHubError, issueRef, type FactoryRepo, type GitHub } from "../github.ts";
+import { appRuns } from "../retro.ts";
 import { RETRO_TICKET } from "../labels.ts";
 import { commentsOn } from "../comments.ts";
 import { repeatLimit, sameSubject, stepName } from "../runs.ts";
@@ -283,12 +284,7 @@ const TOOLS: Record<ToolName, Tool> = {
         const pr = { repo: subject.repo, key: String(pull.number) };
         views.push(await trackers.of(pr).read(pr));
       }
-      const ours = views.some((v) =>
-        v.replies.some((reply) => {
-          const ending = readTag(reply.body);
-          return ending.kind === "reply" && ending.tag.run === name;
-        }),
-      );
+      const ours = views.some((v) => appRuns("", v.conversation).some((tag) => tag.run === name));
       if (!ours) return refuse(`There is no log of run ${name} among this ticket's runs.`);
       return (
         (await readLog(runs, name)) ??

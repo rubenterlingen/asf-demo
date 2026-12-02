@@ -178,20 +178,23 @@ export async function readRetro(gh: GitHub, trackers: Trackers, subject: Subject
   return sift({ ...pr, tickets, truncated }, (login) => gh.mayDirect(subject.repo, login));
 }
 
+/** The tags of the App's own entries: the factory's runs in them. Others' copies of a tag don't count. */
+export function appRuns(on: string, entries: { byApp?: boolean; body: string }[]): (Tag & { on: string })[] {
+  return entries.flatMap((entry) => {
+    const ending = entry.byApp ? readTag(entry.body) : undefined;
+    return ending?.kind === "reply" ? [{ ...ending.tag, on }] : [];
+  });
+}
+
 /** The tags of the App's replies on the PR, its review threads and its tickets: the factory's runs there. */
 export function factoryRuns(sources: SiftedSources): (Tag & { on: string })[] {
-  const tags = (on: string, entries: Entry[]) =>
-    entries.flatMap((entry) => {
-      const ending = entry.byApp ? readTag(entry.body) : undefined;
-      return ending?.kind === "reply" ? [{ ...ending.tag, on }] : [];
-    });
   const all = [
-    ...tags(String(sources.number), [
+    ...appRuns(String(sources.number), [
       ...sources.comments,
       ...sources.reviews,
       ...sources.threads.flatMap((thread) => thread.comments),
     ]),
-    ...sources.tickets.flatMap((ticket) => tags(ticket.key, ticket.comments)),
+    ...sources.tickets.flatMap((ticket) => appRuns(ticket.key, ticket.comments)),
   ];
   return [...new Map(all.map((tag) => [tag.run, tag])).values()];
 }

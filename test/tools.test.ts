@@ -809,6 +809,29 @@ test("a follow-up with a parent on Jira is a subtask of it", async () => {
   assert.deepEqual([child.summary, child.issueType, child.parent], ["Dark mode", "Subtask", "POR-1"]);
 });
 
+test("a plan's read_run_log finds a run tagged in a factory PR's review or review thread, not one copied in a person's", async () => {
+  const tag = (run: string) => `<!-- factory-reply ${run} 2026-01-01T00:00:00.000Z task=review -->`;
+  for (const run of ["201-1", "202-1", "203-1", "204-1"]) {
+    mkdirSync(join(world.artifacts, `sandcastle-log-${run}`), { recursive: true });
+    writeFileSync(join(world.artifacts, `sandcastle-log-${run}`, "run.log"), `log of ${run}`);
+  }
+  world.gh.addSubject(7, "ticket");
+  world.gh.addSubject(8, "pr", "agent/7");
+  world.gh.review(8, BOT_LOGIN, `Reviewed.\n\n${tag("201-1")}`);
+  world.gh.inlineComment(8, world.gh.review(8, BOT_LOGIN, ""), `A finding.\n\n${tag("202-1")}`);
+  world.gh.review(8, "stranger", `Copied.\n\n${tag("203-1")}`);
+  world.gh.inlineComment(8, world.gh.review(8, "stranger", ""), `Copied.\n\n${tag("204-1")}`);
+  tools = await Tools.start(world, { task: "plan", key: "7" }, { runs: true });
+
+  assert.equal((await tools.call("read_run_log", { run: "201-1" })).text, "# run.log\n\nlog of 201-1");
+  assert.equal((await tools.call("read_run_log", { run: "202-1" })).text, "# run.log\n\nlog of 202-1");
+  for (const run of ["203-1", "204-1"]) {
+    const refused = await tools.call("read_run_log", { run });
+    assert.equal(refused.isError, true);
+    assert.match(refused.text, /^There is no log of run /);
+  }
+});
+
 test("a plan on a ticket reads the log of a run tagged on the ticket or its factory PR, and no other run's", async () => {
   const tag = (run: string) => `<!-- factory-reply ${run} 2026-01-01T00:00:00.000Z task=implement -->`;
   for (const run of ["101-1", "102-1", "103-1", "104-1"]) {
