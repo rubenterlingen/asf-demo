@@ -275,7 +275,13 @@ export class World {
       join(this.bin, "sudo"),
       `#!/bin/sh\nexec "${process.execPath}" "${ROOT}/test/support/fake-sudo.ts" "$@"\n`,
     );
-    writeFileSync(join(this.bin, "setfacl"), `#!/bin/sh\necho "$*" >> "$FAKE_SUDO_DIR/setfacl"\n`);
+    // As the real one, it can't change what another user owns, here a folder with a .not-the-runners
+    // file in it.
+    writeFileSync(
+      join(this.bin, "setfacl"),
+      `#!/bin/sh\necho "$*" >> "$FAKE_SUDO_DIR/setfacl"\n` +
+        `for p; do [ -d "$p" ] && [ -n "$(find "$p" -name .not-the-runners)" ] && { echo "setfacl: $p: Operation not permitted" >&2; exit 1; }; done\nexit 0\n`,
+    );
     // git, which logs each call before it runs the real one: the HOME and folder it ran with, and its
     // arguments, one line each (gitCalls).
     writeFileSync(
