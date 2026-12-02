@@ -7,7 +7,9 @@
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readTag, workingBody, workingComments } from "../reply.ts";
-import { GitHubError, issueRef, type GitHub } from "../github.ts";
+import { readLog } from "../artifacts.ts";
+import { GitHubError, issueRef, type FactoryRepo, type GitHub } from "../github.ts";
+import { appRuns } from "../retro.ts";
 import { RETRO_TICKET } from "../labels.ts";
 import { commentsOn } from "../comments.ts";
 import { repeatLimit, sameSubject, stepName } from "../runs.ts";
@@ -41,6 +43,8 @@ export type ToolContext = {
    * It only files: no tool reads the factory's own repo.
    */
   factory?: Filing;
+  /** Where the factory's runs and their logs are: a plan's read_run_log downloads from it. */
+  runs?: FactoryRepo;
   /** The run's secret values, which no write may hold. */
   secrets: readonly string[];
   /** Runs the target's factory:setup in the checkout, once per job: what it did, in a line. */
@@ -256,18 +260,35 @@ const TOOLS: Record<ToolName, Tool> = {
 
   read_run_log: {
     description:
-      "The log of one of the factory's runs on this retro's PR or the tickets it closes, by its run name, as `12345-1` in the inputs' README.",
+      "The log of one of the factory's runs, by its run name, as `12345-1`. A retro reads those on its PR or the tickets it closes, as the inputs' README lists them; a plan on a ticket reads those whose replies are on the ticket or on its factory PRs, one log per call.",
     params: { run: { type: "string", description: "The run's name: its ID and attempt, as 12345-1." } },
     write: false,
-    run: ({ run }, { scope }) => {
+    run: async ({ run }, { scope, gh, trackers, runs, subject, read }) => {
       const name = String(run);
-      const dir = scope.runLogs === undefined ? undefined : join(scope.runLogs, name);
-      if (!/^\d+-\d+$/.test(name) || dir === undefined || !existsSync(dir)) {
-        return refuse(`There is no log of run ${name} among this retro's runs.`);
+      if (!/^\d+-\d+$/.test(name)) return refuse(`There is no log of run ${name} among this task's runs.`);
+      if (scope.runLogs !== undefined) {
+        const dir = join(scope.runLogs, name);
+        if (!existsSync(dir)) return refuse(`There is no log of run ${name} among this retro's runs.`);
+        const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
+        return files
+          .map((f) => `# ${f.name}\n\n${readFileSync(join(f.parentPath, f.name), "utf8")}`)
+          .join("\n\n");
       }
-      const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
-      return Promise.resolve(
-        files.map((f) => `# ${f.name}\n\n${readFileSync(join(f.parentPath, f.name), "utf8")}`).join("\n\n"),
+      const view = await read();
+      if (view.kind !== "ticket" || runs === undefined) {
+        return refuse("read_run_log reads a retro's runs, or a plan's on a ticket.");
+      }
+      const views = [view];
+      for (const pull of await gh.pullsFrom(subject.repo, scope.branch)) {
+        if (!isFactoryPr(pull, scope.app)) continue;
+        const pr = { repo: subject.repo, key: String(pull.number) };
+        views.push(await trackers.of(pr).read(pr));
+      }
+      const ours = views.some((v) => appRuns("", v.conversation).some((tag) => tag.run === name));
+      if (!ours) return refuse(`There is no log of run ${name} among this ticket's runs.`);
+      return (
+        (await readLog(runs, name)) ??
+        refuse(`Run ${name} has no log: Actions keeps them 30 days, and a run that stopped early has none.`)
       );
     },
   },
@@ -756,8 +777,9 @@ function ruledOut(name: ToolName, scope: ToolScope): string | undefined {
         ? undefined
         : `${task} opens no PR: open_pr is for a task whose commits go in one.`;
     case "file_retro_ticket":
-    case "read_run_log":
       return afterCloseOf(task) ? undefined : `${name} is a retro's alone.`;
+    case "read_run_log":
+      return afterCloseOf(task) || task === "plan" ? undefined : `${name} is for a retro or a plan.`;
     case "prepare_checkout":
       return preparesCheckout(task) ? undefined : `${task} never gets factory:setup: it changes no code.`;
     default:

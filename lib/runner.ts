@@ -312,6 +312,7 @@ async function doTask(
       scope: toolScope,
       token: toolsToken,
       ...(factoryToken ? { factoryToken } : {}),
+      ...(step.task === "plan" ? { runs: ctx.runs } : {}),
       secrets,
       env: ctx.env,
       ...(preparesCheckout(step.task) ? { prepareCheckout: setUp } : {}),

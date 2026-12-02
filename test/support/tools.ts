@@ -3,13 +3,13 @@
 // as the agent's CLI does: a test calls the tools as an agent would.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { connectAsApp, type Permissions } from "../../lib/github.ts";
+import { connect, connectAsApp, type Permissions } from "../../lib/github.ts";
 import { parseRepo } from "../../lib/subject.ts";
 import { TOOLS_TOKEN } from "../../lib/tools/config.ts";
 import type { ToolServer } from "../../lib/tools/mcp.ts";
 import type { ToolScope } from "../../lib/tools/scope.ts";
 import { startToolServer, taskTools, type ToolHost } from "../../lib/tools/server.ts";
-import { APP_KEYS, BOT_LOGIN, CLIENT_ID } from "./fake-github.ts";
+import { ACTIONS_TOKEN, APP_KEYS, BOT_LOGIN, CLIENT_ID, FACTORY_REPO } from "./fake-github.ts";
 import { REPO, type World } from "./world.ts";
 
 /** The run's reply tag in the scope the tests start the server with. */
@@ -23,6 +23,8 @@ export type TaskOptions = {
   secrets?: string[];
   /** What prepare_checkout runs, for a task that may change code. */
   prepareCheckout?: () => Promise<string>;
+  /** Gives the task the factory's runs, as a plan's has: where their logs are. */
+  runs?: true;
 };
 
 export class Tools {
@@ -80,6 +82,9 @@ export class Tools {
       token,
       secrets: options.secrets ?? [],
       env: world.env,
+      ...(options.runs
+        ? { runs: { gh: connect({ apiUrl: world.gh.url, token: ACTIONS_TOKEN }), repo: FACTORY_REPO } }
+        : {}),
       ...(options.prepareCheckout ? { prepareCheckout: options.prepareCheckout } : {}),
     });
     const tools = new Tools(host, full, task, host.serve(task) ?? "");

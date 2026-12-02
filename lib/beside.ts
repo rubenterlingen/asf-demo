@@ -125,7 +125,7 @@ async function planBeside(
       listener.restart();
     };
     const bearer = tools.serve(
-      taskTools({ scope, token: toolsToken, secrets, env: ctx.env, onReply }),
+      taskTools({ scope, token: toolsToken, runs: ctx.runs, secrets, env: ctx.env, onReply }),
       "beside",
     );
     // In its own folder, which only its user reaches: the working agent can't read its bearer.

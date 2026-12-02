@@ -6,7 +6,7 @@
 // when every request is refused until the next task. A plan beside the working task (Q272) is served
 // beside it, with a bearer and scope of its own. The runner stops it as the run ends.
 import { randomBytes } from "node:crypto";
-import { connect, githubIssues } from "../github.ts";
+import { connect, githubIssues, type FactoryRepo } from "../github.ts";
 import { parseRepo } from "../subject.ts";
 import type { TicketTracker } from "../tracker.ts";
 import { connectTrackers } from "../trackers.ts";
@@ -75,6 +75,7 @@ export function taskTools({
   scope,
   token,
   factoryToken,
+  runs,
   secrets,
   env,
   prepareCheckout,
@@ -83,6 +84,8 @@ export function taskTools({
   scope: ToolScope;
   token: string;
   factoryToken?: string;
+  /** Where the factory's runs' logs are: a plan reads them with read_run_log. */
+  runs?: FactoryRepo;
   secrets: readonly string[];
   env: NodeJS.ProcessEnv;
   /** Runs the target's factory:setup, once per job: what prepare_checkout says it did. */
@@ -95,6 +98,7 @@ export function taskTools({
     scope,
     gh,
     trackers: connectTrackers(gh, env),
+    ...(runs ? { runs } : {}),
     ...(scope.factory && factoryToken
       ? {
           factory: {

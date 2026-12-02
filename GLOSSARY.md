@@ -152,6 +152,9 @@ _Avoid_: e2e test, smoke test, canary
 Looking back at agent sessions or PRs to turn recurring mistakes and review comments into coding rules, glossary terms or automated checks, so each comment is made only once. Done by hand, per closed PR by the retro task, or weekly.
 _Avoid_: retrospective, post-mortem
 
+**Run log read**:
+`read_run_log`: a retro reads the logs of the runs on its PR and the tickets it closes, downloaded up front; a plan on a ticket downloads one log per call, of a run whose reply is on the ticket or on its factory PRs, and no other. Read-only. The log's lines are stamped, so a run's time splits by phase from it.
+
 **Retro ticket**:
 A ticket a retro files with one proposal: in the target repo's default ticket tracker for a change there, in the factory's own repo for a change to the factory. Later retros that find the same thing add a link to it, so how often it comes up shows how much it matters.
 

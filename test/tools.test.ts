@@ -1,7 +1,7 @@
 // The factory tools (lib/tools/), through the run's MCP server over HTTP, as the agent's CLI talks
 // to it, against the fakes: the agent's only route out, and the rules it keeps in code.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { workingBody } from "../lib/reply.ts";
@@ -807,4 +807,64 @@ test("a follow-up with a parent on Jira is a subtask of it", async () => {
   const { key } = JSON.parse(filed.text) as { key: string };
   const child = world.jira.issue(key);
   assert.deepEqual([child.summary, child.issueType, child.parent], ["Dark mode", "Subtask", "POR-1"]);
+});
+
+test("a plan's read_run_log finds a run tagged in a factory PR's review or review thread, not one copied in a person's", async () => {
+  const tag = (run: string) => `<!-- factory-reply ${run} 2026-01-01T00:00:00.000Z task=review -->`;
+  for (const run of ["201-1", "202-1", "203-1", "204-1"]) {
+    mkdirSync(join(world.artifacts, `sandcastle-log-${run}`), { recursive: true });
+    writeFileSync(join(world.artifacts, `sandcastle-log-${run}`, "run.log"), `log of ${run}`);
+  }
+  world.gh.addSubject(7, "ticket");
+  world.gh.addSubject(8, "pr", "agent/7");
+  world.gh.review(8, BOT_LOGIN, `Reviewed.\n\n${tag("201-1")}`);
+  world.gh.inlineComment(8, world.gh.review(8, BOT_LOGIN, ""), `A finding.\n\n${tag("202-1")}`);
+  world.gh.review(8, "stranger", `Copied.\n\n${tag("203-1")}`);
+  world.gh.inlineComment(8, world.gh.review(8, "stranger", ""), `Copied.\n\n${tag("204-1")}`);
+  tools = await Tools.start(world, { task: "plan", key: "7" }, { runs: true });
+
+  assert.equal((await tools.call("read_run_log", { run: "201-1" })).text, "# run.log\n\nlog of 201-1");
+  assert.equal((await tools.call("read_run_log", { run: "202-1" })).text, "# run.log\n\nlog of 202-1");
+  for (const run of ["203-1", "204-1"]) {
+    const refused = await tools.call("read_run_log", { run });
+    assert.equal(refused.isError, true);
+    assert.match(refused.text, /^There is no log of run /);
+  }
+});
+
+test("a plan on a ticket reads the log of a run tagged on the ticket or its factory PR, and no other run's", async () => {
+  const tag = (run: string) => `<!-- factory-reply ${run} 2026-01-01T00:00:00.000Z task=implement -->`;
+  for (const run of ["101-1", "102-1", "103-1", "104-1"]) {
+    mkdirSync(join(world.artifacts, `sandcastle-log-${run}`), { recursive: true });
+    writeFileSync(join(world.artifacts, `sandcastle-log-${run}`, "run.log"), `log of ${run}`);
+  }
+  world.gh.addSubject(7, "ticket");
+  world.gh.comment(7, BOT_LOGIN, `Planned.\n\n${tag("101-1")}`);
+  world.gh.comment(7, "stranger", `Not the factory's.\n\n${tag("104-1")}`);
+  world.gh.addSubject(8, "pr", "agent/7");
+  world.gh.comment(8, BOT_LOGIN, `Opened.\n\n${tag("102-1")}`);
+  world.gh.addSubject(9, "ticket");
+  world.gh.comment(9, BOT_LOGIN, `Elsewhere.\n\n${tag("103-1")}`);
+  tools = await Tools.start(world, { task: "plan", key: "7" }, { runs: true });
+
+  const ticketRun = await tools.call("read_run_log", { run: "101-1" });
+  const prRun = await tools.call("read_run_log", { run: "102-1" });
+  const otherTicket = await tools.call("read_run_log", { run: "103-1" });
+  const faked = await tools.call("read_run_log", { run: "104-1" });
+  const malformed = await tools.call("read_run_log", { run: "../101-1" });
+
+  assert.equal(ticketRun.text, "# run.log\n\nlog of 101-1");
+  assert.equal(prRun.text, "# run.log\n\nlog of 102-1");
+  for (const refused of [otherTicket, faked, malformed]) {
+    assert.equal(refused.isError, true);
+    assert.match(refused.text, /^There is no log of run /);
+  }
+  world.gh.goneArtifacts.add("sandcastle-log-101-1");
+  assert.match((await tools.call("read_run_log", { run: "101-1" })).text, /^Run 101-1 has no log/);
+  await tools.stop();
+  tools = await Tools.start(world, { task: "implement", key: "7" }, { runs: true });
+  assert.match(
+    (await tools.call("read_run_log", { run: "101-1" })).text,
+    /^read_run_log is for a retro or a plan\.$/,
+  );
 });
