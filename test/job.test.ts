@@ -924,6 +924,21 @@ test("with FACTORY_AGENT=copilot a task runs on Copilot CLI, with the same promp
   assert.match(readFileSync(out, "utf8"), /^---\nname: grilling/);
 });
 
+test("plan and retro run on the high model, implement and review on the medium one", async () => {
+  world.gh.addSubject(7, "ticket");
+  const modelOf = async (task: string) => {
+    const log = `${world.dir}/model-${task}.txt`;
+    const job = world.job({ number: 7, task, claude: { argsLog: log, reply: "Done." } });
+    await job.begin();
+    const run = await job.run();
+    assert.equal(run.code, 0, run.output);
+    return /--model (\S+)/.exec(readFileSync(log, "utf8"))?.[1];
+  };
+
+  assert.equal(await modelOf("implement"), "model-medium");
+  assert.equal(await modelOf("plan"), "model-high");
+});
+
 test("FACTORY_EFFORT sets the agent's effort, on Claude Code and on Copilot; medium when it's unset or invalid", async () => {
   world.gh.addSubject(7, "ticket");
   const effortOf = async (options: { effort?: string; agent?: "claude" | "copilot" }) => {

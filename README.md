@@ -101,7 +101,9 @@ how long it took.
 asf-demo's Actions variables choose how every task runs:
 
 - `FACTORY_AGENT`: `claude` (the default) or `copilot`, the CLI the agent runs on.
-- `FACTORY_COPILOT_MODEL`: the Copilot model; unset means `auto`, Copilot's own pick.
+- `FACTORY_MODEL_HIGH` and `FACTORY_MODEL_MEDIUM`: the Copilot model ids, set in `factory.yml`, not by
+  a repo variable. High is Opus, for plan, a plan beside a task and retro; medium is Sonnet, for
+  implement and review.
 - `FACTORY_EFFORT`: how hard the agent thinks, on either CLI: `low`, `medium` or `high`. Unset,
   empty or anything else means `medium`.
 - `FACTORY_POLL_STEPS`: how often a working run reads its subjects, as steps of an interval and how
@@ -109,8 +111,6 @@ asf-demo's Actions variables choose how every task runs:
   Its clock starts again at the run's start, at each input heard, and at each reply the factory
   posts. A Jira subject is read every 30 s, and every subject is while fewer than 20% of GitHub's
   requests are left; a rate limit's `retry-after` or reset is waited out, and logged.
-- `FACTORY_BESIDE_EFFORT`: how hard a plan beside a working task thinks, as `FACTORY_EFFORT`. Unset,
-  empty or anything else means `FACTORY_EFFORT`'s.
 
 These, the App's variable `FACTORY_APP_CLIENT_ID` and secret `FACTORY_APP_PRIVATE_KEY`, the live
 test's secret `FACTORY_TESTER_TOKEN` and the Vercel project's `FACTORY_*` settings were named `ASF_*`

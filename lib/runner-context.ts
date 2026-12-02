@@ -12,7 +12,7 @@ import { parsePollSteps, POLL_STEPS, type Listener, type Watched } from "./liste
 import type { Host } from "./queue.ts";
 import { JOB_MINUTES, type Next, type Step } from "./runs.ts";
 import type { BaseContext, Run, RunState } from "./state.ts";
-import { isFactoryPr } from "./tasks.ts";
+import { isFactoryPr, type Models } from "./tasks.ts";
 import type { RunScope } from "./tools/scope.ts";
 import type { Trackers } from "./trackers.ts";
 
@@ -41,8 +41,8 @@ export type RunnerContext = BaseContext & {
   /** Where the factory's runs are, and their logs; and the factory's own repo, owner/name. */
   runs: FactoryRepo;
   own: string;
-  /** The agent, its model and effort, and the effort of a plan beside a working task (Q275): plan's own by default. */
-  agent: { agent: AgentName; model: string; effort: Effort; besideEffort?: Effort };
+  /** The agent, its models (lib/tasks.ts modelOf) and its effort, the same for every task. */
+  agent: { agent: AgentName; models: Models; effort: Effort };
   apiUrl: string;
   serverUrl: string;
   /** The asf-demo checkout: the prompts. */

@@ -8,7 +8,7 @@ import { runAs, type RunnerContext } from "./runner-context.ts";
 import { sameSubject, type Step } from "./runs.ts";
 import type { Result, RunState } from "./state.ts";
 import { GRACE_MS } from "./stop.ts";
-import { limitsOf, promptOf } from "./tasks.ts";
+import { limitsOf, modelOf, promptOf } from "./tasks.ts";
 
 /**
  * The session `step` carries on (Q229): the same task's, on the same subject, when it is the run's
@@ -68,7 +68,9 @@ export async function runAgent(
   });
   const agent = (session?: string) =>
     runTask({
-      ...ctx.agent,
+      agent: ctx.agent.agent,
+      effort: ctx.agent.effort,
+      model: modelOf(ctx.agent.models, step.task),
       name: step.task,
       promptFile: resolve(ctx.factoryRoot, "runner/tasks", promptOf(step.task, kind)),
       promptArgs,

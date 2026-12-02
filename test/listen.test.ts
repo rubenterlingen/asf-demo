@@ -67,7 +67,7 @@ function pausedImplement(
     besideMs?: number;
     plan?: Scenario;
     agent?: AgentName;
-    besideEffort?: string;
+    effort?: string;
   } = {},
 ) {
   const paused = join(world.dir, "paused");
@@ -79,7 +79,7 @@ function pausedImplement(
     pollMs: extra.pollMs ?? 200,
     ...(extra.besideMs ? { besideMs: extra.besideMs } : {}),
     ...(extra.agent ? { agent: extra.agent } : {}),
-    ...(extra.besideEffort ? { besideEffort: extra.besideEffort } : {}),
+    ...(extra.effort ? { effort: extra.effort } : {}),
     claude: {
       tasks: {
         implement: { pauseUntil: { started: paused, release } },
@@ -310,7 +310,7 @@ for (const agent of ["claude", "copilot"] as const) {
         reply: "Noted.",
         direct: { carry_on: "" },
       },
-      { agent, besideEffort: "low" },
+      { agent, effort: "low" },
     );
 
     await job.begin();

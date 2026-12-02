@@ -123,6 +123,13 @@ export const isTask = (name: string): name is TaskName => Object.hasOwn(TASKS, n
 /** The task's row; a task the table doesn't know is a plain one that takes input. */
 const info = (task: string): Partial<TaskInfo> => (isTask(task) ? TASKS[task] : {});
 
+/** The models a run has: high for planning, medium for building and reviewing. */
+export type Models = { high: string; medium: string };
+
+/** The model a task runs on: plan (beside a task too) and retro think on high, the rest on medium. */
+export const modelOf = (models: Models, task: string): string =>
+  task === "plan" || task === "retro" ? models.high : models.medium;
+
 /**
  * A plan beside a working task (Q272, Q274): its time, which counts toward the run, never toward a
  * task's restarts, and the tasks it sits beside. Beside any other task, input waits for the boundary.
