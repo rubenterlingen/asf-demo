@@ -185,6 +185,9 @@ export function stepFiles() {
   return {
     temp,
     stateFile: join(temp, "factory-state.json"),
+    /** Written by the run step as its tasks start, and as a cancel's signal reaches it (runner/run.ts). */
+    ranTasks: join(temp, "factory-ran-tasks"),
+    cancelled: join(temp, "factory-cancelled"),
     /** The runner's own clone of the target repo, which the agent can't reach (lib/workspace.ts). */
     repo: join(temp, "factory-repo"),
     agent,

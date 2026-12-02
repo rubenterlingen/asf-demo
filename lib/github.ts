@@ -746,6 +746,14 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
         .map((t) => ({ number: t.number, title: t.title, body: t.body ?? "", url: t.html_url }));
     },
 
+    /** The numbers of the open tickets and PRs in `repo` with `label`, up to 100. */
+    async openWith(repo: TargetRepo, label: string): Promise<number[]> {
+      const query = `state=open&labels=${encodeURIComponent(label)}&per_page=100`;
+      return (await call<{ number: number }[]>("GET", `/repos/${repoPath(repo)}/issues?${query}`)).map(
+        (t) => t.number,
+      );
+    },
+
     /**
      * The tickets in `repo` that match `query`, newest first, up to 100: GitHub filters by label
      * and state, and the text is matched here, in the title or body, whatever its case.
@@ -923,6 +931,54 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       } catch (error) {
         if (!(error instanceof GitHubError && (error.status === 404 || error.status === 422))) throw error;
       }
+    },
+
+    /** Stores `content` as a blob in `repo`: its SHA. */
+    async createBlob(repo: TargetRepo, content: string): Promise<string> {
+      const path = `/repos/${repoPath(repo)}/git/blobs`;
+      return (await call<{ sha: string }>("POST", path, { content, encoding: "utf-8" })).sha;
+    },
+
+    /** A blob's content, as text. */
+    async readBlob(repo: TargetRepo, sha: string): Promise<string> {
+      const blob = await call<{ content: string; encoding: string }>(
+        "GET",
+        `/repos/${repoPath(repo)}/git/blobs/${sha}`,
+      );
+      return blob.encoding === "base64" ? Buffer.from(blob.content, "base64").toString("utf8") : blob.content;
+    },
+
+    /** Creates `ref`, a full ref name as `refs/factory/...`, pointing at `sha`. */
+    async createRef(repo: TargetRepo, ref: string, sha: string): Promise<void> {
+      await call("POST", `/repos/${repoPath(repo)}/git/refs`, { ref, sha });
+    },
+
+    /** The refs whose name under `refs/` starts with `prefix`, and what each points at. */
+    async matchingRefs(repo: TargetRepo, prefix: string): Promise<{ ref: string; sha: string }[]> {
+      type Rest = { ref: string; object: { sha: string } };
+      const refs = await call<Rest[]>("GET", `/repos/${repoPath(repo)}/git/matching-refs/${prefix}`);
+      return refs.map((r) => ({ ref: r.ref, sha: r.object.sha }));
+    },
+
+    /** Deletes a ref, named under `refs/`; one gone already is fine. */
+    async deleteRef(repo: TargetRepo, ref: string): Promise<void> {
+      try {
+        await call("DELETE", `/repos/${repoPath(repo)}/git/refs/${ref}`);
+      } catch (error) {
+        if (!(error instanceof GitHubError && (error.status === 404 || error.status === 422))) throw error;
+      }
+    },
+
+    /**
+     * The runs of `repo`'s workflows that aren't completed, newest first, up to 100: their ID and
+     * their title, which names their queue (factory-events.yml's run-name).
+     */
+    async activeRuns(repo: string): Promise<{ id: number; title: string }[]> {
+      type Rest = { workflow_runs: { id: number; display_title: string; status: string }[] };
+      const { workflow_runs } = await call<Rest>("GET", `/repos/${repo}/actions/runs?per_page=100`);
+      return workflow_runs
+        .filter((r) => r.status !== "completed")
+        .map((r) => ({ id: r.id, title: r.display_title }));
     },
 
     /** A PR's reviews, oldest first, up to 100; a review's time is when it was submitted. */

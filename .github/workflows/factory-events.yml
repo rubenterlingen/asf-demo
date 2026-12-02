@@ -4,8 +4,9 @@ name: Factory events
 # the factory's reusable workflow, and a run of the factory starts its next try or another
 # subject's run through workflow_dispatch here, with the subject's queue. The App's own events start
 # nothing: no bot's do, but for the dispatches the factory sends itself. The run's name carries its
-# subject, as factory.yml's does: a called workflow's own run-name isn't used.
-run-name: factory · ${{ inputs.repo || github.repository }}#${{ inputs.number || github.event.issue.number || github.event.pull_request.number }} · try ${{ inputs.try || '1' }}
+# subject, and its queue last, which the sweep reads (lib/sweep.ts lists the active runs' queues):
+# a called workflow's own run-name isn't used. Every 30 minutes the schedule runs the sweep.
+run-name: factory · ${{ inputs.repo || github.repository }}#${{ inputs.number || github.event.issue.number || github.event.pull_request.number }} · try ${{ inputs.try || '1' }} · ${{ inputs.queue || (github.event.pull_request && (startsWith(github.event.pull_request.head.ref, 'agent/') && github.event.pull_request.head.ref || format('pr-{0}', github.event.pull_request.number))) || (github.event.issue.pull_request && format('pr-{0}', github.event.issue.number)) || format('agent/{0}', github.event.issue.number) }}
 
 on:
   issues:
@@ -18,6 +19,9 @@ on:
     types: [submitted, edited]
   pull_request_review_comment:
     types: [created, edited]
+  # The sweep (lib/sweep.ts): a run for pending marks no run took, and a stale agent:working off.
+  schedule:
+    - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
       repo:
@@ -44,7 +48,7 @@ permissions:
 
 jobs:
   factory:
-    if: github.event_name == 'workflow_dispatch' || github.event.sender.type != 'Bot'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || github.event.sender.type != 'Bot'
     uses: ./.github/workflows/factory.yml
     with:
       repo: ${{ inputs.repo }}

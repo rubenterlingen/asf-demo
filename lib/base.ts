@@ -21,7 +21,8 @@ import {
   type ChecklistStep,
   type Mark,
 } from "./reply.ts";
-import { route, type RouterContext } from "./router.ts";
+import { route, type Routed, type RouterContext } from "./router.ts";
+import { marksOn, refMarks, type NewMark, type PendingMark, type PendingMarks } from "./pending.ts";
 import { attemptName, MAX_TRIES, stepName, type DoneStep, type Step } from "./runs.ts";
 import { describeSubject, repoPath, type Kind, type SubjectRef } from "./subject.ts";
 import type { SubjectView } from "./tracker.ts";
@@ -35,6 +36,7 @@ import {
   queueOf,
   TASK_LABELS,
   tryAgainOf,
+  type TaskName,
   workingText,
   workOf,
 } from "./tasks.ts";
@@ -87,15 +89,16 @@ export type RunState = {
   /** The retro tickets the run filed so far. */
   retroTickets: number;
   /**
-   * The other subjects whose runs this run starts as it ends: a hand-off to a task there, or work
-   * the routing step found in the queue beside the run's first step.
+   * The other subjects whose runs this run starts: a hand-off to a task there, with its
+   * instruction, or work the routing step found in the queue beside the run's first step. Each
+   * gets a pending mark, and its queue a run, at settle (Q267) or at the end; one comes off once
+   * its mark is written.
    */
-  starts: SubjectRef[];
-  /**
-   * The queues (lib/tasks.ts queueOf) a run of `starts` is started in already: at settle (Q267),
-   * never again at the end. One run per queue is enough, as it routes for every subject there.
-   */
-  started: string[];
+  starts: Start[];
+  /** The queue the run waited in; none where its caller named none. */
+  queue?: string;
+  /** The pending marks whose work the run does (lib/router.ts): deleted once it's done or handed on. */
+  marks?: PendingMark[];
   /** Where in `done` new input last woke the run as it listened: its repeat limits count from there. */
   woke?: number;
   end?: RunEnd;
@@ -112,8 +115,69 @@ export async function writeState(stateFile: string, state: RunState): Promise<vo
   await rename(temp, stateFile);
 }
 
-/** What the base works with: the router's clients, and where the run's state goes. */
-export type BaseContext = RouterContext & { stateFile: string };
+/** The queues a run starts runs in, each with the subject and try its dispatch names. */
+type Queues = Map<string, { subject: SubjectRef; try: number }>;
+
+/** A run that a run starts on another subject: a hand-off's task and instruction there, or none. */
+export type Start = SubjectRef & { task?: TaskName; note?: string };
+
+/**
+ * What the base works with: the router's clients, and where the run's state goes. With
+ * `markWriter`, the run's name, the run keeps pending marks (lib/pending.ts) in its subject's repo.
+ */
+export type BaseContext = RouterContext & { stateFile: string; markWriter?: string };
+
+/** The target repo's pending marks, as the context's client writes them; none without a writer. */
+export const marksOf = (ctx: BaseContext, subject: SubjectRef): PendingMarks | undefined =>
+  ctx.markWriter === undefined ? undefined : refMarks(ctx.gh, subject.repo, ctx.markWriter);
+
+/** A mark as a new one, in `queue`. */
+const anew = (mark: PendingMark, queue = mark.queue): NewMark => ({
+  queue,
+  subject: mark.subject,
+  try: mark.try,
+  ...(mark.trigger ? { trigger: mark.trigger } : {}),
+  ...(mark.task ? { task: mark.task } : {}),
+  ...(mark.note ? { note: mark.note } : {}),
+});
+
+/**
+ * Does what routing decided for the marks right away: a mark whose subject waits in another queue
+ * moves there (written there, then deleted here), as does the trigger of a run `requeued`, and a
+ * spent mark is deleted. The queues marks moved to get a run each. Returns the errors.
+ */
+export async function handMarksOn(
+  marks: PendingMarks,
+  routed: Routed,
+  host: Host,
+  requeued?: NewMark,
+): Promise<unknown[]> {
+  const errors: unknown[] = [];
+  const queues = new Map<string, SubjectRef>();
+  for (const { mark, queue } of routed.moves ?? []) {
+    try {
+      await marks.write(anew(mark, queue));
+      queues.set(queue, mark.subject);
+      await marks.remove(mark);
+      console.log(`Moved the mark on ${describeSubject(mark.subject)} to ${queue}.`);
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (requeued && !queues.has(requeued.queue)) {
+    try {
+      await marks.write(requeued);
+      queues.set(requeued.queue, requeued.subject);
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  for (const mark of routed.spent ?? [])
+    await marks.remove(mark).catch((error: unknown) => errors.push(error));
+  for (const [queue, subject] of queues)
+    await host.startRun(subject, 1, queue).catch((error: unknown) => errors.push(error));
+  return errors;
+}
 
 /** A checklist step's subject, in the run's repo. */
 const subjectOf = (run: Run, step: ChecklistStep): SubjectRef => ({ repo: run.subject.repo, key: step.key });
@@ -158,17 +222,31 @@ export async function showWorking(ctx: BaseContext, run: Run, state: RunState, l
 export async function beginRun(
   run: Run,
   trigger: Trigger,
-  ctx: BaseContext,
+  ctx: BaseContext & { host?: Host },
   prepare: (step: Step, view: SubjectView) => Promise<string>,
   startedAt = Date.now(),
 ): Promise<string> {
-  const routed = await route(trigger, ctx);
+  const marks = ctx.queue ? marksOf(ctx, run.subject) : undefined;
+  const pending = marks && ctx.queue ? await marks.list(ctx.queue) : undefined;
+  const routed = await route(trigger, { ...ctx, ...(pending ? { pending } : {}) });
+  if (marks && ctx.host) for (const error of await handMarksOn(marks, routed, ctx.host)) console.error(error);
   const { step } = routed;
   if (!step) return routed.line;
   // The routing step made the subject whose state asked for work the run's (runner/bin/route.ts).
-  // State that changed since came with a trigger, whose run waits in the queue: it does the work.
+  // When the state changed since, the queue's next run does the work this one picked: its marks
+  // stay, the picked subject gets one if it has none, and a run starts in the queue (M2).
   if (routed.subject && routed.subject.key !== run.subject.key) {
-    return `${routed.line} The routing step picked ${describeSubject(run.subject)}: the queue's next run does this.`;
+    const line = `${routed.line} The routing step picked ${describeSubject(run.subject)}: the queue's next run does this.`;
+    if (!marks || !ctx.host || !ctx.queue) return line;
+    const picked = routed.subject;
+    try {
+      if (!marksOn(pending ?? [], picked).length)
+        await marks.write({ queue: ctx.queue, subject: picked, try: 1 });
+      await ctx.host.startRun(picked, 1, ctx.queue);
+    } catch (error) {
+      console.error("Starting the queue's next run failed; its marks stay for the sweep:", error);
+    }
+    return line;
   }
   const tracker = ctx.trackers.of(run.subject);
   const view = await tracker.read(run.subject);
@@ -178,9 +256,11 @@ export async function beginRun(
 
   const earlier = routed.resumes?.checklist;
   const before = earlier ? earlier.steps.slice(0, earlier.done) : [];
+  // A run that takes a working comment over does its pending try, not the one it was started as;
+  // else the try its subject's marks ask for: tries count per subject (M1).
+  const tries = routed.resumes?.tries ?? routed.try;
   const state: RunState = {
-    // A run that takes a working comment over does its pending try, not the one it was started as.
-    ...(routed.resumes && routed.resumes.tries !== run.try ? { tries: routed.resumes.tries } : {}),
+    ...(tries !== undefined && tries !== run.try ? { tries } : {}),
     kind: view.kind,
     branch,
     startedAt,
@@ -191,7 +271,8 @@ export async function beginRun(
     retroTickets: 0,
     // The queue's other work: the run waiting in the queue when this one ends does it.
     starts: [...(routed.pending ?? [])],
-    started: [],
+    ...(ctx.queue ? { queue: ctx.queue } : {}),
+    ...(routed.consumes ? { marks: routed.consumes } : {}),
   };
   // One run at a time works on a subject, so every working comment there but the one this run
   // carries on from is left over from a run that ended without its end step.
@@ -359,9 +440,8 @@ export async function settleRun(
   };
   const tracker = ctx.trackers.of(run.subject);
   if (state.end?.kind === "limit") {
-    const note = `I've stopped here: ${state.end.why}. Reply to carry on.`;
     // What the run left for its next step stays with the note, for the plan that carries on.
-    const body = `${note}\n\n${checklistOf(run, state)}\n\n${pauseTag(state.checklist.notes)}`;
+    const body = pauseBody(run, state, state.end.why, state.checklist.notes);
     const kept =
       state.workingComment !== undefined &&
       (await attempt(() => tracker.updateComment(run.subject, state.workingComment ?? 0, body)));
@@ -383,18 +463,52 @@ export async function settleRun(
 }
 
 /**
- * Starts a run, as try 1, for the subjects `state.starts` names, at most one per queue: GitHub keeps
- * one run waiting per queue, and that run routes for every subject in it. A queue with a run started
- * already gets none; one that fails to start is tried again by the end.
+ * Hands on `state.starts`: each gets a pending mark in its subject's queue, with a hand-off's task
+ * and instruction (M4), unless a plain mark is there already, and comes off; then each of those
+ * queues, and the queues in `also`, gets a run, as try 1, one per queue: GitHub keeps one run
+ * waiting per queue, and that run routes for every subject and mark in it. Whenever a hand-off
+ * comes, its queue gets a run (L1). One whose mark failed stays for the end to try again; a run
+ * that fails to start leaves its mark for the sweep.
  */
-async function startRuns(ctx: BaseContext, state: RunState, host: Host): Promise<unknown[]> {
+async function startRuns(
+  ctx: BaseContext,
+  state: RunState,
+  host: Host,
+  also: Queues = new Map(),
+): Promise<unknown[]> {
   const errors: unknown[] = [];
-  for (const subject of state.starts) {
+  const queues: Queues = new Map(also);
+  const left: Start[] = [];
+  const listed = new Map<string, PendingMark[]>();
+  for (const start of state.starts) {
     try {
-      const queue = await queueFor(ctx, subject);
-      if (state.started.includes(queue)) continue;
-      await host.startRun(subject, 1, queue);
-      state.started.push(queue);
+      const queue = await queueFor(ctx, start);
+      const subject = { repo: start.repo, key: start.key };
+      const marks = marksOf(ctx, subject);
+      if (marks) {
+        const there = listed.get(queue) ?? (await marks.list(queue));
+        listed.set(queue, there);
+        if (start.task || !marksOn(there, subject).length) {
+          const mark = await marks.write({
+            queue,
+            subject,
+            try: 1,
+            ...(start.task ? { task: start.task } : {}),
+            ...(start.note ? { note: start.note } : {}),
+          });
+          there.push(mark);
+        }
+      }
+      if (!queues.has(queue)) queues.set(queue, { subject, try: 1 });
+    } catch (error) {
+      errors.push(error);
+      left.push(start);
+    }
+  }
+  state.starts = left;
+  for (const [queue, { subject, try: tryNumber }] of queues) {
+    try {
+      await host.startRun(subject, tryNumber, queue);
       console.log(`Started a run on ${describeSubject(subject)}, in ${queue}.`);
     } catch (error) {
       errors.push(error);
@@ -403,10 +517,43 @@ async function startRuns(ctx: BaseContext, state: RunState, host: Host): Promise
   return errors;
 }
 
+/**
+ * The run's work is done, or handed on as a new mark: the marks it did the work of go. Then the
+ * queue it waited in gets a run when marks are left there, as ones that came while it worked.
+ */
+async function marksDone(ctx: BaseContext, run: Run, state: RunState): Promise<Queues> {
+  const marks = marksOf(ctx, run.subject);
+  const queues: Queues = new Map();
+  if (!marks) return queues;
+  for (const mark of state.marks ?? []) await marks.remove(mark);
+  delete state.marks;
+  // Only a run that read its queue's marks took its share of them: one without a queue leaves
+  // them to the run that routes them.
+  if (state.queue === undefined) return queues;
+  const [left] = await marks.list(state.queue);
+  if (left) queues.set(state.queue, { subject: left.subject, try: 1 });
+  return queues;
+}
+
 /** The queue `subject`'s runs wait in, as its tracker shows the subject. */
 async function queueFor(ctx: BaseContext, subject: SubjectRef): Promise<string> {
   const view = await ctx.trackers.of(subject).read(subject);
   return queueOf(subject, view, ctx.appLogin);
+}
+
+/** The note of where a run stopped at a limit (`why`), as settleRun writes it, with `notes` in its tag. */
+const pauseBody = (run: Run, state: RunState, why: string, notes?: string): string =>
+  `I've stopped here: ${why}. Reply to carry on.\n\n${checklistOf(run, state)}\n\n${pauseTag(notes)}`;
+
+/** The notes a run left at a limit are taken: they come off its pause's note, which stays. */
+export async function notesTaken(ctx: BaseContext, run: Run, state: RunState, why: string): Promise<void> {
+  if (state.workingComment === undefined) return;
+  await ctx.trackers
+    .of(run.subject)
+    .updateComment(run.subject, state.workingComment, pauseBody(run, state, why))
+    .catch((error: unknown) => {
+      console.error("Taking the notes off the stopped run's note failed:", error);
+    });
 }
 
 /**
@@ -445,7 +592,12 @@ export async function wakeRun(ctx: BaseContext, run: Run, state: RunState): Prom
  * However it ends, `state.starts` get their runs, one per queue (startRuns): the hand-offs, and the
  * queue's work the routing step found beside the run's first step, which no run would do else.
  */
-export async function endRun(ctx: BaseContext, started: Run, host: Host): Promise<unknown[]> {
+export async function endRun(
+  ctx: BaseContext,
+  started: Run,
+  host: Host,
+  job: { cancelled?: boolean; ranTasks?: boolean } = { ranTasks: true },
+): Promise<unknown[]> {
   const errors: unknown[] = [];
   const attempt = async <T>(work: () => Promise<T>): Promise<T | undefined> => {
     try {
@@ -460,10 +612,22 @@ export async function endRun(ctx: BaseContext, started: Run, host: Host): Promis
   if (!state) return errors;
   const run = triedRun(started, state);
   const tracker = ctx.trackers.of(run.subject);
+  // A run that stopped without its end: a cancel the job's signal recorded is a cancel (M3); one
+  // whose tasks ran and stopped is a failure. One that can't be told apart, as one stopped before
+  // its tasks ran, keeps its marks and its working comment for the sweep, rather than retry blindly.
+  if (!state.end && !job.cancelled && !job.ranTasks) {
+    console.log("The run stopped before its tasks, and why is unknown: its marks stay, for the sweep.");
+    errors.push(...(await startRuns(ctx, state, host)));
+    return errors;
+  }
   const end: RunEnd = state.end ?? {
     kind: "failed",
-    result: "failed",
-    why: "the run stopped without its end",
+    result: job.cancelled ? "cancelled" : "failed",
+    why: job.cancelled ? "the job was cancelled" : "the run stopped without its end",
+  };
+  const finish = async () => {
+    const queues = await attempt(() => marksDone(ctx, run, state));
+    errors.push(...(await startRuns(ctx, state, host, queues)));
   };
   const step = state.current ?? state.done.at(-1);
   const comments = commentsOn(tracker, ctx.gh, run.subject);
@@ -479,13 +643,13 @@ export async function endRun(ctx: BaseContext, started: Run, host: Host): Promis
   if (end.kind === "stopped") {
     if (state.workingComment !== undefined) await attempt(() => comments.delete(state.workingComment ?? 0));
     await labelsOff();
-    errors.push(...(await startRuns(ctx, state, host)));
+    await finish();
     return errors;
   }
 
   if (end.kind === "limit") {
     errors.push(...(await settleRun(ctx, run, state)));
-    errors.push(...(await startRuns(ctx, state, host)));
+    await finish();
     return errors;
   }
 
@@ -500,7 +664,7 @@ export async function endRun(ctx: BaseContext, started: Run, host: Host): Promis
     for (const subject of [pr, own ? run.subject : undefined]) {
       if (subject && !state.starts.some((s) => s.key === subject.key)) state.starts.push(subject);
     }
-    errors.push(...(await startRuns(ctx, state, host)));
+    await finish();
     return errors;
   }
 
@@ -508,18 +672,22 @@ export async function endRun(ctx: BaseContext, started: Run, host: Host): Promis
   if (end.why) console.error(`The run failed: ${end.why}`);
   if (end.result !== "cancelled" && run.try < MAX_TRIES) {
     const retried = await attempt(async () => {
-      // The retry's own try is on the comment, for a run that takes it over first.
+      // The retry's own try is on the comment, for a run that takes it over first, and on its
+      // mark, written before the retry starts: a retry that GitHub cancels, or that fails to
+      // start, is done by the queue's next run, or the sweep's.
       state.tries = run.try + 1;
       await showWorking(ctx, run, state, "Something went wrong: I'm trying again…");
       const queue = await queueFor(ctx, run.subject);
-      await host.startRun(run.subject, run.try + 1, queue);
-      // The retry routes for its whole queue: the queue's other work is its too.
-      state.started.push(queue);
-      return true;
+      await marksOf(ctx, run.subject)?.write({ queue, subject: run.subject, try: run.try + 1 });
+      return queue;
     });
     if (retried) {
+      const queues: Queues = (await attempt(() => marksDone(ctx, run, state))) ?? (new Map() as Queues);
+      // The retry routes for its whole queue: the queue's other work is its too.
+      queues.set(retried, { subject: run.subject, try: run.try + 1 });
+      const failed = await startRuns(ctx, state, host, queues);
+      errors.push(...failed);
       console.log(`Started try ${String(run.try + 1)} on ${describeSubject(run.subject)}.`);
-      errors.push(...(await startRuns(ctx, state, host)));
       return errors;
     }
   }
@@ -532,8 +700,9 @@ export async function endRun(ctx: BaseContext, started: Run, host: Host): Promis
   );
   if (end.result !== "cancelled") await attempt(() => tracker.addLabel(run.subject, NEEDS_HUMAN));
   await labelsOff();
-  // The run's own subject waits for a human; the queue's other work, and the hand-offs, don't.
-  errors.push(...(await startRuns(ctx, state, host)));
+  // The run's own subject waits for a human, or the person who cancelled it; the queue's other
+  // work, and the hand-offs, don't.
+  await finish();
   return errors;
 }
 

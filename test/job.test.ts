@@ -685,8 +685,12 @@ test("begin and the cleanup need no node_modules, so they run before the install
   const end = await job.end();
 
   assert.equal(end.code, 0, end.output);
-  assert.match(end.output, /The run failed: the run stopped without its end/);
-  assert.deepEqual(routed(), ["#7 try 2"], "the next try carries on");
+  // A run step that never started its tasks can't tell a failed install from a cancel (M3).
+  assert.match(
+    end.output,
+    /The run stopped before its tasks, and why is unknown: its marks stay, for the sweep/,
+  );
+  assert.deepEqual(routed(), [], "no blind retry");
   assert.deepEqual(world.gh.replies(7), []);
 });
 
@@ -1446,14 +1450,15 @@ test("a run that runs out of its own time tries again too; one cancelled by hand
   ]);
 });
 
-test("a retry that can't be started ends the run as the last try would: the fallback, no working comment", async () => {
+test("a retry whose mark can't be written ends the run as the last try would: the fallback, no working comment", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   world.gh.comment(7, "ruben", "Please add a page.");
   world.gh.failStart = () => true;
+  world.gh.failCalls = (method, path) => method === "POST" && path.endsWith("/git/refs");
 
   const { end } = await world.job({ number: 7, claude: { complete: false } }).all();
 
-  assert.equal(end.code, 1, "the failed start fails the step");
+  assert.equal(end.code, 1, "the failed mark fails the step");
   assert.deepEqual(world.gh.replies(7), ["I couldn't finish implementing this. Reply to try again."]);
   assert.deepEqual(world.gh.working(7), []);
 });

@@ -1,10 +1,12 @@
 // After the install: the run's tasks, one after the other (lib/runner.ts), each through Sandcastle
 // in the target checkout.
+import { writeFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { useAgentGit } from "../lib/agent-user.ts";
 import { connectTrackers } from "../lib/trackers.ts";
 import { planHome, runTasks } from "../lib/runner.ts";
+import { runName } from "../lib/base.ts";
 import {
   agentHome,
   agentUser as agentUserOf,
@@ -27,13 +29,17 @@ import {
 
 const run = readRun();
 const files = stepFiles();
+// The end tells a run whose tasks ran from one stopped before them (lib/base.ts endRun).
+writeFileSync(files.ranTasks, "");
 
 // A cancelled job sends SIGINT, then SIGTERM: the task at work stops, and the run records why it
-// ended before the grace period runs out.
+// ended before the grace period runs out. The cancel is on record at once, for the end, even when
+// the run can't write its end in time (M3).
 const GRACE_MS = 5000;
 const controller = new AbortController();
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
+    writeFileSync(files.cancelled, signal);
     controller.abort(new Error(`Received ${signal}`));
     setTimeout(() => process.exit(1), GRACE_MS).unref();
   });
@@ -77,6 +83,7 @@ const end = await runTasks({
   trackers: first.trackers,
   appLogin: first.login,
   stateFile: files.stateFile,
+  markWriter: runName(run),
   files,
   runs: connectRuns(),
   own: ownRepo(),

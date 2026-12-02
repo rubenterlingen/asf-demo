@@ -37,6 +37,7 @@ import {
   readState,
   runName,
   settleRun,
+  notesTaken,
   showWorking,
   taskTag,
   triedRun,
@@ -447,6 +448,13 @@ async function listenOn(ctx: RunnerContext, state: RunState, ears: Ears): Promis
       console.log(`New input on ${subjectName(on.ref.key)} waits for a run of its own${why}.`);
       return false;
     }
+    // A plan woken at a limit gets what the run left in the pause (L3): the notes come off the
+    // pause's note, so a second limit's notes don't stand in for them unread.
+    if (state.end.kind === "limit" && state.checklist.notes) {
+      next.step.note = [state.checklist.notes, next.step.note].filter(Boolean).join("\n\n");
+      await notesTaken(fresh, ctx.run, state, state.end.why);
+      delete state.checklist.notes;
+    }
     delete state.end;
     state.woke = state.done.length;
     state.current = next.step;
@@ -754,7 +762,8 @@ async function doTask(
     const target: SubjectRef = on ? { repo: step.subject.repo, key: on } : step.subject;
     const next = { task: task as TaskName, subject: target, ...(instruction ? { note: instruction } : {}) };
     if (staysInRun(run.subject, step.subject, next)) handOff = next;
-    else state.starts.push(target);
+    // Another subject's run gets the hand-off's task and instruction on its mark (M4).
+    else state.starts.push({ ...target, task: next.task, ...(instruction ? { note: instruction } : {}) });
   }
   await showWorking(ctx, run, state, "Thinking…");
   return {
@@ -875,7 +884,9 @@ async function watched(ctx: RunnerContext, state: RunState): Promise<Watched[]> 
   if (state.kind !== "ticket") return list;
   try {
     for (const pull of await ctx.gh.pullsFrom(subject.repo, state.branch)) {
-      if (pull.open) list.push({ ref: { repo: subject.repo, key: String(pull.number) }, kind: "pr" });
+      // A person's PR from the branch is theirs, in a queue of its own (L2): its run answers it.
+      if (pull.open && isFactoryPr(pull, ctx.appLogin))
+        list.push({ ref: { repo: subject.repo, key: String(pull.number) }, kind: "pr" });
     }
   } catch (error) {
     console.error("Listening to the ticket's PRs failed:", error);

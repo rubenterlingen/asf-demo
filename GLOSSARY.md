@@ -117,15 +117,27 @@ Whatever starts a run: a GitHub event, a Jira event the webhook receiver passes 
 _Avoid_: event (GitHub's own event is one kind of trigger)
 
 **Queue**:
-Where a subject's runs wait, one at work at a time: a ticket and its PRs share one. GitHub keeps one run waiting per queue, the newest; the run that replaces another does the queue's work, whatever its own trigger, and when a run ends, at a limit, a stop or a failure too, the queue's work it left gets a new run there.
+Where a subject's runs wait, one at work at a time: a ticket and its PRs share one. GitHub keeps one run waiting per queue, the newest, and cancels the one it replaces before it does anything; what that run was for waits on as a pending mark, which the run that replaced it does.
 _Avoid_: concurrency group, lock
 
+**Intake**:
+The first, light step of every trigger, outside the queue: it drops a trigger that starts nothing (the App's own, a visitor's, a label only the factory sets) and writes a pending mark for the rest, before the run that waits in the queue follows. It decides no work.
+_Avoid_: pre-filter, gate
+
+**Pending mark**:
+A trigger's ask of a queue, kept outside any run: the subject, who asked, the try it asks for, and a hand-off's task and instruction. The factory writes one for every run it starts itself, as a retry or a hand-off. A mark goes only once its work is done, or handed on as a new mark; one that asks for nothing goes at the next routing. Tries count per subject.
+_Avoid_: pending trigger, job, ticket in the queue
+
 **Router**:
-The routing step at the start of each run: it reads every subject in the queue the run waited in and picks the run's first task, on whichever subject's state asks for one, or ends the run. A rejected trigger only leaves its own input unanswered; a trigger in the wrong queue also starts a run in the right one, on the same trigger.
+The routing step at the start of each run: it reads every subject in the queue the run waited in, and every pending mark there, and picks the run's first task, on whichever subject asks for one, or ends the run. A rejected trigger only leaves its own input unanswered; a mark for a subject in another queue moves there, and a run starts there.
 _Avoid_: dispatcher
 
+**Sweep**:
+The check every 30 minutes that picks up what no run took: a queue whose pending marks waited a quarter of an hour with no run there gets one, and an `agent:working` left with no run in its subject's queue comes off.
+_Avoid_: janitor, cron, reaper
+
 **Retry**:
-A new try of a run that failed, which the factory starts itself and which carries on from the first task not done, up to three tries. Only the last one says it couldn't finish.
+A new try of a run that failed, which the factory starts itself and which carries on from the first task not done, up to three tries per subject. Only the last one says it couldn't finish. A run cancelled by a person gets none; one that stopped for a reason the factory can't tell leaves its pending mark for the sweep.
 _Avoid_: re-run (a re-run is started by hand on Actions)
 
 **Webhook receiver**:

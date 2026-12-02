@@ -252,6 +252,7 @@ test("a hand-off to implement on the PR's ticket ends the PR's run, and its end 
   const ticketRun = world.job({
     number: 7,
     task: null,
+    queue: "agent/7",
     runId: String(run.id),
     claude: { reply: "A question." },
   });
@@ -317,6 +318,7 @@ test("a failed task's next try carries on from the checklist: the tasks done sta
     number: 7,
     task: null,
     try: 2,
+    queue: "agent/7",
     claude: { tasks: { implement: { reply: "It's in place already." } } },
   });
   await retry.begin();
@@ -368,11 +370,16 @@ test("a ticket's try 2 that a push to its PR replaced in the queue isn't lost: t
   const survivor = world.job({
     number: 7,
     event: push,
+    queue: "agent/7",
     claude: { tasks: { implement: { reply: "It's in place already." }, review: review() } },
   });
   await survivor.all();
 
-  assert.equal(readFileSync(outputs, "utf8"), `repo=${REPO}\nnumber=7\ntask=implement\n`, routed.output);
+  assert.equal(
+    readFileSync(outputs, "utf8"),
+    `repo=${REPO}\nnumber=7\ntry=2\ntask=implement\n`,
+    routed.output,
+  );
   assert.deepEqual(world.gh.working(7), [], 'the ticket\'s retry is done: no "trying again" left');
   assert.equal(world.gh.replies(7).at(-1), "It's in place already.");
   assert.deepEqual(
@@ -419,7 +426,11 @@ test("a visitor's comment that replaced a ticket's try 2 in the queue isn't lost
   const { begin } = await survivor.all();
 
   assert.match(routed.output, /Ignored: visitor doesn't direct the factory/);
-  assert.equal(readFileSync(outputs, "utf8"), `repo=${REPO}\nnumber=7\ntask=implement\n`, routed.output);
+  assert.equal(
+    readFileSync(outputs, "utf8"),
+    `repo=${REPO}\nnumber=7\ntry=2\ntask=implement\n`,
+    routed.output,
+  );
   assert.match(begin.output, /Resuming implement/);
   assert.deepEqual(world.gh.working(7), [], 'try 2 is done: no "trying again" left');
   assert.equal(world.gh.replies(7).at(-1), "It's in place already.");
@@ -451,7 +462,7 @@ test("a team repo's workflow passes its GitHub event on: the run reads it from A
   assert.deepEqual(world.gh.replies(7), ["Blue it is."]);
 });
 
-test("the routing step, the run job's first, names the subject and the first task, or none; a run in the wrong queue starts one in the right one", async () => {
+test("the routing step, the run job's first, names the subject, its try and the first task, or none; a run in the wrong queue moves its trigger to the right one", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   world.gh.addSubject(9, "ticket");
   world.gh.addSubject(8, "pr", "agent/7").labels.push("agent");
@@ -482,26 +493,20 @@ test("the routing step, the run job's first, names the subject and the first tas
   );
 
   assert.equal(routed.code, 0, routed.output);
-  assert.equal(readFileSync(outputs(7), "utf8"), `repo=${REPO}\nnumber=7\ntask=plan\n`);
-  assert.equal(readFileSync(outputs(9), "utf8"), `repo=${REPO}\nnumber=9\ntask=\n`);
+  assert.equal(readFileSync(outputs(7), "utf8"), `repo=${REPO}\nnumber=7\ntry=1\ntask=plan\n`);
+  assert.equal(readFileSync(outputs(9), "utf8"), `repo=${REPO}\nnumber=9\ntry=1\ntask=\n`);
   assert.match(ignored.output, /isn't a factory ticket or PR/);
   assert.equal(requeued.code, 0, requeued.output);
-  assert.equal(readFileSync(outputs(8), "utf8"), `repo=${REPO}\nnumber=8\ntask=\n`);
+  assert.equal(readFileSync(outputs(8), "utf8"), `repo=${REPO}\nnumber=8\ntry=1\ntask=\n`);
   assert.deepEqual(
-    world.gh.workflowRuns.map(({ inputs: { trigger, ...inputs } }) => ({
-      ...inputs,
-      trigger: JSON.parse(trigger ?? "null") as unknown,
-    })),
-    [
-      {
-        repo: REPO,
-        number: "8",
-        try: "1",
-        queue: "agent/7",
-        trigger: world.payload({ number: 8, comment_id: comment.id }),
-      },
-    ],
-    "the requeued run starts on the same trigger, by the same actor",
+    world.gh.workflowRuns.map((run) => run.inputs),
+    [{ repo: REPO, number: "8", try: "1", queue: "agent/7" }],
+    "a run starts in the right queue",
+  );
+  assert.deepEqual(
+    world.gh.pendingMarks().map((m) => [m.queue, m.key, JSON.parse(m.trigger ?? "null") as unknown]),
+    [["agent/7", "8", world.payload({ number: 8, comment_id: comment.id })]],
+    "the trigger waits there as a mark, by the same actor, for that run to check again",
   );
   assert.deepEqual(world.gh.working(7), [], "it posts nothing");
   assert.equal(

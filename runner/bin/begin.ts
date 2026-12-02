@@ -1,7 +1,8 @@
 // Before the agents: the routing step, then, when it picked a first task, the workspace, the
 // working comment and agent:working. The runner (runner/run.ts) does the tasks after the install.
-import { beginRun } from "../../lib/base.ts";
+import { beginRun, runName } from "../../lib/base.ts";
 import {
+  actionsHost,
   agentHome,
   agentUser,
   connectFromEnv,
@@ -35,7 +36,15 @@ if (!trigger) {
     run,
     trigger,
     // The queue the run waited in, which the routing step routed too (runner/bin/route.ts).
-    { gh, trackers, appLogin: login, stateFile, ...(queue ? { queue } : {}) },
+    {
+      gh,
+      trackers,
+      appLogin: login,
+      stateFile,
+      markWriter: runName(run),
+      host: actionsHost(),
+      ...(queue ? { queue } : {}),
+    },
     async (step, view) => {
       const agentToken = await mintToken(repoPath(step.subject.repo), { contents: "read" });
       mask(agentToken);

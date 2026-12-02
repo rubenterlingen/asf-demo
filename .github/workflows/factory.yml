@@ -1,11 +1,13 @@
 name: Factory
 
-# One run of the factory on one ticket or PR, in one job: its first step routes, picking the first
-# task from the subject's state, and the run does its tasks one after the other (lib/runner.ts).
+# One run of the factory on one ticket or PR: intake, outside the queue, writes the trigger's
+# pending mark (lib/intake.ts); then the run, in the queue, routes from its subjects' state and its
+# marks, picking the first task, and does its tasks one after the other (lib/runner.ts). Called on
+# a schedule, it is the sweep instead (lib/sweep.ts).
 # Whatever starts a run is its trigger: a team repo's workflow calls this one on its GitHub events
 # (see factory-events.yml); the receiver starts it for a Jira event, and a run starts it for its
 # own next try, or for another subject's run after a hand-off.
-run-name: factory · ${{ inputs.repo || github.repository }}#${{ inputs.number || github.event.issue.number || github.event.pull_request.number }} · try ${{ inputs.try || '1' }}
+run-name: factory · ${{ inputs.repo || github.repository }}#${{ inputs.number || github.event.issue.number || github.event.pull_request.number }} · try ${{ inputs.try || '1' }} · ${{ inputs.queue }}
 
 on:
   workflow_call:
@@ -30,10 +32,10 @@ on:
         description: >-
           The subject's queue, which the caller guesses from the trigger (lib/tasks.ts queueOf):
           agent/<number> for an issue; for a PR, its head branch when that starts with agent/, else
-          pr-<number>. A run in the wrong queue starts one in the right queue, on the same
-          trigger, and does the work of the queue it waited in.
+          pr-<number>. A run in the wrong queue moves the trigger's mark to the right queue, starts
+          a run there, and does the work of the queue it waited in. Unused by the sweep.
         type: string
-        required: true
+        default: ""
       factory-repo:
         description: The factory's own repo, owner/name, whose code runs.
         type: string
@@ -67,11 +69,69 @@ permissions:
   contents: read
 
 jobs:
+  # Intake (Q320), outside the queue: drops a trigger that starts nothing (the App's, a visitor's,
+  # a label the factory sets) and writes a pending mark for the rest, so the trigger outlives a run
+  # GitHub cancels while it waits. No routing, no checkout of the target repo: seconds.
+  intake:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.intake.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.factory-repo || github.repository }}
+          ref: ${{ inputs.factory-ref || github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Intake
+        id: intake
+        env:
+          FACTORY_REPO: ${{ inputs.repo }}
+          FACTORY_NUMBER: ${{ inputs.number }}
+          FACTORY_TRY: ${{ inputs.try }}
+          FACTORY_TRIGGER: ${{ inputs.trigger }}
+          FACTORY_QUEUE: ${{ inputs.queue }}
+          FACTORY_APP_CLIENT_ID: ${{ vars.FACTORY_APP_CLIENT_ID || vars.ASF_APP_CLIENT_ID }}
+          FACTORY_APP_PRIVATE_KEY: ${{ secrets.FACTORY_APP_PRIVATE_KEY || secrets.ASF_APP_PRIVATE_KEY }}
+          JIRA_EMAIL: ${{ vars.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+        run: node runner/bin/intake.ts
+
+  # The sweep (Q322), on the caller's schedule: a run for each queue whose marks waited 15 minutes
+  # with no run active there, and a stale agent:working off. Seconds.
+  sweep:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.factory-repo || github.repository }}
+          ref: ${{ inputs.factory-ref || github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Sweep
+        env:
+          FACTORY_APP_CLIENT_ID: ${{ vars.FACTORY_APP_CLIENT_ID || vars.ASF_APP_CLIENT_ID }}
+          FACTORY_APP_PRIVATE_KEY: ${{ secrets.FACTORY_APP_PRIVATE_KEY || secrets.ASF_APP_PRIVATE_KEY }}
+          FACTORY_ACTIONS_TOKEN: ${{ github.token }}
+          JIRA_EMAIL: ${{ vars.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+        run: node runner/bin/sweep.ts
+
   # The run: one at a time per queue, which a ticket and its factory PRs share. GitHub keeps one
-  # run waiting per queue, the newest, and cancels the one it takes the place of: as each run
-  # routes for every subject in the queue it waited in, from their state, whatever its own trigger
-  # (lib/router.ts), the one replaced loses nothing.
+  # run waiting per queue, the newest, and cancels the one it takes the place of before it runs a
+  # step: the run that waits routes for every subject in the queue and every pending mark there
+  # (lib/router.ts), and deletes a mark only once its work is done or handed on as a new mark.
   run:
+    needs: intake
+    if: needs.intake.outputs.run == 'true'
     runs-on: ubuntu-latest
     concurrency:
       group: factory-${{ inputs.repo || github.repository }}-${{ inputs.queue }}
@@ -108,8 +168,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      # The first step: the subject's state picks the first task, or none, and then the job ends
-      # here. Node's own modules only: no install.
+      # The first step: the queue's state and marks pick the run's subject, its try and its first
+      # task, or none, and then the job ends here. Node's own modules only: no install.
       - name: Route
         id: route
         env:
@@ -138,7 +198,7 @@ jobs:
         with:
           repo: ${{ steps.route.outputs.repo }}
           number: ${{ steps.route.outputs.number }}
-          try: ${{ inputs.try || '1' }}
+          try: ${{ steps.route.outputs.try }}
           trigger: ${{ inputs.trigger }}
           queue: ${{ inputs.queue }}
           factory-repo: ${{ inputs.factory-repo || github.repository }}

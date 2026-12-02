@@ -14,9 +14,10 @@ import {
   stepFiles,
 } from "../../lib/env.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
+import { existsSync } from "node:fs";
 
 const run = readRun();
-const { stateFile, logFile } = stepFiles();
+const { stateFile, logFile, cancelled, ranTasks } = stepFiles();
 const errors: unknown[] = [];
 
 // Whatever the agents' own users still run, after a cancelled job too, ends before the run does.
@@ -32,7 +33,16 @@ try {
 try {
   const { gh, login } = await connectFromEnv(run);
   const trackers = connectTrackers(gh);
-  errors.push(...(await endRun({ gh, trackers, appLogin: login, stateFile }, run, actionsHost())));
+  // What the run step recorded as it ran: whether its tasks started, and a cancel's signal.
+  const job = { cancelled: existsSync(cancelled), ranTasks: existsSync(ranTasks) };
+  errors.push(
+    ...(await endRun(
+      { gh, trackers, appLogin: login, stateFile, markWriter: runName(run) },
+      run,
+      actionsHost(),
+      job,
+    )),
+  );
   await gh.revokeToken();
 } catch (error) {
   errors.push(error);

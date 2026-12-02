@@ -126,6 +126,19 @@ const READ_PERMISSIONS: [RegExp, string][] = [
   [/^\/issues(\/|$)/, "issues"],
 ];
 
+/** A pending mark as its blob holds it (lib/pending.ts), and its ref. */
+export type PendingMarkBlob = {
+  ref: string;
+  queue: string;
+  repo: string;
+  key: string;
+  try: number;
+  trigger?: string;
+  task?: string;
+  note?: string;
+  createdAt: string;
+};
+
 /** A run of one of the factory's workflows, started with workflow_dispatch. */
 export type WorkflowRun = {
   id: number;
@@ -180,6 +193,10 @@ export class FakeGitHub {
   /** Artifacts listed as there, but gone by their download, as when one expires in between. */
   readonly goneArtifacts = new Set<string>();
   readonly workflowRuns: WorkflowRun[] = [];
+  /** The repo's refs outside its branches, as `refs/...` to the SHA they point at: the pending marks. */
+  readonly refs = new Map<string, string>();
+  /** The repo's blobs, by SHA. */
+  readonly blobs = new Map<string, string>();
   /** The labels added or removed through the API, in order: each a webhook on GitHub. */
   readonly labelEvents: { number: number; action: "labeled" | "unlabeled"; label: string; actor: string }[] =
     [];
@@ -260,6 +277,30 @@ export class FakeGitHub {
   }
 
   /** A timestamp later than every earlier one. */
+  /** The pending marks in the repo (lib/pending.ts), oldest first, as their blobs hold them, with their ref. */
+  pendingMarks(): PendingMarkBlob[] {
+    return [...this.refs]
+      .filter(([ref]) => ref.startsWith("refs/factory/pending/"))
+      .map(([ref, sha]) => ({
+        ref,
+        ...(JSON.parse(this.blobs.get(sha) ?? "{}") as Omit<PendingMarkBlob, "ref">),
+      }))
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.ref.localeCompare(b.ref));
+  }
+
+  /** Makes every pending mark `ms` older, as when time passed since they were written. */
+  ageMarks(ms: number): void {
+    for (const [ref, sha] of this.refs) {
+      if (!ref.startsWith("refs/factory/pending/")) continue;
+      const mark = JSON.parse(this.blobs.get(sha) ?? "{}") as { createdAt: string };
+      mark.createdAt = new Date(Date.parse(mark.createdAt) - ms).toISOString();
+      const content = JSON.stringify(mark);
+      const aged = createHash("sha1").update(content).digest("hex");
+      this.blobs.set(aged, content);
+      this.refs.set(ref, aged);
+    }
+  }
+
   now(): string {
     this.clock += this.tickMs;
     return new Date(this.clock).toISOString();
@@ -1032,6 +1073,40 @@ export class FakeGitHub {
       const comments = (subject?.reviews ?? []).flatMap((r) => r.comments.map((c) => reviewComment(c, r)));
       return { status: 200, body: comments.sort((a, b) => a.id - b.id) };
     }
+    if (at("/git/blobs") && method === "POST") {
+      const { content } = body as { content: string };
+      const sha = createHash("sha1").update(content).digest("hex");
+      this.blobs.set(sha, content);
+      return { status: 201, body: { sha } };
+    }
+    if ((match = at("/git/blobs/(\\w+)")) && method === "GET") {
+      const content = this.blobs.get(match[1] ?? "");
+      return content === undefined
+        ? { status: 404, body: { message: "Not Found" } }
+        : { status: 200, body: { content: Buffer.from(content).toString("base64"), encoding: "base64" } };
+    }
+    if (at("/git/refs") && method === "POST") {
+      const { ref, sha } = body as { ref: string; sha: string };
+      if (this.refs.has(ref)) return { status: 422, body: { message: "Reference already exists" } };
+      this.refs.set(ref, sha);
+      return { status: 201, body: { ref, object: { sha } } };
+    }
+    if ((match = at("/git/matching-refs/(.+)")) && method === "GET") {
+      const prefix = `refs/${match[1] ?? ""}`;
+      return {
+        status: 200,
+        body: [...this.refs]
+          .filter(([ref]) => ref.startsWith(prefix))
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([ref, sha]) => ({ ref, object: { sha, type: "blob" } })),
+      };
+    }
+    if ((match = at("/git/refs/(factory/.+)")) && method === "DELETE") {
+      const ref = `refs/${match[1] ?? ""}`;
+      if (!this.refs.delete(ref)) return { status: 422, body: { message: "Reference does not exist" } };
+      this.writes.push(`unmark ${ref}`);
+      return { status: 204 };
+    }
     if ((match = at("/git/refs/heads/(.+)")) && method === "DELETE") {
       if (triage) return triage;
       this.deletedBranches.push(match[1] ?? "");
@@ -1204,11 +1279,16 @@ export class FakeGitHub {
   }
 
   /**
-   * A run of the factory at work on `key` in this repo, as Actions lists it while its job runs:
-   * dispatched as a run of its own would be, and in progress.
+   * A run of the factory at work on `key` in this repo, in `queue` when given, as Actions lists it
+   * while its job runs: dispatched as a run of its own would be, and in progress.
    */
-  runAtWork(key: string): WorkflowRun {
-    this.startWorkflow("factory-events.yml", "main", { repo: this.repo, number: key, try: "1" });
+  runAtWork(key: string, queue?: string): WorkflowRun {
+    this.startWorkflow("factory-events.yml", "main", {
+      repo: this.repo,
+      number: key,
+      try: "1",
+      ...(queue ? { queue } : {}),
+    });
     const run = this.workflowRuns.at(-1);
     if (!run) throw new Error("No run started.");
     run.status = "in_progress";

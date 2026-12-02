@@ -104,6 +104,7 @@ export class Conversation {
         task: null,
         runId: String(run.id),
         try: Number(run.inputs.try ?? 1),
+        ...(run.inputs.queue ? { queue: run.inputs.queue } : {}),
         claude: claude(),
       });
       await this.run(job, agents);

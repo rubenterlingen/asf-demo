@@ -3,10 +3,11 @@
 // every subject in the trigger's queue (lib/tasks.ts queueOf) as it stands, and picks the run's
 // first task from their state, or says why the run does nothing. One run per queue is at work at a
 // time, and the next waits for it, so the router needs no lock. GitHub keeps one run waiting per
-// queue, the newest; that run routes for the whole queue it waited in, from its subjects' state,
-// whether its trigger is accepted, rejected or requeued, so the waiting run it took the place of
-// loses nothing, whichever subject that run was for.
-import { isInputTrigger, type Trigger } from "./trigger.ts";
+// queue, the newest, and cancels the one it replaces: that run routes for the whole queue it
+// waited in, from its subjects' state and every pending mark there (lib/pending.ts), whether its
+// trigger is accepted, rejected or requeued, so what the cancelled run was for is done.
+import { isInputTrigger, parseTrigger, resume, type Trigger } from "./trigger.ts";
+import type { PendingMark } from "./pending.ts";
 import type { GitHub } from "./github.ts";
 import { changesSince } from "./input.ts";
 import { NEEDS_HUMAN, RETRO_TICKET } from "./labels.ts";
@@ -45,6 +46,12 @@ export type RouterContext = {
    * than its subject's also starts a run there.
    */
   queue?: string;
+  /**
+   * The pending marks in `queue` (lib/pending.ts), which the run routes beside its trigger; none
+   * where the run reads none. With them, a resume of the run's own asks for nothing but the queue's
+   * work: the marks say which subjects the factory itself asked a run for.
+   */
+  pending?: PendingMark[];
 };
 
 /**
@@ -63,6 +70,25 @@ export type Routed = {
   requeue?: string;
   /** The other subjects in the queue whose state asks for work too: the queue's next run does it. */
   pending?: SubjectRef[];
+  /** The try the run's subject's marks ask for: tries count per subject. None without marks. */
+  try?: number;
+  /** The marks the run does the work of: deleted once that work is done or handed on. */
+  consumes?: PendingMark[];
+  /** The marks that ask for nothing now: deleted at once. */
+  spent?: PendingMark[];
+  /** The marks whose subject waits in another queue: they move there, and a run starts there. */
+  moves?: { mark: PendingMark; queue: string }[];
+};
+
+/** What the queue's marks ask, per subject, once their triggers are checked. */
+type Asks = {
+  /** Per subject key: whether a mark there is the factory's own, and a hand-off's task. */
+  bySubject: Map<string, { own: boolean; human: boolean; handOff?: Step }>;
+  /** The subjects of the marks, as read, which are queue members whatever their state, as a closed PR. */
+  members: { subject: SubjectRef; view: SubjectView }[];
+  accepted: PendingMark[];
+  spent: PendingMark[];
+  moves: { mark: PendingMark; queue: string }[];
 };
 
 const ended = (line: string): Routed => ({ line });
@@ -76,12 +102,121 @@ const INPUT_TASK: TaskName = "plan";
 /** The task that looks back on a closed PR. */
 const AFTER_CLOSE = (Object.keys(TASKS) as TaskName[]).find((task) => afterCloseOf(task));
 
-/** Picks the run's first step for `trigger`, from the state of the subjects in its subject's queue. */
+/**
+ * Picks the run's first step for `trigger`, from the state of the subjects in its subject's queue
+ * and the queue's pending marks, and says what becomes of each mark.
+ */
 export async function route(trigger: Trigger, router: RouterContext): Promise<Routed> {
+  const asks = await admit(router);
+  const routed = await routeTrigger(trigger, router, asks);
+  return asks ? withMarks(routed, asks) : routed;
+}
+
+/**
+ * Checks each pending mark's trigger as the run's own is checked: a rejected one is spent, one
+ * whose subject waits in another queue moves there, and human input or a human's push lifts
+ * needs-human, as the trigger did when it came. The rest ask the run for their subject's work.
+ */
+async function admit(router: RouterContext): Promise<Asks | undefined> {
+  if (!router.pending || !router.queue) return undefined;
+  const asks: Asks = { bySubject: new Map(), members: [], accepted: [], spent: [], moves: [] };
+  for (const mark of router.pending) {
+    const tracker = router.trackers.of(mark.subject);
+    let member = asks.members.find((m) => m.subject.key === mark.subject.key);
+    if (!member) {
+      try {
+        member = { subject: mark.subject, view: await tracker.read(mark.subject) };
+      } catch (error) {
+        // A subject that's gone asks for nothing; any other failure keeps the mark for a later run.
+        if (!/doesn't exist|not found|\b404\b/i.test(String(error))) throw error;
+        console.log(`Spent: the mark on ${describeSubject(mark.subject)}, which is gone.`);
+        asks.spent.push(mark);
+        continue;
+      }
+      asks.members.push(member);
+    }
+    const { view } = member;
+    const trigger = mark.trigger ? parseTrigger(mark.trigger) : resume(mark.subject, router.appLogin);
+    const own = trigger.event === "resume";
+    const rejected = own ? undefined : await rejection(trigger, view, tracker, router.appLogin);
+    if (rejected) {
+      console.log(`Spent: the mark on ${describeSubject(mark.subject)}. ${rejected}`);
+      asks.spent.push(mark);
+      continue;
+    }
+    const fromApp = trigger.actor === router.appLogin;
+    if (
+      !own &&
+      (isInputTrigger(trigger) || (isPush(trigger) && !fromApp)) &&
+      view.labels.includes(NEEDS_HUMAN)
+    ) {
+      await tracker.removeLabel(mark.subject, NEEDS_HUMAN);
+      view.labels = view.labels.filter((l) => l !== NEEDS_HUMAN);
+    }
+    const queue = queueOf(mark.subject, view, router.appLogin);
+    if (queue !== router.queue) {
+      asks.moves.push({ mark, queue });
+      continue;
+    }
+    asks.accepted.push(mark);
+    const ask = asks.bySubject.get(mark.subject.key) ?? { own: false, human: false };
+    if (own) ask.own = true;
+    else ask.human = true;
+    if (mark.task)
+      ask.handOff = { task: mark.task, subject: mark.subject, ...(mark.note ? { note: mark.note } : {}) };
+    asks.bySubject.set(mark.subject.key, ask);
+  }
+  return asks;
+}
+
+/**
+ * What becomes of the admitted marks once the run's work is picked: the run's subject's are the
+ * run's (`consumes`), those of the subjects whose work waits stay, and the rest ask for nothing.
+ * A hand-off's mark whose task the run doesn't start stays for the run after it.
+ */
+function withMarks(routed: Routed, asks: Asks): Routed {
+  const pending = new Set((routed.pending ?? []).map((s) => s.key));
+  const picked = routed.step ? routed.subject?.key : undefined;
+  const consumes: PendingMark[] = [];
+  const spent = [...asks.spent];
+  for (const mark of asks.accepted) {
+    const handOffWaits =
+      mark.task !== undefined &&
+      (routed.step?.task !== mark.task || routed.step.subject.key !== mark.subject.key);
+    if (mark.subject.key === picked && !handOffWaits) consumes.push(mark);
+    else if (pending.has(mark.subject.key) || (mark.subject.key === picked && handOffWaits)) continue;
+    else spent.push(mark);
+  }
+  // A hand-off that waits behind the run's own work keeps its subject in the queue's next run.
+  const waiting = asks.accepted.filter(
+    (m) => m.subject.key === picked && !consumes.includes(m) && !pending.has(m.subject.key),
+  );
+  const tries = consumes.map((m) => m.try);
+  return {
+    ...routed,
+    ...(waiting.length && routed.subject ? { pending: [...(routed.pending ?? []), routed.subject] } : {}),
+    ...(tries.length ? { try: Math.max(...tries) } : {}),
+    ...(consumes.length ? { consumes } : {}),
+    ...(spent.length ? { spent } : {}),
+    ...(asks.moves.length ? { moves: asks.moves } : {}),
+  };
+}
+
+/** Routes `trigger` with the queue's admitted marks, `asks`. */
+async function routeTrigger(trigger: Trigger, router: RouterContext, asks?: Asks): Promise<Routed> {
   const { subject } = trigger;
   const tracker = router.trackers.of(subject);
   const view = await tracker.read(subject);
   const own = trigger.event === "resume";
+  // With marks, a resume of the factory's own is a run for the queue: its marks say what it asks.
+  if (own && asks)
+    return await waitedIn(
+      router,
+      subject,
+      view,
+      ended(`Ignored: nothing to do in ${router.queue ?? ""}.`),
+      asks,
+    );
   const rejected = own ? undefined : await rejection(trigger, view, tracker, router.appLogin);
   const fromApp = trigger.actor === router.appLogin;
   // Human input, or a human's push, lifts needs-human: from here on, the subject no longer waits.
@@ -94,17 +229,21 @@ export async function route(trigger: Trigger, router: RouterContext): Promise<Ro
     await tracker.removeLabel(subject, NEEDS_HUMAN);
   }
   const queue = queueOf(subject, view, router.appLogin);
-  if (rejected) return await waitedIn(router, subject, view, ended(rejected));
+  if (rejected) return await waitedIn(router, subject, view, ended(rejected), asks);
   if (router.queue && router.queue !== queue) {
-    const requeued = await waitedIn(router, subject, view, {
-      line: `Requeued: ${describeSubject(subject)} waits in ${queue}, not ${router.queue}.`,
-    });
+    const requeued = await waitedIn(
+      router,
+      subject,
+      view,
+      { line: `Requeued: ${describeSubject(subject)} waits in ${queue}, not ${router.queue}.` },
+      asks,
+    );
     return { ...requeued, requeue: queue };
   }
-  const members = await queueMembers(queue, subject, view, router);
+  const members = withAsked(await queueMembers(queue, subject, view, router), asks);
   // The trigger's subject, when the reads missed it, as a PR the App's not opened yet.
   if (!members.some((m) => m.subject.key === subject.key)) members.push({ subject, view });
-  const { picked, pending, triggers } = await pickWork(members, router, subject.key, own);
+  const { picked, pending, triggers } = await pickWork(members, router, subject.key, own, asks);
   if (picked) return pending.length ? { ...picked, pending } : picked;
   const routed = triggers ?? ended(`Ignored: nothing to do on ${describeSubject(subject)}.`);
   // A trigger for input that an earlier run answered, as at a task boundary, says so.
@@ -125,13 +264,17 @@ async function waitedIn(
   subject: SubjectRef,
   view: SubjectView,
   routed: Routed,
+  asks?: Asks,
 ): Promise<Routed> {
   if (!router.queue) return routed;
   const queue = router.queue;
-  const members = (await queueMembers(queue, subject, view, router)).filter(
-    (m) => queueOf(m.subject, m.view, router.appLogin) === queue,
+  const members = withAsked(
+    (await queueMembers(queue, subject, view, router)).filter(
+      (m) => queueOf(m.subject, m.view, router.appLogin) === queue,
+    ),
+    asks,
   );
-  const { picked, pending } = await pickWork(members, router);
+  const { picked, pending } = await pickWork(members, router, undefined, false, asks);
   if (!picked) return routed;
   return { ...picked, line: `${routed.line} ${picked.line}`, ...(pending.length ? { pending } : {}) };
 }
@@ -147,20 +290,31 @@ async function pickWork(
   router: RouterContext,
   triggerKey?: string,
   own = false,
+  asks?: Asks,
 ): Promise<{ picked?: Routed; pending: SubjectRef[]; triggers?: Routed }> {
   let picked: Routed | undefined;
   let triggers: Routed | undefined;
   const pending: SubjectRef[] = [];
   for (const member of members) {
     const theTrigger = member.subject.key === triggerKey;
+    const ask = asks?.bySubject.get(member.subject.key);
     // A subject in the queue that waits for a human, or isn't the factory's, asks nothing, unless
-    // the trigger is about it, as its checks above let through.
+    // the trigger, or a human's mark, is about it, as their checks above let through. A hand-off
+    // asks for its task on a subject that isn't the factory's yet.
     if (
       !theTrigger &&
-      (member.view.labels.includes(NEEDS_HUMAN) || !isFactorySubject(member.view, router.appLogin))
+      !ask?.human &&
+      (member.view.labels.includes(NEEDS_HUMAN) ||
+        (!isFactorySubject(member.view, router.appLogin) && !ask?.handOff))
     )
       continue;
-    const found = await fromState(member.subject, member.view, router, own && theTrigger);
+    const found = await fromState(
+      member.subject,
+      member.view,
+      router,
+      (own && theTrigger) || (ask?.own ?? false),
+      ask?.handOff,
+    );
     if (found.step && picked) pending.push(member.subject);
     else if (found.step) picked = { ...found, subject: member.subject };
     else if (theTrigger) triggers = found;
@@ -207,6 +361,19 @@ async function queueMembers(
   return members;
 }
 
+/** The queue's members, and after them the marks' subjects the reads left out, as a closed PR. */
+function withAsked(
+  members: { subject: SubjectRef; view: SubjectView }[],
+  asks?: Asks,
+): { subject: SubjectRef; view: SubjectView }[] {
+  const asked = (asks?.members ?? []).filter(
+    (m) => asks?.bySubject.has(m.subject.key) && !members.some((n) => n.subject.key === m.subject.key),
+  );
+  // A mark's read is the newer: it took needs-human off.
+  const fresh = members.map((m) => asks?.members.find((n) => n.subject.key === m.subject.key) ?? m);
+  return [...fresh, ...asked];
+}
+
 /**
  * What the subject's state asks for, in this order: a failed try's checklist, from its first step
  * not done; the task its label shows; on a closed PR, its retro, once and only when something went
@@ -218,6 +385,7 @@ async function fromState(
   view: SubjectView,
   router: RouterContext,
   own: boolean,
+  handOff?: Step,
 ): Promise<Routed> {
   const where = describeSubject(subject);
   const comment = workingComments(view)
@@ -231,6 +399,9 @@ async function fromState(
       resumes: comment,
     };
   }
+  // A hand-off's mark names its task, and its instruction (M4), whether its label is on or not.
+  if (handOff && (afterCloseOf(handOff.task) ? !view.open : view.open))
+    return start(handOff, ", as a hand-off asked");
   // A task's label comes off when the task ends: one still on asks for its task. One the factory
   // put on itself, as a hand-off does, is taken as it is, on a closed subject too; a person's
   // after-close task label on an open PR asks for that task once the PR closes.

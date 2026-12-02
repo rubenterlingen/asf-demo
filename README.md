@@ -11,7 +11,8 @@ repo, with the reusable workflow `factory.yml`, and each team repo calls it with
 
 The App's repository permissions, on the team repos and on asf-demo:
 
-- Contents: write: the runner pushes the run's branch.
+- Contents: write: the runner pushes the run's branch, and intake, the end and the sweep write and
+  delete the pending marks, refs under `refs/factory/pending/`.
 - Issues: write: comments, working comments and labels on tickets and PRs.
 - Pull requests: write: opens PRs, and posts the review task's reviews.
 - Metadata: read: who may direct the factory, and who last pushed to a PR's branch.
@@ -139,12 +140,17 @@ A repo that needs system packages installs them in its caller workflow, before t
 A run does one or more tasks on one ticket or PR, one after the other in one job
 (`.github/workflows/factory.yml`):
 
-1. **The routing step** (`lib/router.ts`), the run job's first, picks the run's first task from
-   the subject's state, or ends the job before any setup. Whatever started the run is its
-   trigger: a GitHub event, a Jira event the receiver passes on, or a run the factory starts
-   itself, as End's next try. The trigger names the subject, and its author must direct the
-   factory; the subject's state decides, in this order:
+0. **Intake** (`lib/intake.ts`), a light job outside the queue, takes the trigger in: whatever
+   started the run, a GitHub event, a Jira event the receiver passes on, or a run the factory
+   starts itself, as End's next try. It drops a trigger that starts nothing (the App's own, a
+   visitor's, `agent:working` or `needs-human` a person adds) and writes a pending mark for the
+   rest; the factory writes its own runs' marks itself.
+1. **The routing step** (`lib/router.ts`), the run job's first, picks the run's subject, its try
+   and its first task from the state of the subjects in its queue and the queue's pending marks,
+   or ends the job before any setup. A trigger's author must direct the factory; the subject's
+   state decides, in this order:
    - A failed try's checklist carries on from its first task not done.
+   - A hand-off's mark starts its task, with its instruction.
    - A closed PR gets a retro, once, when something went wrong on it.
    - A task label still on (`agent:plan`, `agent:implement`, `agent:review`) starts its task: it
      comes off when the task ends.
@@ -166,8 +172,8 @@ A run does one or more tasks on one ticket or PR, one after the other in one job
    implement's or a retro's PR, and a push to a PR, as plan's fix there, get a review; a ticket's
    run hands input left on its PR to plan there before it ends; input that came while plan or a
    retro worked, or a note a plan beside the task left, starts plan. A reply without a hand-off
-   ends the run. A hand-off to another subject puts that task's label there, and the run's end
-   starts that subject's run.
+   ends the run. A hand-off to another subject puts that task's label there, and a pending mark
+   with the task and its instruction in that subject's queue, which gets a run as the run settles.
    While implement or review works, the runner reads the run's subjects (`FACTORY_POLL_STEPS`), and a
    person's new entry starts a plan beside the task, one at a time, in a throwaway copy of the
    checkout, with its own bearer, for at most 10 minutes: it replies, and directs the run with
@@ -179,9 +185,11 @@ A run does one or more tasks on one ticket or PR, one after the other in one job
    after the run's first 60 minutes. On a limit the run stops at the next task boundary, its
    working comment notes where, and the subject gets `needs-human` until a person writes.
 4. **The end** (`runner/bin/end.ts`, `lib/base.ts`) takes the working comment and `agent:working`
-   off. A run that failed starts its next try, up to 3, which carries on from the first task of
-   the checklist that isn't done; after the third, the working comment gives way to "I couldn't
-   finish …" and `needs-human`.
+   off, and deletes the marks whose work the run did. A run that failed writes its next try's
+   mark and starts it, up to 3 per subject, which carries on from the first task of the checklist
+   that isn't done; after the third, the working comment gives way to "I couldn't finish …" and
+   `needs-human`. A person's cancel gets no retry; a run that stopped before its tasks for a reason
+   the end can't tell keeps its marks for the sweep.
 
 People see one working comment per run, with a checklist of its tasks, rewritten at each task's
 start and end; `agent:working` while the run works; and the task label of the task at work. The
@@ -195,19 +203,25 @@ ticket's queue is `agent/<key>`, which its factory PRs share: those the App open
 `pr-<number>`, a person's from an `agent/` branch too; a PR from an `agent/<key>-wip` branch, where
 a stopped task's work goes, gets no run. The caller builds the queue from the trigger; it can't
 tell who opened a PR, and a comment on a PR doesn't say the PR's head, so it waits in
-`pr-<number>`, and a run in the wrong queue starts a run in the right one instead. A run waits for
-the one at work, and GitHub keeps one run waiting per queue, the newest, which takes an older
-one's place. Nothing pending is dropped: whatever the newer run's trigger, accepted, rejected (as a
-visitor's comment) or requeued, the routing step reads every subject in the queue the run waited
-in and picks the first work there, in this order: an unfinished checklist, a task label or other
-work on the ticket, then on its PRs (`lib/router.ts`). A rejected trigger only leaves its own input
-unanswered; a requeued one also starts a run in the right queue, on the same trigger and actor. The
-run is on the subject whose work it does, and the queue's other work gets a run of its own when
-this one ends, however it ends: done, at a limit, stopped, or at its last try's failure. A run that
-stops at a limit keeps what plans beside it left for its next step in its note; the plan that
-carries on gets it. Input that comes while a run works is
-heard by that run's polling; the run waiting behind it then finds nothing open and stops. The end
-still starts a run for input left unanswered, one per queue.
+`pr-<number>`, and a run in the wrong queue moves the mark to the right one and starts a run there.
+
+Nothing pending is dropped. GitHub keeps one run waiting per queue, the newest, and cancels the
+one it replaces before it runs a step, so what a trigger asks for lives outside any run, as a
+**pending mark** (`lib/pending.ts`): a git ref per trigger, `refs/factory/pending/<queue>/<id>`
+in the target repo, pointing at a blob with the trigger, the subject, its try, and a hand-off's
+task and instruction. Intake writes it before the run job waits; the factory writes one before
+it starts any run itself, as a retry, a hand-off or the queue's other work. The run that waits
+routes from its queue's subjects and every mark there, whatever its own trigger: a mark for a
+closed PR brings its retro, a person's reply lifts `needs-human`, and tries count per subject. A
+mark that asks for nothing goes at routing; the run's own go once their work is done or handed on
+as a new mark, and a killed job leaves them. When it ends, a queue with marks left gets a run.
+**The sweep** (`lib/sweep.ts`), on the caller's schedule every 30 minutes, starts a run in each
+queue whose marks waited 15 minutes with no run active there, and takes off an `agent:working`
+left with no run in its subject's queue.
+
+A run that stops at a limit keeps what plans beside it left for its next step in its note; the plan
+that carries on, in the warm window too, gets it. Input that comes while a run works is heard by
+that run's polling; the run waiting behind it then finds it answered, and its mark goes.
 
 ## Team repos
 
@@ -215,13 +229,14 @@ A team repo calls the central workflow on its events, its triggers, as asf-demo 
 `.github/workflows/factory-events.yml`:
 
 ```yaml
-run-name: factory · ${{ inputs.repo || github.repository }}#${{ inputs.number || github.event.issue.number || github.event.pull_request.number }} · try ${{ inputs.try || '1' }}
+run-name: factory · ${{ inputs.repo || github.repository }}#${{ inputs.number || github.event.issue.number || github.event.pull_request.number }} · try ${{ inputs.try || '1' }} · ${{ inputs.queue || (github.event.pull_request && (startsWith(github.event.pull_request.head.ref, 'agent/') && github.event.pull_request.head.ref || format('pr-{0}', github.event.pull_request.number))) || (github.event.issue.pull_request && format('pr-{0}', github.event.issue.number)) || format('agent/{0}', github.event.issue.number) }}
 on:
   issues: { types: [opened, edited, labeled] }
   issue_comment: { types: [created, edited] }
   pull_request: { types: [opened, edited, labeled, synchronize, closed] }
   pull_request_review: { types: [submitted, edited] }
   pull_request_review_comment: { types: [created, edited] }
+  schedule: [{ cron: "*/30 * * * *" }]
   workflow_dispatch:
     inputs:
       repo: { required: true }
@@ -232,7 +247,7 @@ on:
 permissions: { actions: read, contents: read }
 jobs:
   factory:
-    if: github.event_name == 'workflow_dispatch' || github.event.sender.type != 'Bot'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || github.event.sender.type != 'Bot'
     uses: rubenterlingen/asf-demo/.github/workflows/factory.yml@main
     with:
       repo: ${{ inputs.repo }}
@@ -248,8 +263,9 @@ jobs:
     secrets: inherit
 ```
 
-The `run-name` carries the subject, for people reading the Actions tab: a called workflow's own
-isn't used. The `if:` keeps the
+The `run-name` carries the subject, for people reading the Actions tab, and the queue last, which
+the sweep reads to tell which queues have a run: a called workflow's own isn't used. The
+`schedule` runs the sweep instead of a run. The `if:` keeps the
 App's own events out, but for the runs the factory starts itself through
 `workflow_dispatch`, which pass the subject's queue. `queue` is the subject's queue, built from the
 trigger with `format()` and `startsWith()`, as expressions can't cut strings: `agent/<number>` for
