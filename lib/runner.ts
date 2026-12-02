@@ -12,7 +12,16 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { shareWithAgentUser, runAsAgent } from "./agent-user.ts";
-import { beginTask, endTask, fallbackReply, READ_MARGIN_MS, showWorking, taskTag, triedRun } from "./base.ts";
+import {
+  beginTask,
+  endTask,
+  fallbackReply,
+  READ_MARGIN_MS,
+  showWorking,
+  takeHandOffs,
+  taskTag,
+  triedRun,
+} from "./base.ts";
 import { hearBeside } from "./beside.ts";
 import { prInput } from "./run-end.ts";
 import { deleteWip, deliver, type Push } from "./deliver.ts";
@@ -304,6 +313,8 @@ async function doTask(
     // The task's own bearer: the last task's is refused from now on.
     await writeMcpConfig(ctx.files.mcpConfig, ctx.agent.agent, { url: tools.url, bearer: bearer ?? "" });
     if (ctx.agentUser) await shareWithAgentUser(ctx.agentUser, [ctx.files.mcpConfig]);
+    // The agent starts: a hand-off this task does is taken from here on.
+    await takeHandOffs(tracker, state.marks, step, view);
     ({ result, session } = await runAgent(
       ctx,
       step,

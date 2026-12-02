@@ -19,12 +19,12 @@ import {
   type Mark,
 } from "./reply.ts";
 import { route } from "./router.ts";
-import { marksOn } from "./pending.ts";
+import { marksOn, type PendingMark } from "./pending.ts";
 import { handMarksOn, marksOf, startRuns, type Host } from "./queue.ts";
 import { stepName, type Step } from "./runs.ts";
 import { runName, writeState, type BaseContext, type Result, type Run, type RunState } from "./state.ts";
 import { describeSubject, type SubjectRef } from "./subject.ts";
-import type { SubjectView } from "./tracker.ts";
+import type { SubjectView, TicketTracker } from "./tracker.ts";
 import { isTask, labelOf, TASK_LABELS, tryAgainOf, workingText, workOf } from "./tasks.ts";
 
 /** A checklist step's subject, in the run's repo. */
@@ -149,16 +149,6 @@ export async function beginRun(
         console.error("Taking the notes off the stopped run's note failed:", error);
       });
   }
-  // The hand-offs the run takes are taken: a mark that points at one again asks for nothing (F2).
-  for (const mark of routed.consumes ?? []) {
-    const ending = readTag(view.replies.find((r) => r.commentId === mark.handOff)?.body ?? "");
-    if (mark.handOff === undefined || ending.kind !== "handoff") continue;
-    await tracker
-      .updateComment(run.subject, mark.handOff, handOffBody(ending.task, ending.note, true))
-      .catch((error: unknown) => {
-        console.error("Marking the hand-off taken failed:", error);
-      });
-  }
   await tracker.addLabel(run.subject, WORKING);
   // A ticket a person started with a task label stays the factory's once that label comes off.
   if (view.kind === "ticket" && !view.labels.includes("agent")) await tracker.addLabel(run.subject, "agent");
@@ -189,6 +179,29 @@ export async function beginTask(ctx: BaseContext, run: Run, state: RunState, ste
   const at = state.checklist.steps[state.checklist.done];
   if (at?.end === "failed") delete at.end;
   await showWorking(ctx, run, state, workingText(step.task));
+}
+
+/**
+ * Marks taken the hand-offs the run's marks point at for `step`'s subject, as its task starts its
+ * agent: a mark that points at one again then asks for nothing (F2). A run killed or failed before
+ * that leaves the hand-off untaken, so the sweep's run, or the next, still does it.
+ */
+export async function takeHandOffs(
+  tracker: TicketTracker,
+  marks: PendingMark[] | undefined,
+  step: Step,
+  view: Pick<SubjectView, "replies">,
+): Promise<void> {
+  for (const mark of marks ?? []) {
+    if (mark.handOff === undefined || mark.subject.key !== step.subject.key) continue;
+    const ending = readTag(view.replies.find((r) => r.commentId === mark.handOff)?.body ?? "");
+    if (ending.kind !== "handoff" || ending.taken) continue;
+    await tracker
+      .updateComment(step.subject, mark.handOff, handOffBody(ending.task, ending.note, true))
+      .catch((error: unknown) => {
+        console.error("Marking the hand-off taken failed:", error);
+      });
+  }
 }
 
 /** The fallback reply of a task that ended without its own: it finished, or it couldn't. */

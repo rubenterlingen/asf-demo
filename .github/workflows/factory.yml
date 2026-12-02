@@ -138,7 +138,8 @@ jobs:
       group: factory-${{ inputs.repo || github.repository }}-${{ inputs.queue }}
       cancel-in-progress: false
     # The job's 90 minutes (lib/runs.ts JOB_MINUTES), its tasks and its listening after them,
-    # which the runner never goes past, and room for the end.
+    # which the runner never goes past, and room for the end. JOB_TIMEOUT_MINUTES (lib/runs.ts) is
+    # this value, which test/runs.test.ts checks, and F5's cancel threshold comes from it.
     timeout-minutes: 100
     env:
       # The agent's own OS user (lib/agent-user.ts), its folder, and where it sees the factory's

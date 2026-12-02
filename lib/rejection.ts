@@ -39,6 +39,15 @@ export async function verifyMark(
       return {
         unverified: `comment ${String(mark.handOff)} on ${where} is no hand-off of the App's waiting there.`,
       };
+    // A hand-off from before the subject's last run ended was answered by that run or is stale.
+    const ended = Math.max(
+      -Infinity,
+      ...view.replies.filter((r) => readTag(r.body).kind === "reply").map((r) => Date.parse(r.createdAt)),
+    );
+    if (reply && Date.parse(reply.createdAt) < ended)
+      return {
+        unverified: `the hand-off ${String(mark.handOff)} on ${where} is older than its last run's end.`,
+      };
     return {
       handOff: { task: ending.task, subject: mark.subject, ...(ending.note ? { note: ending.note } : {}) },
     };
@@ -70,6 +79,9 @@ async function sourceDiffers(
 ): Promise<string | undefined | null> {
   const where = describeSubject(trigger.subject);
   const { actor } = trigger;
+  // An entry the factory has answered is old input: a mark that points at it asks for nothing (the
+  // conversation's own rule, lib/reply.ts handledBefore), so it can't lift needs-human.
+  const since = handledBefore(view) ?? -Infinity;
   if (trigger.commentId !== null) {
     const id = String(trigger.commentId);
     // The snapshot holds the input of those who may direct, and only theirs.
@@ -77,15 +89,23 @@ async function sourceDiffers(
       trigger.event === "pull_request_review_comment" ? view.snapshot.reviewComments : view.snapshot.comments;
     const input = inputs.find((i) => i.id === id);
     if (!input) return `comment ${id} on ${where} is no input of someone who may direct.`;
-    const author = view.conversation.find((e) => e.url === input.url)?.author;
-    return author === undefined || author === actor
+    const entry = view.conversation.find((e) => e.url === input.url);
+    if (entry && Date.parse(entry.createdAt) < since) return `comment ${id} on ${where} is answered already.`;
+    return entry === undefined || entry.author === actor
       ? undefined
-      : `comment ${id} on ${where} is ${author}'s, not ${actor}'s.`;
+      : `comment ${id} on ${where} is ${entry.author}'s, not ${actor}'s.`;
   }
   if (trigger.event === "pull_request_review")
-    return view.conversation.some((e) => e.kind === "review" && !e.byApp && e.mayDirect && e.author === actor)
+    return view.conversation.some(
+      (e) =>
+        e.kind === "review" &&
+        !e.byApp &&
+        e.mayDirect &&
+        e.author === actor &&
+        Date.parse(e.createdAt) >= since,
+    )
       ? undefined
-      : `${where} has no review of ${actor}'s, who may direct.`;
+      : `${where} has no unanswered review of ${actor}'s, who may direct.`;
   if (trigger.action === "labeled") {
     const changes = /^\d+$/.test(trigger.subject.key)
       ? await gh.labelChanges({ repo: trigger.subject.repo, number: Number(trigger.subject.key) })

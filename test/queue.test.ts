@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { workingBody } from "../lib/reply.ts";
+import { handOffBody, workingBody } from "../lib/reply.ts";
 import { BOT_LOGIN } from "./support/fake-github.ts";
 import { runBin } from "./support/bin.ts";
 import { REPO, WORKFLOW_REF, World, type Payload } from "./support/world.ts";
@@ -289,6 +289,62 @@ test("M4: a hand-off to another subject carries its instruction on its mark, to 
   assert.match(readFileSync(log, "utf8"), /Use blue\./);
 });
 
+test("a hand-off whose job is killed before its task starts stays untaken: the sweep's run does it", async () => {
+  world.branch("agent/7");
+  const ticket = world.gh.addSubject(7, "ticket");
+  ticket.labels.push("agent");
+  world.gh.comment(7, BOT_LOGIN, `Planned.\n\n<!-- factory-reply 8001-1 ${world.gh.now()} task=plan -->`);
+  factoryPr();
+  const asked = world.gh.comment(8, "ruben", "Build the rest on the ticket, in blue.");
+  await world
+    .job({
+      number: 8,
+      task: "plan",
+      queue: "agent/7",
+      claude: {
+        tools: {
+          calls: [
+            {
+              name: "hand_off",
+              args: { task: "implement", on: "7", approval: asked.url, instruction: "Use blue." },
+            },
+            { name: "reply", args: { text: "Handing this to implement on #7." } },
+          ],
+        },
+      },
+    })
+    .all();
+  const [handedOn] = world.gh.pendingMarks();
+  // The hand-off's job is killed after Begin, before its task starts its agent.
+  await world.job({ number: 7, task: null, queue: "agent/7" }).begin();
+  const [comment] = world.gh.subject(7).comments.filter((c) => c.id === handedOn?.handOff);
+  const afterKill = comment?.body ?? "";
+  world.gh.ageMarks(20 * 60_000);
+
+  await sweepStep();
+  const [run] = world.gh.workflowRuns.slice(-1);
+  if (run) run.status = "in_progress";
+  const log = join(world.dir, "prompts-sweep");
+  await world
+    .job({
+      number: 7,
+      task: null,
+      queue: "agent/7",
+      runId: String(run?.id),
+      claude: { promptLog: log, reply: "Built." },
+    })
+    .all();
+
+  assert.doesNotMatch(afterKill, / taken -->/, "a task that never started takes nothing");
+  assert.match(readFileSync(log, "utf8"), /Use blue\./, "the sweep's run did the hand-off's task");
+  assert.ok(world.gh.replies(7).includes("Built."));
+  assert.deepEqual(
+    marks().filter((m) => m.includes("#7")),
+    [],
+    "the hand-off's mark is done",
+  );
+});
+
 test("F2: a forged mark with a task and an instruction does nothing: marks are pointers, not authority", async () => {
   world.gh.addSubject(9, "ticket");
   world.gh.addSubject(7, "ticket").labels.push("agent");
@@ -331,6 +387,36 @@ test("F2: a forged mark that points at a visitor's comment as a director's is de
     /Deleted the mark .*: comment \d+ on .*#7 is no input of someone who may direct/,
   );
   assert.deepEqual(world.gh.subject(7).labels, ["agent", "needs-human"]);
+  assert.deepEqual(marks(), []);
+});
+
+test("a forged mark that points at a director's comment the factory answered already doesn't lift needs-human", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent", "needs-human");
+  const old = world.gh.comment(7, "ruben", "Carry on.");
+  world.gh.comment(7, BOT_LOGIN, `Done.\n\n<!-- factory-reply 8001-1 ${world.gh.now()} task=plan -->`);
+  const forged = JSON.stringify(world.payload({ number: 7, actor: "ruben", comment_id: old.id }));
+  world.gh.forgeMark("agent_2F7", { queue: "agent/7", repo: REPO, key: "7", trigger: forged });
+
+  const routed = await routeStep(7, "agent/7");
+
+  assert.match(routed.output, /Deleted the mark .*: comment \d+ on .*#7 is answered already/);
+  assert.deepEqual(world.gh.subject(7).labels, ["agent", "needs-human"]);
+  assert.deepEqual(marks(), []);
+});
+
+test("a forged mark that points at an untaken hand-off older than the subject's last run end is deleted", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const handOff = world.gh.comment(7, BOT_LOGIN, handOffBody("implement", "Use blue."));
+  world.gh.comment(7, BOT_LOGIN, `Built.\n\n<!-- factory-reply 8001-1 ${world.gh.now()} task=implement -->`);
+  world.gh.forgeMark("agent_2F7", { queue: "agent/7", repo: REPO, key: "7", handOff: handOff.id });
+
+  const routed = await routeStep(7, "agent/7");
+
+  assert.equal(routed.picked, "none #7 try 1", routed.output);
+  assert.match(
+    routed.output,
+    /Deleted the mark .*: the hand-off \d+ on .*#7 is older than its last run's end/,
+  );
   assert.deepEqual(marks(), []);
 });
 

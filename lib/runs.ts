@@ -10,17 +10,27 @@ export const RUN_MINUTES = 60;
 
 /**
  * How long the job may take, in minutes, the run's tasks and its listening after them (lib/runner.ts)
- * included: none starts past it, and its end gets the rest of the job's time (factory.yml's 100).
+ * included: none starts past it, and its end gets the rest of the job's time (JOB_TIMEOUT_MINUTES).
  */
 export const JOB_MINUTES = 90;
 
 /**
+ * The job's own timeout, in minutes: factory.yml's `timeout-minutes` on the factory job, which
+ * test/runs.test.ts holds equal to this. The runner stops at JOB_MINUTES, so a cancel near this is
+ * the timeout's, not a person's (`cancelledByPerson`).
+ */
+export const JOB_TIMEOUT_MINUTES = 100;
+
+/** How long before the job's timeout a cancel stops counting as a person's, in minutes. */
+const TIMEOUT_MARGIN_MINUTES = 5;
+
+/**
  * Whether a cancel that reached the job at `at` was a person's, for a job that started at
- * `jobStarted`, both in ms. The runner never works past JOB_MINUTES, so a cancel later than that
- * and a margin is the job's own timeout (factory.yml's timeout-minutes), which is a failed try (F5).
+ * `jobStarted`, both in ms. The runner never works past JOB_MINUTES, so a cancel within a margin of
+ * the job's own timeout (JOB_TIMEOUT_MINUTES) is the timeout's, which is a failed try (F5).
  */
 export const cancelledByPerson = (at: number, jobStarted: number): boolean =>
-  at - jobStarted < (JOB_MINUTES + 5) * 60_000;
+  at - jobStarted < (JOB_TIMEOUT_MINUTES - TIMEOUT_MARGIN_MINUTES) * 60_000;
 
 /** How many tries a run gets: a failed one starts the next itself, until the last. */
 export const MAX_TRIES = 3;

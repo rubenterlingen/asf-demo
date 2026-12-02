@@ -1,8 +1,11 @@
 // A run's sequence of tasks and its limits (lib/runs.ts), as pure decisions.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
+  cancelledByPerson,
   inputStep,
+  JOB_TIMEOUT_MINUTES,
   nextStep,
   redirectStep,
   repeatLimit,
@@ -212,4 +215,15 @@ test("a ticket's run reviews its PR when the PR's head moved since its last revi
     ),
     { limit: "the run had its one review-fix round" },
   );
+});
+
+test("the workflow's job timeout is JOB_TIMEOUT_MINUTES, and a cancel in its last minutes is no person's (F5)", () => {
+  const workflow = readFileSync(new URL("../.github/workflows/factory.yml", import.meta.url), "utf8");
+  const [, minutes] = /^ {4}timeout-minutes: (\d+)\n {4}env:/m.exec(workflow) ?? [];
+  const jobStarted = 0;
+  const minute = (n: number) => n * 60_000;
+
+  assert.equal(Number(minutes), JOB_TIMEOUT_MINUTES, "factory.yml's factory job and lib/runs.ts agree");
+  assert.equal(cancelledByPerson(minute(JOB_TIMEOUT_MINUTES - 6), jobStarted), true);
+  assert.equal(cancelledByPerson(minute(JOB_TIMEOUT_MINUTES - 5), jobStarted), false);
 });
