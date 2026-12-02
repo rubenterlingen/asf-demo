@@ -1,5 +1,5 @@
 // Uploads the run's log: to Actions on a runner, or to a directory (FACTORY_ARTIFACT_DIR) in tests.
-// Downloads an earlier run's log from Actions, for a retro.
+// Downloads an earlier run's log from Actions, for a retro, or for a plan's read_run_log.
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
@@ -34,4 +34,13 @@ export async function downloadLog(factory: FactoryRepo, run: string, dir: string
   await mkdir(dir, { recursive: true });
   for (const file of unzip(zip)) await writeFile(join(dir, basename(file.name)), file.data);
   return true;
+}
+
+/** A run attempt's log as text, each file under its name; undefined when Actions has none. Nothing is kept on disk. */
+export async function readLog(factory: FactoryRepo, run: string): Promise<string | undefined> {
+  const zip = await factory.gh.downloadArtifact(factory.repo, logArtifact(run));
+  if (!zip) return undefined;
+  return unzip(zip)
+    .map((file) => `# ${basename(file.name)}\n\n${file.data.toString("utf8")}`)
+    .join("\n\n");
 }
