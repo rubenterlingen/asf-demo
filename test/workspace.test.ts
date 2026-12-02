@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { randomBytes } from "node:crypto";
 import { asAgent, type AsAgent } from "../lib/agent-user.ts";
-import { pushBranch, type Push } from "../lib/deliver.ts";
+import { pullBranch, pushBranch, type Push } from "../lib/deliver.ts";
 
 let dir: string;
 beforeEach(() => {
@@ -115,4 +115,46 @@ test("a bundle with a malformed object is refused: the runner's git checks what 
 
   await assert.rejects(pushBranch(push));
   assert.deepEqual(pushed(), ["Initial commit"]);
+});
+
+/** A commit someone else pushes to the target repo's `agent/7`, from a clone of their own. */
+function pushedBySomeoneElse(file: string): void {
+  const other = join(dir, `other-${file}`);
+  git(dir, "clone", "-q", "-b", "agent/7", join(dir, "git", "owner", "name.git"), other);
+  writeFileSync(join(other, file), "Theirs");
+  git(other, "add", file);
+  git(other, "commit", "-qm", `Add ${file}`);
+  git(other, "push", "-q", "origin", "agent/7");
+}
+
+test("a commit pushed since the clone is pulled, and the agent's checkout starts from it", async () => {
+  const push = setUp();
+  pushedBySomeoneElse("theirs.md");
+
+  await pullBranch(push);
+
+  assert.equal(git(push.repo, "log", "-1", "--format=%s", "agent/7"), "Add theirs.md");
+  assert.equal(git(push.checkout, "log", "-1", "--format=%s"), "Add theirs.md");
+  assert.equal(git(push.checkout, "status", "--porcelain"), "");
+  assert.equal(git(push.checkout, "show", "HEAD:theirs.md"), "Theirs");
+});
+
+test("a branch that diverged from the target repo's isn't pulled: it fails", async () => {
+  const push = setUp();
+  pushedBySomeoneElse("theirs.md");
+  writeFileSync(join(push.repo, "ours.md"), "Ours");
+  git(push.repo, "add", "ours.md");
+  git(push.repo, "commit", "-qm", "Add ours.md");
+
+  await assert.rejects(pullBranch(push), /diverged/);
+  assert.equal(git(push.repo, "log", "-1", "--format=%s", "agent/7"), "Add ours.md");
+});
+
+test("a branch not yet on the target repo is skipped", async () => {
+  const push = setUp();
+  git(push.repo, "checkout", "-q", "-b", "agent/8");
+
+  await pullBranch({ ...push, branch: "agent/8" });
+
+  assert.equal(git(push.repo, "rev-parse", "agent/8"), push.head);
 });
