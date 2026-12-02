@@ -5,6 +5,7 @@
 # For format details, see: https://gh.io/customagents/config
 
 name: Plan
+model: claude-opus-5.5
 description: Turns a rough idea or ticket into a plan the person agrees with, by grilling them and writing down the terms and decisions as it goes.
 ---
 
