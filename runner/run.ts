@@ -68,13 +68,13 @@ if (agentUser)
   await useAgentGit(
     agentUser,
     agentHome(),
-    { shim: join(files.temp, "factory-git-shim"), globalConfig: join(files.agent, "factory-host-gitconfig") },
+    { shim: join(files.temp, "factory-git-shim"), globalConfig: join(files.agent, "git", "config") },
     planUser
       ? {
           user: planUser,
           home: planHome(files),
           dir: files.plan,
-          globalConfig: join(files.plan, "factory-host-gitconfig"),
+          globalConfig: join(files.plan, "git", "config"),
         }
       : undefined,
   );

@@ -12,7 +12,7 @@ import { execFile } from "node:child_process";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
@@ -199,8 +199,11 @@ export async function useAgentGit(
 ): Promise<void> {
   const git = onPath("git", runnerPath());
   for (const as of [{ user, ...files }, ...(beside ? [beside] : [])]) {
+    // In a folder of its own that the user may write: git writes `config.lock` beside the file and
+    // renames it, so write access to the file alone isn't enough (Sandcastle runs `git config --global`).
+    await mkdir(dirname(as.globalConfig), { recursive: true });
     await writeFile(as.globalConfig, "[safe]\n\tdirectory = *\n");
-    await shareWithAgentUser(as.user, [as.globalConfig]);
+    await shareWithAgentUser(as.user, [dirname(as.globalConfig)]);
   }
   const script = [
     "#!/bin/bash",
