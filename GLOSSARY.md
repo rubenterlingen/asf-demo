@@ -63,7 +63,7 @@ The target repo's own `factory:setup` script, run as the agent user, `factory-ag
 _Avoid_: install step
 
 **Runner's clone**:
-The runner's own clone of the target repo, in RUNNER_TEMP, which the agent can't reach, with no git config but its own. The agent's checkout is a copy of it; after a task the runner fetches the agent's commits there from a bundle the agent's own git writes, scans them and pushes them from there.
+The runner's own clone of the target repo, in RUNNER_TEMP, which the agent can't reach, with no git config but its own. The agent's checkout is a copy of it, its tracked files as the commit has them; after a task the runner fetches the agent's commits there from a bundle the agent's own git writes, scans them and pushes them from there.
 _Avoid_: sandbox (that is the stronger isolation the factory doesn't use)
 
 **Subject**:
@@ -93,7 +93,7 @@ _Avoid_: spec, refinement
 The task that hears every human input on a ticket or a PR, answers, plans and decides what runs; it may write, never next to a working task. On a ticket it grills and writes the plan; on a PR whose branch isn't the factory's, it only answers.
 
 **Review**:
-The task that checks a PR against its repo's standards and its ticket's plan, and leaves its findings for a human to act on. A finding whose fix is checked and a few lines in one place carries it as a one-click GitHub suggestion; applying one is a human commit, so review runs again. A human's review of a PR is human input.
+The task that checks a PR, as committed, against its repo's standards and its ticket's plan, and leaves its findings for a human to act on. A finding whose fix is checked and a few lines in one place carries it as a one-click GitHub suggestion; applying one is a human commit, so review runs again. A human's review of a PR is human input.
 _Avoid_: code check, audit
 
 **Human gate**:
