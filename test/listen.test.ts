@@ -30,6 +30,16 @@ afterEach(async () => {
   await world.dispose();
 });
 
+/** Whether process `pid` is alive. */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Waits for `condition`, checking every 50 ms, for at most 20 s. */
 async function until(condition: () => boolean, what: string): Promise<void> {
   const end = Date.now() + 20_000;
@@ -583,7 +593,11 @@ test("input queued as implement ends reaches plan, before the review that follow
   await until(() => existsSync(besideStarted), "the plan beside to start");
   const later = world.gh.comment(7, "ruben", "Make it blue instead.");
   await until(() => world.gh.reactions.some((r) => r.id === later.id), "the second entry heard");
+  // The plan beside answers only once implement's agent is gone: one that ended before, while
+  // implement still worked, would hand the second entry to a next plan beside, which answers it.
   writeFileSync(release, "");
+  const implementer = Number(readFileSync(paused, "utf8"));
+  await until(() => !alive(implementer), "implement's agent to end");
   writeFileSync(besideGo, "");
   const run = await running;
   const state = job.state as { done: { task: string }[] };
