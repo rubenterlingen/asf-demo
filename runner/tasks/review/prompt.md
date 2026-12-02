@@ -25,7 +25,7 @@ The tickets the PR names, as their ticket trackers had them when this run began,
 
    This step is done when you know the plan and every instruction on the PR, and which of them wins where they differ.
 3. Review with the `code-review` skill, its two axes only:
-   - the fixed point is `origin/<base branch>`;
+   - the fixed point is `origin/<base branch>`, and the PR's diff is `git diff origin/<base branch>...HEAD`, the PR as committed: never diff the working tree, as `git diff origin/<base branch>` does, with paths or without;
    - the spec is the one from step 2;
    - the standards are the repo's own documents and the skill's smell baseline, and for agent files in the diff also the `writing-for-agents` skill.
 

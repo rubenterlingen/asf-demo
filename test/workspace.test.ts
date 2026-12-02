@@ -3,12 +3,13 @@
 // every object it fetches from one.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { randomBytes } from "node:crypto";
 import { asAgent, type AsAgent } from "../lib/agent-user.ts";
+import { prepare } from "../lib/workspace.ts";
 import { pullBranch, pushBranch, type Push } from "../lib/deliver.ts";
 
 let dir: string;
@@ -167,4 +168,38 @@ test("a branch not yet on the target repo is skipped", async () => {
   await pullBranch({ ...push, branch: "agent/8" });
 
   assert.equal(git(push.repo, "rev-parse", "agent/8"), push.head);
+});
+
+test("prepare leaves a committed relative symlink as committed in the agent's checkout", async () => {
+  const seed = join(dir, "seed");
+  git(dir, "init", "-q", "-b", "main", seed);
+  mkdirSync(join(seed, ".agents/skills"), { recursive: true });
+  writeFileSync(join(seed, ".agents/skills/a.md"), "A");
+  mkdirSync(join(seed, ".claude"));
+  symlinkSync("../.agents/skills", join(seed, ".claude/skills"));
+  git(seed, "add", "-A");
+  git(seed, "commit", "-qm", "Initial commit");
+  const origin = join(dir, "git", "owner", "name.git");
+  mkdirSync(join(dir, "git", "owner"), { recursive: true });
+  git(dir, "clone", "-q", "--bare", seed, origin);
+
+  const checkout = join(dir, "checkout");
+  await prepare({
+    task: "implement",
+    subject: { repo: { owner: "owner", name: "name" }, key: "7" },
+    kind: "ticket",
+    headRef: undefined,
+    serverUrl: `file://${join(dir, "git")}`,
+    token: "token",
+    agentToken: "agent-token",
+    app: { login: "bot", id: 1 },
+    repo: join(dir, "work", "repo"),
+    checkout,
+    home: join(dir, "home"),
+    factoryRoot: process.cwd(),
+    factoryView: process.cwd(),
+  });
+
+  assert.equal(readlinkSync(join(checkout, ".claude/skills")), "../.agents/skills");
+  assert.equal(git(checkout, "status", "--porcelain"), "");
 });
