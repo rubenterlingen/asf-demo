@@ -98,7 +98,8 @@ jobs:
           # Its global git config, which Sandcastle's git (run as the agent) writes to, as lib/agent-user.ts sets it up.
           mkdir "$FACTORY_AGENT_DIR/git" && printf '[safe]\n\tdirectory = *\n' > "$FACTORY_AGENT_DIR/git/config"
           share "$FACTORY_AGENT_USER" "$FACTORY_AGENT_DIR/git"
-          can env GIT_CONFIG_GLOBAL="$FACTORY_AGENT_DIR/git/config" git config --global --add safe.directory "$FACTORY_AGENT_DIR/target"
+          # From inside its checkout, as Sandcastle runs it: the runner's workspace isn't the agent's to read.
+          can sh -c "cd '$FACTORY_AGENT_DIR/target' && GIT_CONFIG_GLOBAL='$FACTORY_AGENT_DIR/git/config' git config --global --add safe.directory '$FACTORY_AGENT_DIR/target'"
           # Not the plan beside's folder, nor its MCP config.
           cannot ls "$FACTORY_PLAN_DIR"
           cannot ls "$FACTORY_PLAN_DIR/plan-beside-probe"
