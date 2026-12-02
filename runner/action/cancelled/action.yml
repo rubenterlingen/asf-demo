@@ -1,0 +1,11 @@
+name: Factory cancel record
+description: >
+  Records a cancelled job for the end (runner/bin/end.ts), as a post step that runs only then and
+  before the end's: a cancel before the run step started, as during the install, is on record too,
+  with its time, which tells a person's cancel from the job's timeout (lib/runs.ts cancelledByPerson).
+
+runs:
+  using: node24
+  main: main.js
+  post: post.js
+  post-if: cancelled()

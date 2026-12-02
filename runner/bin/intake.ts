@@ -26,9 +26,14 @@ try {
           marks: refMarks(gh, run.subject.repo, runName(run)),
           queue: required("FACTORY_QUEUE"),
         });
-  console.log(taken.line);
   const file = process.env.GITHUB_OUTPUT;
   if (file) appendFileSync(file, `run=${String(taken.run)}\n`);
+  if ("failed" in taken && taken.failed !== undefined) {
+    // The run job still follows (factory.yml), with the trigger as its input.
+    console.error(`::error::${taken.line}`);
+    console.error(taken.failed);
+    process.exitCode = 1;
+  } else console.log(taken.line);
 } finally {
   await gh.revokeToken();
 }

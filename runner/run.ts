@@ -30,17 +30,17 @@ import {
 
 const run = readRun();
 const files = stepFiles();
-// The end tells a run whose tasks ran from one stopped before them (lib/base.ts endRun).
+// The end tells a run whose tasks ran from one stopped before them (lib/run-end.ts endRun).
 writeFileSync(files.ranTasks, "");
 
 // A cancelled job sends SIGINT, then SIGTERM: the task at work stops, and the run records why it
-// ended before the grace period runs out. The cancel is on record at once, for the end, even when
-// the run can't write its end in time (M3).
+// ended before the grace period runs out. The cancel is on record at once, with its time, for the
+// end, even when the run can't write its end in time (M3); the time tells the job's timeout (F5).
 const GRACE_MS = 5000;
 const controller = new AbortController();
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
-    writeFileSync(files.cancelled, signal);
+    writeFileSync(files.cancelled, `${signal} ${String(Date.now())}`);
     controller.abort(new Error(`Received ${signal}`));
     setTimeout(() => process.exit(1), GRACE_MS).unref();
   });

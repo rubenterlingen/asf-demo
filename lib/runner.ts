@@ -12,17 +12,9 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { shareWithAgentUser, runAsAgent } from "./agent-user.ts";
-import {
-  beginTask,
-  endTask,
-  fallbackReply,
-  prInput,
-  READ_MARGIN_MS,
-  showWorking,
-  taskTag,
-  triedRun,
-} from "./base.ts";
+import { beginTask, endTask, fallbackReply, READ_MARGIN_MS, showWorking, taskTag, triedRun } from "./base.ts";
 import { hearBeside } from "./beside.ts";
+import { prInput } from "./run-end.ts";
 import { deleteWip, deliver, type Push } from "./deliver.ts";
 import { issueRef } from "./github.ts";
 import { Listener } from "./listen.ts";

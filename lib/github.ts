@@ -970,15 +970,24 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
     },
 
     /**
-     * The runs of `repo`'s workflows that aren't completed, newest first, up to 100: their ID and
-     * their title, which names their queue (factory-events.yml's run-name).
+     * The runs of `repo`'s workflows that aren't completed, newest first, from every page of its
+     * runs: their ID and their title, which names their queue (factory-events.yml's run-name).
      */
     async activeRuns(repo: string): Promise<{ id: number; title: string }[]> {
-      type Rest = { workflow_runs: { id: number; display_title: string; status: string }[] };
-      const { workflow_runs } = await call<Rest>("GET", `/repos/${repo}/actions/runs?per_page=100`);
-      return workflow_runs
-        .filter((r) => r.status !== "completed")
-        .map((r) => ({ id: r.id, title: r.display_title }));
+      type Rest = {
+        total_count: number;
+        workflow_runs: { id: number; display_title: string; status: string }[];
+      };
+      const runs: Rest["workflow_runs"] = [];
+      for (let page = 1; ; page++) {
+        const { total_count, workflow_runs } = await call<Rest>(
+          "GET",
+          `/repos/${repo}/actions/runs?per_page=100&page=${String(page)}`,
+        );
+        runs.push(...workflow_runs);
+        if (workflow_runs.length < 100 || runs.length >= total_count) break;
+      }
+      return runs.filter((r) => r.status !== "completed").map((r) => ({ id: r.id, title: r.display_title }));
     },
 
     /** A PR's reviews, oldest first, up to 100; a review's time is when it was submitted. */

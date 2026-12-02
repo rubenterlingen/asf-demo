@@ -8,6 +8,7 @@ import { staysInRun, type Step } from "./runs.ts";
 import type { BaseContext, Run, RunState, Start } from "./state.ts";
 import { describeSubject, type SubjectRef } from "./subject.ts";
 import { queueOf, type TaskName } from "./tasks.ts";
+import { handOffBody } from "./reply.ts";
 import { handOffs } from "./tools/journal.ts";
 
 /** The host the factory's runs run on, as the core reaches it: how to start one. */
@@ -33,8 +34,7 @@ const anew = (mark: PendingMark, queue = mark.queue): NewMark => ({
   subject: mark.subject,
   try: mark.try,
   ...(mark.trigger ? { trigger: mark.trigger } : {}),
-  ...(mark.task ? { task: mark.task } : {}),
-  ...(mark.note ? { note: mark.note } : {}),
+  ...(mark.handOff === undefined ? {} : { handOff: mark.handOff }),
 });
 
 /**
@@ -76,8 +76,9 @@ export async function handMarksOn(
 }
 
 /**
- * Hands on `state.starts`: each gets a pending mark in its subject's queue, with a hand-off's task
- * and instruction (M4), unless a plain mark is there already, and comes off; then each of those
+ * Hands on `state.starts`: each gets a pending mark in its subject's queue, unless a plain mark is
+ * there already, and comes off; a hand-off's points at the App's comment there that holds its task
+ * and instruction (M4, F2); then each of those
  * queues, and the queues in `also`, gets a run, as try 1, one per queue: GitHub keeps one run
  * waiting per queue, and that run routes for every subject and mark in it. Whenever a hand-off
  * comes, its queue gets a run (L1). One whose mark failed stays for the end to try again; a run
@@ -101,15 +102,15 @@ export async function startRuns(
       if (marks) {
         const there = listed.get(queue) ?? (await marks.list(queue));
         listed.set(queue, there);
-        if (start.task || !marksOn(there, subject).length) {
-          const mark = await marks.write({
-            queue,
-            subject,
-            try: 1,
-            ...(start.task ? { task: start.task } : {}),
-            ...(start.note ? { note: start.note } : {}),
-          });
-          there.push(mark);
+        if (start.task) {
+          // The hand-off's task and instruction go in the App's own comment there, which its mark
+          // points at (F2): once, should the mark fail and the end try again.
+          start.handOff ??= await ctx.trackers
+            .of(subject)
+            .comment(subject, handOffBody(start.task, start.note));
+          there.push(await marks.write({ queue, subject, try: 1, handOff: start.handOff }));
+        } else if (!marksOn(there, subject).length) {
+          there.push(await marks.write({ queue, subject, try: 1 }));
         }
       }
       if (!queues.has(queue)) queues.set(queue, { subject, try: 1 });
@@ -146,6 +147,19 @@ export async function marksDone(ctx: BaseContext, run: Run, state: RunState): Pr
   const [left] = await marks.list(state.queue);
   if (left) queues.set(state.queue, { subject: left.subject, try: 1 });
   return queues;
+}
+
+/**
+ * A director stopped the run's work, by a stop or a cancel (F3): the marks in its queue on the
+ * subjects it worked on go too, those that came while it worked included, so no run, nor the
+ * sweep, starts that work again. The queue's other subjects' marks stay.
+ */
+export async function marksStopped(ctx: BaseContext, run: Run, state: RunState): Promise<void> {
+  const marks = marksOf(ctx, run.subject);
+  if (!marks || state.queue === undefined) return;
+  const stopped = new Set([run.subject.key, ...state.checklist.steps.map((s) => s.key)]);
+  for (const mark of await marks.list(state.queue))
+    if (stopped.has(mark.subject.key)) await marks.remove(mark);
 }
 
 /** The queue `subject`'s runs wait in, as its tracker shows the subject. */

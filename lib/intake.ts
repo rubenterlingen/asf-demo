@@ -21,8 +21,12 @@ export type IntakeContext = {
 /** The labels only the factory sets: a person's adding one asks for nothing. */
 const FACTORY_LABELS = [WORKING, NEEDS_HUMAN];
 
-/** What intake did: its line, and the mark it wrote, if any; `run` says whether the run follows. */
-export type Taken = { line: string; run: boolean; mark?: PendingMark };
+/**
+ * What intake did: its line, and the mark it wrote, if any; `run` says whether the run follows.
+ * `failed` is a mark it couldn't write: the run follows on the trigger itself then, and intake
+ * fails, so the job shows it (F4).
+ */
+export type Taken = { line: string; run: boolean; mark?: PendingMark; failed?: unknown };
 
 export async function intake(trigger: Trigger | undefined, ctx: IntakeContext): Promise<Taken> {
   if (!trigger || trigger.event === "resume")
@@ -36,7 +40,16 @@ export async function intake(trigger: Trigger | undefined, ctx: IntakeContext): 
     try: 1,
     ...(triggerJson(trigger) ? { trigger: triggerJson(trigger) } : {}),
   };
-  const written = await ctx.marks.write(mark);
+  let written: PendingMark;
+  try {
+    written = await ctx.marks.write(mark);
+  } catch (error) {
+    return {
+      line: `Writing the pending mark failed for ${trigger.event} ${trigger.action ?? ""} on ${where}: the run follows on the trigger itself, which is lost if GitHub replaces it while it waits.`,
+      run: true,
+      failed: error,
+    };
+  }
   return {
     line: `Marked ${trigger.event} ${trigger.action ?? ""} on ${where} as pending in ${ctx.queue}.`,
     run: true,

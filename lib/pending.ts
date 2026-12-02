@@ -7,22 +7,30 @@
 // as git refs on the git host.
 import type { GitHub } from "./github.ts";
 import { parseRepo, repoPath, type SubjectRef, type TargetRepo } from "./subject.ts";
-import { isTask, type TaskName } from "./tasks.ts";
 
-/** One trigger's ask of a queue. */
+/**
+ * One trigger's ask of a queue. A mark is a pointer, not authority (F2): anyone who may push can
+ * write a ref, so the router checks what it points at on the tracker before it acts on it
+ * (lib/rejection.ts verifyMark), and a mark it can't verify is deleted.
+ */
 export type PendingMark = {
   /** Unique in its queue: who wrote it, and when. */
   id: string;
   /** The queue it asks (lib/tasks.ts queueOf). */
   queue: string;
   subject: SubjectRef;
-  /** The trigger as JSON (lib/trigger.ts triggerJson); none for the factory's own, a resume. */
+  /**
+   * The trigger as JSON (lib/trigger.ts triggerJson), whose source entry the router reads back;
+   * none for the factory's own, which asks for the subject's state and nothing more.
+   */
   trigger?: string;
   /** Which try of the subject's run it asks for: a retry's, or 1. Tries count per subject. */
   try: number;
-  /** The task a hand-off asked for on the subject, and its instruction. */
-  task?: TaskName;
-  note?: string;
+  /**
+   * A hand-off's: the ID of the App's comment on the subject that holds its task and instruction
+   * (lib/reply.ts handOffBody), which only the App can write.
+   */
+  handOff?: number;
   /** When it was written, as an ISO time: the sweep starts a run for marks left too long. */
   createdAt: string;
 };
@@ -77,8 +85,7 @@ export function refMarks(gh: GitHub, repo: TargetRepo, writer: string): PendingM
         key: mark.subject.key,
         try: mark.try,
         ...(mark.trigger ? { trigger: mark.trigger } : {}),
-        ...(mark.task ? { task: mark.task } : {}),
-        ...(mark.note ? { note: mark.note } : {}),
+        ...(mark.handOff === undefined ? {} : { handOff: mark.handOff }),
         createdAt,
       };
       const sha = await gh.createBlob(repo, JSON.stringify(stored));
@@ -98,8 +105,7 @@ export function refMarks(gh: GitHub, repo: TargetRepo, writer: string): PendingM
             subject: { repo: parseRepo(stored.repo), key: stored.key },
             try: stored.try,
             ...(stored.trigger ? { trigger: stored.trigger } : {}),
-            ...(stored.task && isTask(stored.task) ? { task: stored.task } : {}),
-            ...(stored.note ? { note: stored.note } : {}),
+            ...(typeof stored.handOff === "number" ? { handOff: stored.handOff } : {}),
             createdAt: stored.createdAt,
           });
         } catch (error) {

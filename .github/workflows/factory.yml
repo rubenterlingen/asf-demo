@@ -131,7 +131,8 @@ jobs:
   # (lib/router.ts), and deletes a mark only once its work is done or handed on as a new mark.
   run:
     needs: intake
-    if: needs.intake.outputs.run == 'true'
+    # Also when intake failed to write the mark, as it says: the run gets the trigger as its input.
+    if: ${{ !cancelled() && needs.intake.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     concurrency:
       group: factory-${{ inputs.repo || github.repository }}-${{ inputs.queue }}

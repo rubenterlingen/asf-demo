@@ -6,11 +6,13 @@
 // queue, the newest, and cancels the one it replaces: that run routes for the whole queue it
 // waited in, from its subjects' state and every pending mark there (lib/pending.ts), whether its
 // trigger is accepted, rejected or requeued, so what the cancelled run was for is done.
-import { isInputTrigger, parseTrigger, resume, type Trigger } from "./trigger.ts";
+import { isInputTrigger, type Trigger } from "./trigger.ts";
+import { admit, withAsked, withMarks, type Asks } from "./admit.ts";
 import type { PendingMark } from "./pending.ts";
 import type { GitHub } from "./github.ts";
 import { changesSince } from "./input.ts";
 import { NEEDS_HUMAN, RETRO_TICKET } from "./labels.ts";
+import { isFactorySubject, isPush, rejection } from "./rejection.ts";
 import {
   handledBefore,
   hasDone,
@@ -20,7 +22,7 @@ import {
   type WorkingComment,
 } from "./reply.ts";
 import type { Step } from "./runs.ts";
-import { describeSubject, isWipBranch, repoPath, ticketOfBranch, type SubjectRef } from "./subject.ts";
+import { describeSubject, ticketOfBranch, type SubjectRef } from "./subject.ts";
 import {
   afterCloseOf,
   isFactoryPr,
@@ -31,7 +33,7 @@ import {
   TASKS,
   type TaskName,
 } from "./tasks.ts";
-import type { SubjectView, TicketTracker } from "./tracker.ts";
+import type { SubjectView } from "./tracker.ts";
 import type { Trackers } from "./trackers.ts";
 
 export type RouterContext = {
@@ -80,17 +82,6 @@ export type Routed = {
   moves?: { mark: PendingMark; queue: string }[];
 };
 
-/** What the queue's marks ask, per subject, once their triggers are checked. */
-type Asks = {
-  /** Per subject key: whether a mark there is the factory's own, and a hand-off's task. */
-  bySubject: Map<string, { own: boolean; human: boolean; handOff?: Step }>;
-  /** The subjects of the marks, as read, which are queue members whatever their state, as a closed PR. */
-  members: { subject: SubjectRef; view: SubjectView }[];
-  accepted: PendingMark[];
-  spent: PendingMark[];
-  moves: { mark: PendingMark; queue: string }[];
-};
-
 const ended = (line: string): Routed => ({ line });
 
 /** The input on a subject no reply has handled yet. */
@@ -110,96 +101,6 @@ export async function route(trigger: Trigger, router: RouterContext): Promise<Ro
   const asks = await admit(router);
   const routed = await routeTrigger(trigger, router, asks);
   return asks ? withMarks(routed, asks) : routed;
-}
-
-/**
- * Checks each pending mark's trigger as the run's own is checked: a rejected one is spent, one
- * whose subject waits in another queue moves there, and human input or a human's push lifts
- * needs-human, as the trigger did when it came. The rest ask the run for their subject's work.
- */
-async function admit(router: RouterContext): Promise<Asks | undefined> {
-  if (!router.pending || !router.queue) return undefined;
-  const asks: Asks = { bySubject: new Map(), members: [], accepted: [], spent: [], moves: [] };
-  for (const mark of router.pending) {
-    const tracker = router.trackers.of(mark.subject);
-    let member = asks.members.find((m) => m.subject.key === mark.subject.key);
-    if (!member) {
-      try {
-        member = { subject: mark.subject, view: await tracker.read(mark.subject) };
-      } catch (error) {
-        // A subject that's gone asks for nothing; any other failure keeps the mark for a later run.
-        if (!/doesn't exist|not found|\b404\b/i.test(String(error))) throw error;
-        console.log(`Spent: the mark on ${describeSubject(mark.subject)}, which is gone.`);
-        asks.spent.push(mark);
-        continue;
-      }
-      asks.members.push(member);
-    }
-    const { view } = member;
-    const trigger = mark.trigger ? parseTrigger(mark.trigger) : resume(mark.subject, router.appLogin);
-    const own = trigger.event === "resume";
-    const rejected = own ? undefined : await rejection(trigger, view, tracker, router.appLogin);
-    if (rejected) {
-      console.log(`Spent: the mark on ${describeSubject(mark.subject)}. ${rejected}`);
-      asks.spent.push(mark);
-      continue;
-    }
-    const fromApp = trigger.actor === router.appLogin;
-    if (
-      !own &&
-      (isInputTrigger(trigger) || (isPush(trigger) && !fromApp)) &&
-      view.labels.includes(NEEDS_HUMAN)
-    ) {
-      await tracker.removeLabel(mark.subject, NEEDS_HUMAN);
-      view.labels = view.labels.filter((l) => l !== NEEDS_HUMAN);
-    }
-    const queue = queueOf(mark.subject, view, router.appLogin);
-    if (queue !== router.queue) {
-      asks.moves.push({ mark, queue });
-      continue;
-    }
-    asks.accepted.push(mark);
-    const ask = asks.bySubject.get(mark.subject.key) ?? { own: false, human: false };
-    if (own) ask.own = true;
-    else ask.human = true;
-    if (mark.task)
-      ask.handOff = { task: mark.task, subject: mark.subject, ...(mark.note ? { note: mark.note } : {}) };
-    asks.bySubject.set(mark.subject.key, ask);
-  }
-  return asks;
-}
-
-/**
- * What becomes of the admitted marks once the run's work is picked: the run's subject's are the
- * run's (`consumes`), those of the subjects whose work waits stay, and the rest ask for nothing.
- * A hand-off's mark whose task the run doesn't start stays for the run after it.
- */
-function withMarks(routed: Routed, asks: Asks): Routed {
-  const pending = new Set((routed.pending ?? []).map((s) => s.key));
-  const picked = routed.step ? routed.subject?.key : undefined;
-  const consumes: PendingMark[] = [];
-  const spent = [...asks.spent];
-  for (const mark of asks.accepted) {
-    const handOffWaits =
-      mark.task !== undefined &&
-      (routed.step?.task !== mark.task || routed.step.subject.key !== mark.subject.key);
-    if (mark.subject.key === picked && !handOffWaits) consumes.push(mark);
-    else if (pending.has(mark.subject.key) || (mark.subject.key === picked && handOffWaits)) continue;
-    else spent.push(mark);
-  }
-  // A hand-off that waits behind the run's own work keeps its subject in the queue's next run.
-  const waiting = asks.accepted.filter(
-    (m) => m.subject.key === picked && !consumes.includes(m) && !pending.has(m.subject.key),
-  );
-  const tries = consumes.map((m) => m.try);
-  return {
-    ...routed,
-    ...(waiting.length && routed.subject ? { pending: [...(routed.pending ?? []), routed.subject] } : {}),
-    ...(tries.length ? { try: Math.max(...tries) } : {}),
-    ...(consumes.length ? { consumes } : {}),
-    ...(spent.length ? { spent } : {}),
-    ...(asks.moves.length ? { moves: asks.moves } : {}),
-  };
 }
 
 /** Routes `trigger` with the queue's admitted marks, `asks`. */
@@ -308,13 +209,7 @@ async function pickWork(
         (!isFactorySubject(member.view, router.appLogin) && !ask?.handOff))
     )
       continue;
-    const found = await fromState(
-      member.subject,
-      member.view,
-      router,
-      (own && theTrigger) || (ask?.own ?? false),
-      ask?.handOff,
-    );
+    const found = await fromState(member.subject, member.view, router, own && theTrigger, ask?.handOff);
     if (found.step && picked) pending.push(member.subject);
     else if (found.step) picked = { ...found, subject: member.subject };
     else if (theTrigger) triggers = found;
@@ -359,19 +254,6 @@ async function queueMembers(
     members.push({ subject: ref, view: await read(ref) });
   }
   return members;
-}
-
-/** The queue's members, and after them the marks' subjects the reads left out, as a closed PR. */
-function withAsked(
-  members: { subject: SubjectRef; view: SubjectView }[],
-  asks?: Asks,
-): { subject: SubjectRef; view: SubjectView }[] {
-  const asked = (asks?.members ?? []).filter(
-    (m) => asks?.bySubject.has(m.subject.key) && !members.some((n) => n.subject.key === m.subject.key),
-  );
-  // A mark's read is the newer: it took needs-human off.
-  const fresh = members.map((m) => asks?.members.find((n) => n.subject.key === m.subject.key) ?? m);
-  return [...fresh, ...asked];
 }
 
 /**
@@ -466,76 +348,3 @@ const start = (step: Step, why = ""): Routed => ({
   line: `Starting ${step.task} on ${describeSubject(step.subject)}${why}.`,
   step,
 });
-
-const isPush = (trigger: Trigger): boolean =>
-  trigger.event === "pull_request" && trigger.action === "synchronize";
-
-/** Why the factory ignores the trigger, or undefined when it looks at the subject. */
-async function rejection(
-  trigger: Trigger,
-  view: SubjectView,
-  tracker: TicketTracker,
-  appLogin: string,
-): Promise<string | undefined> {
-  const where = describeSubject(trigger.subject);
-  if (view.fromFork) return `Ignored: ${where} is a PR from a fork.`;
-  // A stopped task's work, set aside: it is its ticket's run's to pick up, never a PR's own work.
-  if (view.kind === "pr" && isWipBranch(view.headRef)) return `Ignored: ${where} is from a -wip branch.`;
-  const fromApp = trigger.actor === appLogin;
-  // Any closed PR, factory PR or not, whoever closed it; a label on it is a director's.
-  if (!view.open) {
-    if (view.kind === "pr" && trigger.action === "labeled" && !fromApp) {
-      if (!(await tracker.mayDirect(trigger.subject, trigger.actor)))
-        return `Ignored: ${trigger.actor} doesn't direct the factory on ${repoPath(trigger.subject.repo)}.`;
-    }
-    return undefined;
-  }
-  const input = isInputTrigger(trigger);
-  // A person's PR without `agent` gets nothing, unless its input mentions the factory.
-  if (
-    !isFactorySubject(view, appLogin) &&
-    !(input && !fromApp && view.kind === "pr" && mentions(view, appLogin))
-  ) {
-    return `Ignored: ${where} isn't a factory ticket or PR.`;
-  }
-  if (input && fromApp) return `Ignored: the App's own ${trigger.event} on ${where}.`;
-  if (!fromApp && !(await tracker.mayDirect(trigger.subject, trigger.actor))) {
-    return `Ignored: ${trigger.actor} doesn't direct the factory on ${repoPath(trigger.subject.repo)}.`;
-  }
-  // A human's edit to the App's own comment isn't input: the App's words stay the App's.
-  if (input && trigger.action === "edited" && trigger.commentId !== null) {
-    const inputs =
-      trigger.event === "pull_request_review_comment" ? view.snapshot.reviewComments : view.snapshot.comments;
-    if (!inputs.some((i) => i.id === String(trigger.commentId))) {
-      return `Ignored: comment ${String(trigger.commentId)} on ${where} isn't human input.`;
-    }
-  }
-  if (fromApp && !input && view.labels.includes(NEEDS_HUMAN)) {
-    return `Ignored: ${where} waits for a human (${NEEDS_HUMAN}).`;
-  }
-  return undefined;
-}
-
-/** A ticket with an `agent` or `agent:` label; a PR with `agent`, or the factory's own (lib/tasks.ts isFactoryPr). */
-const isFactorySubject = (view: SubjectView, appLogin: string): boolean =>
-  view.kind === "ticket"
-    ? view.labels.some((label) => label === "agent" || label.startsWith("agent:"))
-    : view.labels.includes("agent") || isFactoryPr(view, appLogin);
-
-/**
- * Whether human input no reply has handled yet mentions the factory, as `@<the App's slug>`: on a
- * person's PR without `agent`, that is how they ask it in.
- */
-function mentions(view: SubjectView, appLogin: string): boolean {
-  const slug = appLogin.replace(/\[bot\]$/, "");
-  const mention = new RegExp(`(^|[^\\w-])@${slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i");
-  const since = handledBefore(view) ?? -Infinity;
-  return view.conversation.some(
-    (entry) =>
-      !entry.byApp &&
-      entry.mayDirect &&
-      !entry.kind.endsWith("body") &&
-      Date.parse(entry.createdAt) >= since &&
-      mention.test(entry.body),
-  );
-}

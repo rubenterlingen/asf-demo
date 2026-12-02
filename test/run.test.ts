@@ -262,8 +262,8 @@ test("a hand-off to implement on the PR's ticket ends the PR's run, and its end 
   assert.equal(run.workflow, "factory-events.yml", "the workflow this run runs from");
   assert.deepEqual(
     world.gh.replies(7),
-    ["Planned.", "A question."],
-    "the ticket's run starts at implement, its label",
+    ["Planned.", "A hand-off asks for implement here.", "A question."],
+    "the ticket's run starts at implement, as the hand-off's comment asks",
   );
   assert.deepEqual(world.gh.subject(7).labels, ["agent"]);
 });

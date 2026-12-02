@@ -172,8 +172,9 @@ A run does one or more tasks on one ticket or PR, one after the other in one job
    implement's or a retro's PR, and a push to a PR, as plan's fix there, get a review; a ticket's
    run hands input left on its PR to plan there before it ends; input that came while plan or a
    retro worked, or a note a plan beside the task left, starts plan. A reply without a hand-off
-   ends the run. A hand-off to another subject puts that task's label there, and a pending mark
-   with the task and its instruction in that subject's queue, which gets a run as the run settles.
+   ends the run. A hand-off to another subject puts that task's label there, the App's comment
+   with the task and its instruction, and a pending mark that points at it in that subject's
+   queue, which gets a run as the run settles.
    While implement or review works, the runner reads the run's subjects (`FACTORY_POLL_STEPS`), and a
    person's new entry starts a plan beside the task, one at a time, in a throwaway copy of the
    checkout, with its own bearer, for at most 10 minutes: it replies, and directs the run with
@@ -184,12 +185,13 @@ A run does one or more tasks on one ticket or PR, one after the other in one job
    review after a pushed fix) and one restart after a plan's stop or redirect; each task keeps its agent limit (`minutes` in `lib/tasks.ts`); and no task starts
    after the run's first 60 minutes. On a limit the run stops at the next task boundary, its
    working comment notes where, and the subject gets `needs-human` until a person writes.
-4. **The end** (`runner/bin/end.ts`, `lib/base.ts`) takes the working comment and `agent:working`
+4. **The end** (`runner/bin/end.ts`, `lib/run-end.ts`) takes the working comment and `agent:working`
    off, and deletes the marks whose work the run did. A run that failed writes its next try's
    mark and starts it, up to 3 per subject, which carries on from the first task of the checklist
    that isn't done; after the third, the working comment gives way to "I couldn't finish …" and
-   `needs-human`. A person's cancel gets no retry; a run that stopped before its tasks for a reason
-   the end can't tell keeps its marks for the sweep.
+   `needs-human`. A person's cancel gets no retry. Any other stop is a failed try: one before the
+   tasks, as an install that fails, and the job's 100-minute timeout, which the end tells from a
+   person's cancel by when the cancel came (`lib/runs.ts` `cancelledByPerson`).
 
 People see one working comment per run, with a checklist of its tasks, rewritten at each task's
 start and end; `agent:working` while the run works; and the task label of the task at work. The
@@ -209,7 +211,7 @@ Nothing pending is dropped. GitHub keeps one run waiting per queue, the newest, 
 one it replaces before it runs a step, so what a trigger asks for lives outside any run, as a
 **pending mark** (`lib/pending.ts`): a git ref per trigger, `refs/factory/pending/<queue>/<id>`
 in the target repo, pointing at a blob with the trigger, the subject, its try, and a hand-off's
-task and instruction. Intake writes it before the run job waits; the factory writes one before
+comment. Intake writes it before the run job waits; the factory writes one before
 it starts any run itself, as a retry, a hand-off or the queue's other work. The run that waits
 routes from its queue's subjects and every mark there, whatever its own trigger: a mark for a
 closed PR brings its retro, a person's reply lifts `needs-human`, and tries count per subject. A
@@ -218,6 +220,24 @@ as a new mark, and a killed job leaves them. When it ends, a queue with marks le
 **The sweep** (`lib/sweep.ts`), on the caller's schedule every 30 minutes, starts a run in each
 queue whose marks waited 15 minutes with no run active there, and takes off an `agent:working`
 left with no run in its subject's queue.
+
+A mark is a pointer, not authority: anyone who may push can write a ref. The router reads back
+what a mark claims before it acts on it: the comment, review, label or close its trigger names,
+and who made it, for the director and `needs-human` checks; the subject's state for the factory's
+own marks, which ask for nothing more; and for a hand-off, the App's own comment on the subject
+that holds its task and instruction (`lib/reply.ts` `handOffBody`), which the run that takes it
+marks taken. A mark whose claim doesn't hold is deleted, and the log says why. Each pickup by the
+sweep counts as a try of its subject, as a job killed without its end leaves its marks: after the
+third, the subject gets "I couldn't finish …" and `needs-human`, and its marks go. When intake
+can't write a mark, it fails, loud, and the run job still follows on the trigger itself.
+
+**Stopping work.** Say stop: a director's reply that a plan beside the working task, or at a task
+boundary, takes as `direct_run` stop ends the run's work, and clears the queue's marks on the
+subjects it worked on, so no run, nor the sweep, starts that work again. Cancelling the run at work
+does the same: its end clears those marks too. Cancelling a run that still waits doesn't: GitHub
+cancels waiting runs itself as it replaces them, so its mark stays and the queue's next run, or the
+sweep, does the work; to drop that, delete the mark's ref (`refs/factory/pending/…`) or take `agent`
+off.
 
 A run that stops at a limit keeps what plans beside it left for its next step in its note; the plan
 that carries on, in the warm window too, gets it. Input that comes while a run works is heard by

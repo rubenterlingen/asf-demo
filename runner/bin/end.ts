@@ -1,21 +1,23 @@
 // After the run, from the action's post step: also after a failure or cancellation. It uploads
-// the run's log, then ends the run (lib/base.ts endRun): the next try, the stop for a human, or
+// the run's log, then ends the run (lib/run-end.ts endRun): the next try, the stop for a human, or
 // the runs a hand-off starts on other subjects. It creates its own token, as the run's may have
 // expired by now.
 import { stopAgentUser } from "../../lib/agent-user.ts";
 import { logArtifact, uploadLog } from "../../lib/artifacts.ts";
-import { endRun } from "../../lib/base.ts";
+import { endRun } from "../../lib/run-end.ts";
+import { cancelledByPerson } from "../../lib/runs.ts";
 import { runName } from "../../lib/state.ts";
 import {
   actionsHost,
   agentUser as agentUserOf,
   connectFromEnv,
+  jobStarted,
   planUser,
   readRun,
   stepFiles,
 } from "../../lib/env.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 const run = readRun();
 const { stateFile, logFile, cancelled, ranTasks } = stepFiles();
@@ -34,8 +36,15 @@ try {
 try {
   const { gh, login } = await connectFromEnv(run);
   const trackers = connectTrackers(gh);
-  // What the run step recorded as it ran: whether its tasks started, and a cancel's signal.
-  const job = { cancelled: existsSync(cancelled), ranTasks: existsSync(ranTasks) };
+  // What the job recorded as it ran: whether its tasks started, and a cancel's signal and time,
+  // which a person's cancel is only before the job's timeout (F5).
+  const cancelAt = existsSync(cancelled)
+    ? Number(readFileSync(cancelled, "utf8").trim().split(" ").at(-1)) || Date.now()
+    : undefined;
+  const job = {
+    cancelled: cancelAt !== undefined && cancelledByPerson(cancelAt, jobStarted()),
+    ranTasks: existsSync(ranTasks),
+  };
   errors.push(
     ...(await endRun(
       { gh, trackers, appLogin: login, stateFile, markWriter: runName(run) },

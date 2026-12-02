@@ -134,8 +134,8 @@ export type PendingMarkBlob = {
   key: string;
   try: number;
   trigger?: string;
-  task?: string;
-  note?: string;
+  /** A hand-off's: the ID of the App's comment that holds its task and instruction. */
+  handOff?: number;
   createdAt: string;
 };
 
@@ -239,6 +239,8 @@ export class FakeGitHub {
   unlistsQueuedRuns = false;
   /** Makes every read of one run by its ID fail, as when GitHub's API errors. */
   failRunReads = false;
+  /** Makes every write of a pending mark's blob fail, as when GitHub's API errors. */
+  failMarkWrites = false;
   /** Makes the workflow_dispatches it returns true for fail, as when GitHub's API errors. */
   failStart: ((file: string, inputs: Record<string, string>) => boolean) | undefined;
   /** Runs once, after the next subject read was answered from the state before it. */
@@ -286,6 +288,17 @@ export class FakeGitHub {
         ...(JSON.parse(this.blobs.get(sha) ?? "{}") as Omit<PendingMarkBlob, "ref">),
       }))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.ref.localeCompare(b.ref));
+  }
+
+  /**
+   * Writes a pending mark (lib/pending.ts) as anyone who may push can: a ref and its blob, with
+   * whatever the blob claims.
+   */
+  forgeMark(queueKey: string, mark: Record<string, unknown>): void {
+    const content = JSON.stringify({ createdAt: new Date(this.now()).toISOString(), try: 1, ...mark });
+    const sha = createHash("sha1").update(content).digest("hex");
+    this.blobs.set(sha, content);
+    this.refs.set(`refs/factory/pending/${queueKey}/1-forged-${String(this.refs.size)}`, sha);
   }
 
   /** Makes every pending mark `ms` older, as when time passed since they were written. */
@@ -1074,6 +1087,7 @@ export class FakeGitHub {
       return { status: 200, body: comments.sort((a, b) => a.id - b.id) };
     }
     if (at("/git/blobs") && method === "POST") {
+      if (this.failMarkWrites) return { status: 502, body: { message: "Bad Gateway" } };
       const { content } = body as { content: string };
       const sha = createHash("sha1").update(content).digest("hex");
       this.blobs.set(sha, content);

@@ -84,7 +84,12 @@ export async function writeState(stateFile: string, state: RunState): Promise<vo
 }
 
 /** A run that a run starts on another subject: a hand-off's task and instruction there, or none. */
-export type Start = SubjectRef & { task?: TaskName; note?: string };
+export type Start = SubjectRef & {
+  task?: TaskName;
+  note?: string;
+  /** A hand-off's comment on the subject (lib/reply.ts handOffBody), once posted. */
+  handOff?: number;
+};
 
 /**
  * What the base works with: the router's clients, and where the run's state goes. With

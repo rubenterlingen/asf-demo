@@ -1,40 +1,31 @@
 // The base around a run: its start (the routing step, the working comment, agent:working), the
-// begin and end of each task (labels, the checklist, the fallback reply), and the run's end (the
-// retry, the stop for a human). The runner (lib/runner.ts) sequences the tasks in between, and
+// begin and end of each task (labels, the checklist, the fallback reply), and its settle; the
+// run's end, the retry and the stop for a human, is lib/run-end.ts. The runner (lib/runner.ts) sequences the tasks in between, and
 // delivers each (lib/deliver.ts); the runs a run starts on other subjects go through their queues
 // (lib/queue.ts). State passes from step to step of the job through a file on the runner
 // (lib/state.ts); across runs, everything comes from the ticket tracker and the git host.
 import { commentsOn } from "./comments.ts";
 import type { Trigger } from "./trigger.ts";
 import { NEEDS_HUMAN, WORKING } from "./labels.ts";
-import { changesSince } from "./input.ts";
 import {
   checklistLines,
-  handledBefore,
+  handOffBody,
   pauseTag,
+  readTag,
   replyTag,
   workingBody,
   workingComments,
   type ChecklistStep,
   type Mark,
 } from "./reply.ts";
-import { route, type RouterContext } from "./router.ts";
+import { route } from "./router.ts";
 import { marksOn } from "./pending.ts";
-import { handMarksOn, marksDone, marksOf, queueFor, startRuns, type Host, type Queues } from "./queue.ts";
-import { MAX_TRIES, stepName, type Step } from "./runs.ts";
-import {
-  readState,
-  runName,
-  writeState,
-  type BaseContext,
-  type Result,
-  type Run,
-  type RunEnd,
-  type RunState,
-} from "./state.ts";
+import { handMarksOn, marksOf, startRuns, type Host } from "./queue.ts";
+import { stepName, type Step } from "./runs.ts";
+import { runName, writeState, type BaseContext, type Result, type Run, type RunState } from "./state.ts";
 import { describeSubject, type SubjectRef } from "./subject.ts";
 import type { SubjectView } from "./tracker.ts";
-import { isFactoryPr, isTask, labelOf, TASK_LABELS, tryAgainOf, workingText, workOf } from "./tasks.ts";
+import { isTask, labelOf, TASK_LABELS, tryAgainOf, workingText, workOf } from "./tasks.ts";
 
 /** A checklist step's subject, in the run's repo. */
 const subjectOf = (run: Run, step: ChecklistStep): SubjectRef => ({ repo: run.subject.repo, key: step.key });
@@ -113,9 +104,10 @@ export async function beginRun(
 
   const earlier = routed.resumes?.checklist;
   const before = earlier ? earlier.steps.slice(0, earlier.done) : [];
-  // A run that takes a working comment over does its pending try, not the one it was started as;
-  // else the try its subject's marks ask for: tries count per subject (M1).
-  const tries = routed.resumes?.tries ?? routed.try;
+  // A run that takes a working comment over does its pending try, not the one it was started as,
+  // or the later try its subject's marks ask for, as the sweep's (F1): tries count per subject (M1).
+  const asked = [routed.resumes?.tries, routed.try].filter((t) => t !== undefined);
+  const tries = asked.length ? Math.max(...asked) : undefined;
   const state: RunState = {
     ...(tries !== undefined && tries !== run.try ? { tries } : {}),
     kind: view.kind,
@@ -155,6 +147,16 @@ export async function beginRun(
       .updateComment(run.subject, commentId, `${text}\n\n${pauseTag()}`)
       .catch((error: unknown) => {
         console.error("Taking the notes off the stopped run's note failed:", error);
+      });
+  }
+  // The hand-offs the run takes are taken: a mark that points at one again asks for nothing (F2).
+  for (const mark of routed.consumes ?? []) {
+    const ending = readTag(view.replies.find((r) => r.commentId === mark.handOff)?.body ?? "");
+    if (mark.handOff === undefined || ending.kind !== "handoff") continue;
+    await tracker
+      .updateComment(run.subject, mark.handOff, handOffBody(ending.task, ending.note, true))
+      .catch((error: unknown) => {
+        console.error("Marking the hand-off taken failed:", error);
       });
   }
   await tracker.addLabel(run.subject, WORKING);
@@ -284,170 +286,6 @@ export async function wakeRun(ctx: BaseContext, run: Run, state: RunState): Prom
     delete state.workingComment;
   }
   await tracker.addLabel(run.subject, WORKING);
-}
-
-/**
- * Ends the run, after a success, a limit, a failure or a cancellation; each part runs even when an
- * earlier one fails, and the errors are returned, so the caller can fail the step.
- *
- * - Done: settled (settleRun), and the other subjects a task handed off to get their runs.
- * - A limit: settled.
- * - Stopped by a person: the working comment and the labels go.
- * - A failure that isn't the last try: the working comment and the labels stay for the next try,
- *   which this end starts, and which carries on from the checklist's first step not done.
- * - The last try's failure, a cancellation, or a retry that can't be started: the working comment
- *   becomes the fallback reply, which leaves the input unanswered; after a failure, `needs-human`.
- *
- * However it ends, `state.starts` get their runs, one per queue (startRuns): the hand-offs, and the
- * queue's work the routing step found beside the run's first step, which no run would do else.
- */
-export async function endRun(
-  ctx: BaseContext,
-  started: Run,
-  host: Host,
-  job: { cancelled?: boolean; ranTasks?: boolean } = { ranTasks: true },
-): Promise<unknown[]> {
-  const errors: unknown[] = [];
-  const attempt = async <T>(work: () => Promise<T>): Promise<T | undefined> => {
-    try {
-      return await work();
-    } catch (error) {
-      errors.push(error);
-      return undefined;
-    }
-  };
-  const state = await readState(ctx.stateFile);
-  // Without state, the routing step started nothing.
-  if (!state) return errors;
-  const run = triedRun(started, state);
-  const tracker = ctx.trackers.of(run.subject);
-  // A run that stopped without its end: a cancel the job's signal recorded is a cancel (M3); one
-  // whose tasks ran and stopped is a failure. One that can't be told apart, as one stopped before
-  // its tasks ran, keeps its marks and its working comment for the sweep, rather than retry blindly.
-  if (!state.end && !job.cancelled && !job.ranTasks) {
-    console.log("The run stopped before its tasks, and why is unknown: its marks stay, for the sweep.");
-    errors.push(...(await startRuns(ctx, state, host)));
-    return errors;
-  }
-  const end: RunEnd = state.end ?? {
-    kind: "failed",
-    result: job.cancelled ? "cancelled" : "failed",
-    why: job.cancelled ? "the job was cancelled" : "the run stopped without its end",
-  };
-  const finish = async () => {
-    const queues = await attempt(() => marksDone(ctx, run, state));
-    errors.push(...(await startRuns(ctx, state, host, queues)));
-  };
-  const step = state.current ?? state.done.at(-1);
-  const comments = commentsOn(tracker, ctx.gh, run.subject);
-
-  const labelsOff = async () => {
-    await attempt(() => tracker.removeLabel(run.subject, WORKING));
-    if (step)
-      await attempt(() => ctx.trackers.of(step.subject).removeLabel(step.subject, labelOf(step.task)));
-  };
-
-  // A person stopped the run, and its reply said what it did: nothing more starts on its subject,
-  // but the queue's other work, and the hand-offs, still get their runs.
-  if (end.kind === "stopped") {
-    if (state.workingComment !== undefined) await attempt(() => comments.delete(state.workingComment ?? 0));
-    await labelsOff();
-    await finish();
-    return errors;
-  }
-
-  if (end.kind === "limit") {
-    errors.push(...(await settleRun(ctx, run, state)));
-    await finish();
-    return errors;
-  }
-
-  if (end.kind === "done") {
-    errors.push(...(await settleRun(ctx, run, state)));
-    // Input on a ticket's PR since its run's last task boundary, or on the run's own subject, that
-    // no task answered came while it worked: the run waiting behind this one may find it, but a
-    // safety net starts a run for it all the same.
-    const pr =
-      state.kind === "ticket" ? await attempt(() => unansweredPr(ctx, run, state.branch)) : undefined;
-    const own = await attempt(() => unanswered(ctx, run.subject));
-    for (const subject of [pr, own ? run.subject : undefined]) {
-      if (subject && !state.starts.some((s) => s.key === subject.key)) state.starts.push(subject);
-    }
-    await finish();
-    return errors;
-  }
-
-  // A failure: the next try carries on from the checklist, unless this was the last, or the job was cancelled by hand.
-  if (end.why) console.error(`The run failed: ${end.why}`);
-  if (end.result !== "cancelled" && run.try < MAX_TRIES) {
-    const retried = await attempt(async () => {
-      // The retry's own try is on the comment, for a run that takes it over first, and on its
-      // mark, written before the retry starts: a retry that GitHub cancels, or that fails to
-      // start, is done by the queue's next run, or the sweep's.
-      state.tries = run.try + 1;
-      await showWorking(ctx, run, state, "Something went wrong: I'm trying again…");
-      const queue = await queueFor(ctx, run.subject);
-      await marksOf(ctx, run.subject)?.write({ queue, subject: run.subject, try: run.try + 1 });
-      return queue;
-    });
-    if (retried) {
-      const queues: Queues = (await attempt(() => marksDone(ctx, run, state))) ?? (new Map() as Queues);
-      // The retry routes for its whole queue: the queue's other work is its too.
-      queues.set(retried, { subject: run.subject, try: run.try + 1 });
-      const failed = await startRuns(ctx, state, host, queues);
-      errors.push(...failed);
-      console.log(`Started try ${String(run.try + 1)} on ${describeSubject(run.subject)}.`);
-      return errors;
-    }
-  }
-  const task = step?.task ?? "this";
-  const tag = taskTag(run, task, new Date(state.startedAt - READ_MARGIN_MS).toISOString(), "failed");
-  const body = `${fallbackReply(task, end.result === "success" ? "failed" : end.result, run.try)}\n\n${tag}`;
-  if (state.workingComment !== undefined) await attempt(() => comments.delete(state.workingComment ?? 0));
-  await attempt(() =>
-    (step ? ctx.trackers.of(step.subject) : tracker).comment(step?.subject ?? run.subject, body),
-  );
-  if (end.result !== "cancelled") await attempt(() => tracker.addLabel(run.subject, NEEDS_HUMAN));
-  await labelsOff();
-  // The run's own subject waits for a human, or the person who cancelled it; the queue's other
-  // work, and the hand-offs, don't.
-  await finish();
-  return errors;
-}
-
-/**
- * The open PR from a ticket run's branch, as `unhandled` when it has human input no reply has
- * handled: input on that PR waits for the ticket's run, which reads it at each task boundary. As
- * `moved` when its head moved since the factory's last review of it, whoever pushed (Q240).
- */
-export async function prInput(
-  ctx: RouterContext,
-  run: Run,
-  branch: string,
-): Promise<{ unhandled?: SubjectRef; moved?: SubjectRef }> {
-  const { repo } = run.subject;
-  const open = (await ctx.gh.pullsFrom(repo, branch)).find((p) => p.open && isFactoryPr(p, ctx.appLogin));
-  if (!open) return {};
-  const pr = { repo, key: String(open.number) };
-  const view = await ctx.trackers.of(pr).read(pr);
-  const reviewed = view.conversation.filter((e) => e.kind === "review" && e.byApp && e.commit).at(-1)?.commit;
-  return {
-    ...(changesSince(handledBefore(view), view.snapshot).length ? { unhandled: pr } : {}),
-    ...(reviewed && reviewed !== open.headOid ? { moved: pr } : {}),
-  };
-}
-
-/** The open PR from a ticket run's branch, when it has human input no reply has handled. */
-export const unansweredPr = async (
-  ctx: RouterContext,
-  run: Run,
-  branch: string,
-): Promise<SubjectRef | undefined> => (await prInput(ctx, run, branch)).unhandled;
-
-/** Whether an open subject has human input no reply has handled. */
-async function unanswered(ctx: RouterContext, subject: SubjectRef): Promise<boolean> {
-  const view = await ctx.trackers.of(subject).read(subject);
-  return view.open && changesSince(handledBefore(view), view.snapshot).length > 0;
 }
 
 /** The run's checklist as Markdown, nothing at work: for the note of where it stopped, and a stop's reply. */

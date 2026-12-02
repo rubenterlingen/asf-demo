@@ -685,12 +685,9 @@ test("begin and the cleanup need no node_modules, so they run before the install
   const end = await job.end();
 
   assert.equal(end.code, 0, end.output);
-  // A run step that never started its tasks can't tell a failed install from a cancel (M3).
-  assert.match(
-    end.output,
-    /The run stopped before its tasks, and why is unknown: its marks stay, for the sweep/,
-  );
-  assert.deepEqual(routed(), [], "no blind retry");
+  // A failed install is a failed try: it counts, and the next try starts (F1).
+  assert.match(end.output, /The run failed: the run stopped before its tasks/);
+  assert.equal(routed().length, 1, "the next try");
   assert.deepEqual(world.gh.replies(7), []);
 });
 

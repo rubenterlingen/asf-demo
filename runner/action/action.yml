@@ -80,6 +80,11 @@ runs:
         jira_email: ${{ inputs.jira-email }}
         jira_api_token: ${{ inputs.jira-api-token }}
 
+    # Registered after the end, so its post step, which runs only on a cancelled job, runs before
+    # the end's: a cancel before the run step started is on record for the end too.
+    - name: Record a cancel
+      uses: ./runner/action/cancelled
+
     # No npm cache here: the cache below holds node_modules itself.
     - uses: actions/setup-node@v4
       with:

@@ -14,6 +14,14 @@ export const RUN_MINUTES = 60;
  */
 export const JOB_MINUTES = 90;
 
+/**
+ * Whether a cancel that reached the job at `at` was a person's, for a job that started at
+ * `jobStarted`, both in ms. The runner never works past JOB_MINUTES, so a cancel later than that
+ * and a margin is the job's own timeout (factory.yml's timeout-minutes), which is a failed try (F5).
+ */
+export const cancelledByPerson = (at: number, jobStarted: number): boolean =>
+  at - jobStarted < (JOB_MINUTES + 5) * 60_000;
+
 /** How many tries a run gets: a failed one starts the next itself, until the last. */
 export const MAX_TRIES = 3;
 

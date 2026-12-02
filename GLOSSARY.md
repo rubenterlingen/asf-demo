@@ -125,7 +125,7 @@ The first, light step of every trigger, outside the queue: it drops a trigger th
 _Avoid_: pre-filter, gate
 
 **Pending mark**:
-A trigger's ask of a queue, kept outside any run: the subject, who asked, the try it asks for, and a hand-off's task and instruction. The factory writes one for every run it starts itself, as a retry or a hand-off. A mark goes only once its work is done, or handed on as a new mark; one that asks for nothing goes at the next routing. Tries count per subject.
+A trigger's ask of a queue, kept outside any run: the subject, the trigger, the try it asks for, and for a hand-off the App's comment that holds its task and instruction. A mark is a pointer, not authority: anyone who may push can write one, so the router reads back from the tracker what it claims, and deletes one whose claim doesn't hold. The factory writes one for every run it starts itself, as a retry or a hand-off. A mark goes only once its work is done, or handed on as a new mark; one that asks for nothing goes at the next routing, and a director's stop or cancel clears the stopped work's. Tries count per subject.
 _Avoid_: pending trigger, job, ticket in the queue
 
 **Router**:
@@ -133,11 +133,11 @@ The routing step at the start of each run: it reads every subject in the queue t
 _Avoid_: dispatcher
 
 **Sweep**:
-The check every 30 minutes that picks up what no run took: a queue whose pending marks waited a quarter of an hour with no run there gets one, and an `agent:working` left with no run in its subject's queue comes off.
+The check every 30 minutes that picks up what no run took: a queue whose pending marks waited a quarter of an hour with no run there gets one, and an `agent:working` left with no run in its subject's queue comes off. Each pickup is a try of its subject: after the last, the subject gets the last failure's reply and `needs-human`, and its marks go.
 _Avoid_: janitor, cron, reaper
 
 **Retry**:
-A new try of a run that failed, which the factory starts itself and which carries on from the first task not done, up to three tries per subject. Only the last one says it couldn't finish. A run cancelled by a person gets none; one that stopped for a reason the factory can't tell leaves its pending mark for the sweep.
+A new try of a run that failed, which the factory starts itself and which carries on from the first task not done, up to three tries per subject. Only the last one says it couldn't finish. A run cancelled by a person gets none; any other stop, before its tasks too, or the job's timeout, is a failed try, and a job killed without its end is one when the sweep picks up its marks.
 _Avoid_: re-run (a re-run is started by hand on Actions)
 
 **Webhook receiver**:

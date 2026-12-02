@@ -41,6 +41,18 @@ export const pauseTag = (notes?: string): string =>
   `<!-- factory-paused${notes ? ` notes=${encodeURIComponent(notes)}` : ""} -->`;
 
 /**
+ * The App's comment that holds a hand-off to another subject (F2): its task and instruction, which
+ * the hand-off's pending mark points at by the comment's ID. Only the App writes it, so the router
+ * trusts it where it wouldn't trust a mark; the run that takes the hand-off marks it `taken`.
+ */
+export const handOffBody = (task: string, note?: string, taken = false): string =>
+  `${handOffText(task, note)}\n\n<!-- factory-handoff task=${task}${note ? ` note=${encodeURIComponent(note)}` : ""}${taken ? " taken" : ""} -->`;
+
+/** A hand-off's comment as people see it. */
+const handOffText = (task: string, note?: string): string =>
+  `A hand-off asks for ${task} here${note ? `, with this instruction:\n\n> ${note.replaceAll("\n", "\n> ")}` : "."}`;
+
+/**
  * A step of a run's checklist, as its working comment's tag keeps it: a task, on a subject by its
  * key, and how it ended when that wasn't by finishing: stopped by a person, or failed. `note` says
  * who stopped it and why; the tag doesn't keep it.
@@ -108,7 +120,7 @@ export const workingBody = (
 
 /** Only the line at the very end of a body is its tag: one quoted or pasted above it isn't. */
 const TAIL = new RegExp(
-  String.raw`\s*<!-- factory-(?:reply (\S+) (\S+)(?: (${MARKS.join("|")}))?(?: task=(\S+))?(?: tries=(\d+))?|(paused)(?: notes=(\S+))?|working (\S+)(?: task=(\S+))?(?: steps=(\S+) done=(\d+)(?: notes=(\S+))?)?(?: try=(\d+))?) -->\s*$`,
+  String.raw`\s*<!-- factory-(?:reply (\S+) (\S+)(?: (${MARKS.join("|")}))?(?: task=(\S+))?(?: tries=(\d+))?|(paused)(?: notes=(\S+))?|working (\S+)(?: task=(\S+))?(?: steps=(\S+) done=(\d+)(?: notes=(\S+))?)?(?: try=(\d+))?|handoff task=(\S+)(?: note=(\S+))?( taken)?) -->\s*$`,
 );
 
 /** What ends a body, and `text`, the rest of it. */
@@ -116,6 +128,7 @@ export type Ending = { text: string } & (
   | { kind: "reply"; tag: Tag }
   | { kind: "pause"; notes?: string }
   | { kind: "working"; run: string; task: string | null; checklist?: Checklist; tries: number }
+  | { kind: "handoff"; task: string; note?: string; taken: boolean }
   | { kind: "none" }
 );
 
@@ -132,7 +145,7 @@ function parseChecklist(steps: string, done: string, notes: string | undefined):
   };
 }
 
-/** Reads the tag that ends a body: a run's reply tag, the pause's, a working comment's, or none. */
+/** Reads the tag that ends a body: a run's reply tag, the pause's, a working comment's, a hand-off's, or none. */
 export function readTag(body: string): Ending {
   const match = TAIL.exec(body);
   if (!match) return { text: body, kind: "none" };
@@ -151,8 +164,19 @@ export function readTag(body: string): Ending {
     done,
     notes,
     workingTry,
+    handOffTask,
+    handOffNote,
+    handOffTaken,
   ] = match;
   const text = body.slice(0, body.length - all.length);
+  if (handOffTask)
+    return {
+      text,
+      kind: "handoff",
+      task: handOffTask,
+      taken: Boolean(handOffTaken),
+      ...(handOffNote ? { note: decodeURIComponent(handOffNote) } : {}),
+    };
   if (pause) return { text, kind: "pause", ...(pauseNotes ? { notes: decodeURIComponent(pauseNotes) } : {}) };
   if (working) {
     return {
