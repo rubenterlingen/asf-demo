@@ -9,7 +9,7 @@ This repo is the demo of the factory, which works on other repos' tickets. Its l
 - The core stays host-agnostic: the router, the runner (`lib/runner.ts`, `lib/runs.ts`), the tools and the trackers know nothing of Actions. What only the host does (its environment, starting a run) is in `lib/env.ts` and the entry points.
 - `web/`: the webhook receiver, for Jira alone: a Next.js app on Vercel with its own `package.json`. Its route only calls `lib/receiver.ts`, which starts a run per event, so everything it imports from `lib/` uses Node's own modules.
 - `.github/workflows/`: `factory.yml`, the reusable workflow that runs the factory on one subject; `factory-events.yml`, asf-demo's own caller, as a team repo's; `live-test.yml` and `ci.yml`. GitHub only reads workflows from here.
-- `test/`: integration tests against `test/support/fake-github.ts` and `test/support/fake-jira.ts`. They run the runner's entry points as processes, and call the router and `lib/receiver.ts` in process.
+- `test/`: integration tests against `test/support/fake-github.ts` and `test/support/fake-jira.ts`. They run the runner's entry points as processes, and call the router and `lib/receiver.ts` in process. Their fake `sudo` doesn't switch users, so what `factory-agent` or `factory-plan` can read or write shows only in the `agent-user` job of `.github/workflows/ci.yml`: a change to `lib/agent-user.ts`, or to what a run shares with the agent, extends that job's probe.
 
 ## Agent skills
 
