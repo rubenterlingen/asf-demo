@@ -166,7 +166,10 @@ export function readAgent(): { agent: AgentName; models: Models; effort: Effort 
   const set = (name: string) => (process.env[name] === "" ? undefined : process.env[name]);
   const level = set("FACTORY_EFFORT") ?? "medium";
   const effort = isEffort(level) ? level : "medium";
-  const models = { high: required("FACTORY_MODEL_HIGH"), medium: required("FACTORY_MODEL_MEDIUM") };
+  const models = {
+    high: set("FACTORY_MODEL_HIGH") ?? "claude-opus-5.5",
+    medium: set("FACTORY_MODEL_MEDIUM") ?? "claude-sonnet-5.5",
+  };
   const agent = set("FACTORY_AGENT") ?? "copilot";
   if (agent === "claude" || agent === "copilot") return { agent, models, effort };
   throw new Error(`FACTORY_AGENT must be claude or copilot, not '${agent}'.`);

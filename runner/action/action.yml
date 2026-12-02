@@ -31,10 +31,10 @@ inputs:
     required: true
   model-high:
     description: The model for plan, a plan beside a task and retro.
-    required: true
+    default: claude-opus-5.5
   model-medium:
     description: The model for implement and review.
-    required: true
+    default: claude-sonnet-5.5
   agent:
     description: "`claude` or `copilot`: the CLI the tasks run on."
     default: copilot
