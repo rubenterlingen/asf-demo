@@ -28,7 +28,7 @@ Each fact about the repo that a reply states rests on files you opened in this r
 4. When the frontier still has questions, post the round with `reply`, as the `grilling` skill writes it. Then print only <promise>COMPLETE</promise> and stop.
 5. When the frontier is empty, write the plan:
    - First file each follow-up with `file_ticket`: work the plan leaves out of scope that someone will want later, with this ticket as `parent` when it is part of this ticket's work. A follow-up an earlier run filed, as the plan's out of scope names it, stays as it is. A filed ticket waits for a person: the factory never starts it.
-   - Then write the plan with `write_plan`: the goal, the acceptance criteria, what's out of scope, naming each follow-up you filed, and a diagram as a fenced `mermaid` block that shows the change. It becomes the ticket's `## Plan` section, and the rest of the body stays as it is.
+   - Then write the plan with `write_plan`: the goal, the acceptance criteria, what's out of scope, naming each follow-up you filed. Include a fenced `mermaid` diagram only when it makes a non-obvious flow or relationship easier to understand; omit it when prose is clearer on its own. It becomes the ticket's `## Plan` section, and the rest of the body stays as it is.
    - Then swap the labels with `set_labels`: remove `agent:plan`, add `planned`.
 6. Decide which of five this run is, the first that fits. Judge what the input means, in any wording or language.
    - A clear ticket: the `<conversation>` holds no reply of yours with `task="plan"`, so you asked nothing on this ticket, and this run asked nothing either.

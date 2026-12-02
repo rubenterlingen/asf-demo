@@ -855,6 +855,11 @@ test("plan runs its own prompt on a ticket, with 3 iterations, as an interruptib
   assert.match(prompt, /Then swap the labels with `set_labels`: remove `agent:plan`, add `planned`\./);
   assert.match(
     prompt,
+    /Include a fenced `mermaid` diagram only when it makes a non-obvious flow or relationship easier to understand; omit it when prose is clearer on its own\./,
+    "diagrams clarify non-obvious changes and stay out of straightforward plans",
+  );
+  assert.match(
+    prompt,
     /- A go: with `approval`, the `url` of the go's entry in the `<conversation>`\./,
     "a go hands off with the human input that approves the plan",
   );
