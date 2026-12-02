@@ -11,3 +11,10 @@ Learned on 2026-11-20:
 - Apps can't be @-mentioned usefully (no autocomplete, no notification).
 - GraphQL `editor` on a comment is its last editor (used for the Agree box).
 - The run that sends `input-pending` is still in progress during its post step.
+
+## Daily check 2026-12-02 (17:18 UTC)
+
+- **Copilot `auto` + an effort fails at once.** `Model "auto" does not support reasoning effort configuration (requested: "medium")`. It hit every plan and retro between `dc2e140` (Ruben's `factory.yml` edit dropping `copilot-model`) and #159's merge, 15:41–15:55: #159, #160, #161 each burned 3 tries. #159 now gives Copilot explicit models; a Copilot run with no model and an effort set must never ship again.
+- **Implement still times out on wide changes.** #134 timed out at 27 min (14:56) and again on try 2 (15:22), with 45 min after #154. Now `needs-human`.
+- **Empty bundle = failure.** Run 46910558201 (#159, a review comment): `bundle create` refused an empty bundle ("Refusing to create empty bundle") when the agent's checkout already had the pushed branch, and the dispatch that followed got 422 "No ref found for: refs/pull/159/merge".
+- **Flaky test:** "beside implement, a plan answers a person's new entries on the ticket and its PR…" failed CI on main `1827d50` and on #167's PR, then passed on `dff9233` and `bd0a7c4`.
