@@ -6,7 +6,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { adfToMarkdown } from "../lib/adf.ts";
 import { connectJira } from "../lib/jira.ts";
 import { receiveJira } from "../lib/receiver.ts";
-import { readTag } from "../lib/reply.ts";
+import { pauseTag, readTag } from "../lib/reply.ts";
 import { BOT_LOGIN } from "./support/fake-github.ts";
 import { JIRA_SITE, JIRA_TOKEN, SERVICE_ID } from "./support/fake-jira.ts";
 import { REPO, World, type Job, type JobOptions, type Payload } from "./support/world.ts";
@@ -380,6 +380,7 @@ test("review reads the Jira ticket a PR names by its title's key, with its plan"
 test("a retro reads the Jira ticket its PR names, and files its target tickets in the default tracker", async () => {
   world.jira.addIssue(KEY, { summary: "Add a page", labels: ["agent", "planned"] });
   world.jira.setLabels(KEY, "ruben-id", ["agent", "planned", "needs-human"]);
+  world.jira.comment(KEY, SERVICE_ID, `I've stopped here: a limit. Reply to carry on.\n\n${pauseTag()}`);
   const pr = world.gh.addSubject(8, "pr", "agent/POR-1");
   pr.title = "POR-1 Add a page";
   world.gh.addCommit(8, "c1", "SUCCESS");

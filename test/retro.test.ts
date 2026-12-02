@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { replyTag, type Mark } from "../lib/reply.ts";
+import { pauseTag, replyTag, type Mark } from "../lib/reply.ts";
 import { BOT_LOGIN, type Subject } from "./support/fake-github.ts";
 import { REPO, World } from "./support/world.ts";
 
@@ -228,10 +228,11 @@ const SIGNALS: [string, string, () => void][] = [
   ["a retry on the PR", "a retry", () => reply(8, "plan", { tries: 2 })],
   ["a second implement run", "more than one implement run", () => reply(7, "implement")],
   [
-    "needs-human added to the ticket",
+    "needs-human added to the ticket at a limit",
     "needs-human on its ticket",
     () => {
       world.gh.addLabel(7, "needs-human", BOT_LOGIN);
+      world.gh.comment(7, BOT_LOGIN, `I've stopped here: a limit. Reply to carry on.\n\n${pauseTag()}`);
     },
   ],
   ["a third plan run", "more than two plan runs", () => reply(7, "plan")],
@@ -249,6 +250,18 @@ for (const [what, signal, fire] of SIGNALS) {
     assert.deepEqual(started(), [`retro · ${REPO}#8`]);
   });
 }
+
+test("needs-human on the ticket for a question starts no retro", async () => {
+  factoryPr();
+  world.gh.addLabel(7, "needs-human", BOT_LOGIN);
+  world.gh.comment(7, BOT_LOGIN, "Which label should it be?");
+
+  const exit = await closed(8);
+
+  assert.equal(exit.code, 0, exit.output);
+  assert.match(exit.output, /nothing went wrong/);
+  assert.deepEqual(started(), []);
+});
 
 test("agent:retro on a closed PR starts its retro right away", async () => {
   humanPr().labels.push("agent:retro");
@@ -465,6 +478,7 @@ test("a retro's run collects the PR, the tickets it closes and their runs' logs 
   ticket.body = "A contact page.\n\n## Plan\n\nA form that mails Ruben.";
   world.gh.addLabel(7, "agent:implement");
   world.gh.addLabel(7, "needs-human", BOT_LOGIN);
+  world.gh.comment(7, BOT_LOGIN, `I've stopped here: a limit. Reply to carry on.\n\n${pauseTag()}`);
   world.gh.comment(7, "ruben", "The form needs a captcha.");
   const plan = world.job({ number: 7, task: "plan", claude: { reply: "A plan." } });
   await plan.all();

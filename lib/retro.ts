@@ -224,6 +224,22 @@ function pushedAfter(review: PrReview, commits: PrCommit[]): boolean {
   return at < 0 || commits.slice(at + 1).some((commit) => !commit.merge);
 }
 
+/**
+ * Whether the ticket got `needs-human` for a stuck factory, not for a question: it also holds a
+ * failure's reply, or a limit's pause note, which the App leaves where it adds the label then.
+ */
+function stuck(ticket: ClosedTicket): boolean {
+  const added = ticket.labelHistory.some((c) => c.action === "added" && c.label === NEEDS_HUMAN);
+  return (
+    added &&
+    ticket.comments.some((entry) => {
+      if (!entry.byApp) return false;
+      const ending = readTag(entry.body);
+      return ending.kind === "pause" || (ending.kind === "reply" && ending.tag.mark === "failed");
+    })
+  );
+}
+
 /** What went wrong on the PR, as the signals that a retro is worth its run; empty when nothing did. */
 export function retroSignals(sources: SiftedSources): string[] {
   const runs = factoryRuns(sources);
@@ -238,12 +254,7 @@ export function retroSignals(sources: SiftedSources): string[] {
     [runs.some((run) => run.mark === "failed"), "a failed run"],
     [runs.some((run) => run.tries > 1), "a retry"],
     [count("implement") > 1, "more than one implement run"],
-    [
-      sources.tickets.some((t) =>
-        t.labelHistory.some((c) => c.action === "added" && c.label === NEEDS_HUMAN),
-      ),
-      `${NEEDS_HUMAN} on its ticket`,
-    ],
+    [sources.tickets.some(stuck), `${NEEDS_HUMAN} on its ticket`],
     [sources.tickets.some((t) => count("plan", t.key) > 2), "more than two plan runs"],
   ];
   return signals.filter(([fired]) => fired).map(([, name]) => name);

@@ -1,6 +1,6 @@
 You're reviewing PR #{{NUMBER}} in {{REPO}}, on its branch, and posting what you find as one GitHub review.
 
-Your review is the run's one reply and its only write: post it with `submit_review`, a `factory` tool, as the last step; the run's tag is added to it for you. Post it whenever you've done the task: it tells the humans the run is over. Its findings wait for a human, who answers them on the PR or in their threads.
+Your review is the run's one reply: post it with `submit_review`, a `factory` tool, as the last step, after the one label write step 5 allows; the run's tag is added to it for you. Post it whenever you've done the task: it tells the humans the run is over. Its findings wait for a human, who answers them on the PR or in their threads.
 
 What a plan beside the last task left for this review, or "None.":
 
@@ -33,7 +33,7 @@ The tickets the PR names, as their ticket trackers had them when this run began,
 
 4. Number the findings 1, 2, 3… across both axes, so a human can answer "fix 1 and 3". Write each one as `**<number> · Standards**` or `**<number> · Spec**`, then the finding in a sentence or two. A finding suggests a fix only when you've checked that it holds: against the repo's own code and docs, or a primary source for a platform rule, such as WAI-ARIA for accessibility. It names what you checked it against. When you couldn't check a fix, the finding says so, and names only the problem.
    - A checked fix of a few lines in one place on the PR's diff goes in the finding as a GitHub suggestion: a ```suggestion block holding the replacement for exactly the lines the comment covers. A fix that spans several places, or reaches past the diff, stays text.
-5. Post the review with `submit_review`, in one call: a comment-only review on the head commit.
+5. When the review has findings, add `needs-human` to the PR with `set_labels` first: its findings wait for a human's reply. With no findings, leave the labels as they are. Then post the review with `submit_review`, in one call: a comment-only review on the head commit.
    - `findings`: each finding anchored to a changed line, with its `path` and `line`, becomes an inline comment there; one without them goes in the summary. A finding with a suggestion also sets `start_line`, the first line it replaces (`line` is the last); a one-line suggestion needs no `start_line`.
    - `summary`: short: the number of findings per axis and the worst one in each. Without a ticket, it says the PR's body stood in for the plan, as the PR closes no ticket. With no findings, it says so.
    - When GitHub rejects an anchor, `submit_review` posts the review once more with every finding in the summary, and says so.
