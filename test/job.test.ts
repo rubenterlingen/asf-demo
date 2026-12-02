@@ -816,7 +816,9 @@ test("plan runs its own prompt on a PR, with the input it answers, each in one p
     prompt,
     /A change whose intent you can't pin down: draft one short question, as the `grilling` skill writes one/,
   );
-  assert.doesNotMatch(prompt, /On a ticket|write_plan|file_ticket/, "plan's PR prompt is for PRs");
+  assert.doesNotMatch(prompt, /On a ticket|write_plan/, "plan's PR prompt is for PRs");
+  assert.match(prompt, /note something for later[^\n]*`file_ticket`/);
+  assert.match(prompt, /`file_retro_ticket` is the retro task's alone/);
   assert.doesNotMatch(prompt, /\bgh |\.asf\/|factory-reply/, "plan talks through the factory tools alone");
   assert.match(
     prompt,
