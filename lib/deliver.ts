@@ -237,16 +237,13 @@ export async function pullBranch(pull: Pull): Promise<void> {
   await git(["fetch", "-q", url, ref]);
   const [local, remote] = [await git(["rev-parse", ref]), await git(["rev-parse", "FETCH_HEAD"])];
   if (local === remote) return;
-  const ahead = await git(["merge-base", "--is-ancestor", remote, local]).then(
-    () => true,
-    () => false,
-  );
-  if (ahead) return;
-  const forward = await git(["merge-base", "--is-ancestor", local, remote]).then(
-    () => true,
-    () => false,
-  );
-  if (!forward) {
+  const isAncestor = (a: string, b: string) =>
+    git(["merge-base", "--is-ancestor", a, b]).then(
+      () => true,
+      () => false,
+    );
+  if (await isAncestor(remote, local)) return;
+  if (!(await isAncestor(local, remote))) {
     throw new Error(
       `${pull.branch} on the target repo has diverged from the run's copy, so it can't fast-forward.`,
     );
