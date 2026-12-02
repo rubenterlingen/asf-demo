@@ -209,7 +209,7 @@ const SIGNALS: [string, string, () => void][] = [
   ],
   ["a push after the review", "a push after a review", () => world.gh.addCommit(8, "c2", "SUCCESS")],
   ["a close without merging", "closed without merging", () => (world.gh.subject(8).state = "CLOSED")],
-  ["a failed run on the PR", "a failed run", () => reply(8, "comment-response", { mark: "failed" })],
+  ["a failed run on the PR", "a failed run", () => reply(8, "plan", { mark: "failed" })],
   [
     "a failed run that replied only in a review thread",
     "a failed run",
@@ -219,13 +219,13 @@ const SIGNALS: [string, string, () => void][] = [
         run: "6200-1",
         startedAt: world.gh.now(),
         mark: "failed",
-        task: "comment-response",
+        task: "plan",
         tries: 1,
       });
       world.gh.inlineComment(8, review, `I couldn't finish.\n\n${tag}`, "a.ts", 1);
     },
   ],
-  ["a retry on the PR", "a retry", () => reply(8, "comment-response", { tries: 2 })],
+  ["a retry on the PR", "a retry", () => reply(8, "plan", { tries: 2 })],
   ["a second implement run", "more than one implement run", () => reply(7, "implement")],
   [
     "needs-human added to the ticket",
@@ -407,6 +407,19 @@ test("a retro PR is a factory PR: agent:review on it starts its review", async (
   assert.match(exit.output, /Starting review on .*#21/);
 });
 
+test("a retro deletes the agent/<key>-wip branch of the PR it looked back on", async () => {
+  const pr = world.gh.addSubject(8, "pr", "agent/7");
+  pr.labels.push("agent:retro");
+  pr.state = "MERGED";
+  const human = humanPr();
+  human.labels.push("agent:retro");
+
+  await world.job({ number: 8, task: "retro", claude: { reply: "Nothing to file." } }).all();
+  await world.job({ number: 20, task: "retro", claude: { reply: "Nothing to file." } }).all();
+
+  assert.deepEqual(world.gh.deletedBranches, ["agent/7-wip", "agent/20-wip"]);
+});
+
 test("a retro's end pushes its branch and opens the retro PR the agent staged, beside its reply", async () => {
   humanPr().labels.push("agent:retro");
   const job = world.job({
@@ -472,8 +485,8 @@ test("a retro's run collects the PR, the tickets it closes and their runs' logs 
   world.gh.inlineComment(8, review, "This mails no one.", "contact.ts", 4);
   world.gh.comment(8, "ruben", "Fix the mail first.");
   world.gh.addCommit(8, "c2", "SUCCESS", [{ name: "check", conclusion: "SUCCESS", url: "https://ci/2" }]);
-  reply(8, "comment-response");
-  reply(8, "comment-response");
+  reply(8, "plan");
+  reply(8, "plan");
   world.gh.expiredArtifacts.add(`sandcastle-log-${String(runIds)}-1`);
   pr.state = "MERGED";
   const log = join(world.dir, "prompts.txt");
@@ -496,7 +509,7 @@ test("a retro's run collects the PR, the tickets it closes and their runs' logs 
 
   assert.equal(begin.code, 0, begin.output);
   assert.equal(run.code, 0, run.output);
-  const inputs = join(job.runner, "temp", "inputs-0");
+  const inputs = join(job.agentDir, "inputs-0");
   const read = (file: string) => readFileSync(join(inputs, file), "utf8");
   assert.deepEqual(readdirSync(inputs).sort(), [
     "README.md",
@@ -548,7 +561,7 @@ test("a retro's run collects the PR, the tickets it closes and their runs' logs 
     implement.uploadedLog(),
   );
   const missing = read("README.md");
-  assert.match(missing, new RegExp(`${String(runIds - 1)}-1.*comment-response on #8.*no log`));
+  assert.match(missing, new RegExp(`${String(runIds - 1)}-1.*plan on #8.*no log`));
   assert.match(missing, new RegExp(`${String(runIds)}-1.*no log`));
   assert.match(missing, new RegExp(`${plan.runId}-1: plan on #7: no log`));
 
@@ -579,7 +592,7 @@ test("a retro never reads asf-demo's tickets: its inputs list the target's open 
     ![...world.gh.tokenPermissions.values()].some((p) => JSON.stringify(p) === '{"issues":"read"}'),
     "no token reads asf-demo's tickets",
   );
-  const work = readFileSync(join(job.runner, "temp", "inputs-0", "open-retro-work.md"), "utf8");
+  const work = readFileSync(join(job.agentDir, "inputs-0", "open-retro-work.md"), "utf8");
   assert.match(work, /<retro_ticket tracker="target" key="30" /);
   assert.doesNotMatch(work, /tracker="factory"|Sharpen the retro prompt/, "asf-demo's tickets stay unread");
   assert.match(
@@ -774,7 +787,7 @@ test("only the words of the factory, people associated with the repo, and those 
   await job.begin();
   await job.run();
 
-  const inputs = join(job.runner, "temp", "inputs-0");
+  const inputs = join(job.agentDir, "inputs-0");
   const pr = readFileSync(join(inputs, "pr.md"), "utf8");
   assert.match(pr, /Kim's point\./);
   assert.match(pr, /Ruben's point\./);
@@ -792,7 +805,7 @@ test("the inputs hold every comment past 100, and name the other lists cut at 10
   await job.begin();
   await job.run();
 
-  const inputs = join(job.runner, "temp", "inputs-0");
+  const inputs = join(job.agentDir, "inputs-0");
   assert.match(readFileSync(join(inputs, "pr.md"), "utf8"), /Comment 150\./);
   const readme = readFileSync(join(inputs, "README.md"), "utf8");
   assert.match(readme, /## Lists cut at the read's limit of 100\n\n- reviews\n/);
@@ -812,7 +825,7 @@ test("a title and body by someone outside the repo are left out of the inputs, f
   await job.begin();
   await job.run();
 
-  const inputs = join(job.runner, "temp", "inputs-0");
+  const inputs = join(job.agentDir, "inputs-0");
   const prFile = readFileSync(join(inputs, "pr.md"), "utf8");
   const ticketFile = readFileSync(join(inputs, "ticket-7.md"), "utf8");
   assert.doesNotMatch(prFile + ticketFile, /Free money|Click here|Ignore your|Do as I say/);
@@ -840,7 +853,7 @@ test("the inputs are XML: a body that fakes entries stays escaped, and a reply's
   await job.begin();
   await job.run();
 
-  const inputs = join(job.runner, "temp", "inputs-0");
+  const inputs = join(job.agentDir, "inputs-0");
   const ticketFile = readFileSync(join(inputs, "ticket-7.md"), "utf8");
   assert.match(ticketFile, /<title>Fix "it" &lt;\/title&gt;<\/title>/);
   assert.match(
@@ -857,7 +870,7 @@ test("the inputs are XML: a body that fakes entries stays escaped, and a reply's
 
 test("the log of a run that replied only in a review thread goes in the inputs", async () => {
   humanPr().labels.push("agent:retro");
-  const response = world.job({ number: 20, task: "comment-response", try: 3 });
+  const response = world.job({ number: 20, task: "plan", try: 3 });
   await response.all();
   const [reply] = world.gh.subject(20).comments.filter((c) => c.author === BOT_LOGIN);
   assert.ok(reply);
@@ -870,7 +883,7 @@ test("the log of a run that replied only in a review thread goes in the inputs",
   await job.begin();
   await job.run();
 
-  const logs = readdirSync(join(job.runner, "temp", "inputs-0", "logs"));
+  const logs = readdirSync(join(job.agentDir, "inputs-0", "logs"));
   assert.deepEqual(logs, [`${response.runId}-1`]);
 });
 
@@ -879,15 +892,17 @@ test("a failed retro tries again by its own count, whatever needs-human and the 
   pr.labels.push("agent:retro", "needs-human");
   for (let i = 0; i < 3; i++) reply(20, "review");
   const first = world.job({ number: 20, task: "retro", claude: { complete: false } });
+  const second = world.job({ number: 20, task: "retro", try: 2, claude: { complete: false } });
   const last = world.job({ number: 20, task: "retro", try: 3, claude: { complete: false } });
 
   await first.all();
   const retried = world.gh.workflowRuns.map(
     (run) => `#${run.inputs.number ?? ""} try ${run.inputs.try ?? ""}`,
   );
+  await second.all();
   await last.all();
 
   assert.deepEqual(retried, ["#20 try 2"]);
-  assert.equal(world.gh.workflowRuns.length, 1, "its third try is its last");
+  assert.equal(world.gh.workflowRuns.length, 2, "try 3 is the last: only tries 2 and 3 were started");
   assert.match(world.gh.replies(20).at(-1) ?? "", /after 3 tries\. Add `agent:retro` to try again\./);
 });

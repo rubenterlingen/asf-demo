@@ -25,9 +25,10 @@ This run talks to the ticket trackers and the PR through the `factory` tools alo
    This step is done when every proposal for this repo is filed.
 
 4. With tickets from step 3 that you can make yourself and that no open retro PR takes, make them for one retro PR.
+   - Call `prepare_checkout` first, which sets the repo's tools up for its checks.
    - Make each change, and commit it to this branch, `{{BRANCH}}`: files outside `.github/workflows/` only, as the App can't push those. The run pushes the branch after you.
    - Stage the PR with `open_pr`: its title is `Retro of #{{NUMBER}}: <the first change>`. The body's first line is `Retro of #{{NUMBER}}.`, then a `Closes <reference>` line for each ticket it does, then each change, numbered in order of severity, most important first. The review of this PR reads those tickets as its spec.
-   - The run opens the PR after you, with `agent` and `agent:review`, which starts its review.
+   - The run opens the PR after you, with `agent`, and reviews it next by itself.
 
    This step is done when every ticket you could make is committed, and the staged PR closes each one, or there is none to make.
 

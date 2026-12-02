@@ -1,6 +1,6 @@
 // A local HTTP server that answers the REST and GraphQL calls the factory makes, from in-memory state.
 // Tests set up tickets and PRs on it, run a job against it, and read the result off it.
-import { createVerify, generateKeyPairSync } from "node:crypto";
+import { createHash, createVerify, generateKeyPairSync } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -43,6 +43,9 @@ export type Comment = {
   /** A review comment's file and line. */
   path?: string;
   line?: number;
+  /** A multi-line review comment's first line and the side its lines are on. */
+  startLine?: number;
+  side?: string;
   /** A reply in a review thread: the ID of the thread's first comment. */
   replyTo?: number;
 };
@@ -123,6 +126,19 @@ const READ_PERMISSIONS: [RegExp, string][] = [
   [/^\/issues(\/|$)/, "issues"],
 ];
 
+/** A pending mark as its blob holds it (lib/pending.ts), and its ref. */
+export type PendingMarkBlob = {
+  ref: string;
+  queue: string;
+  repo: string;
+  key: string;
+  try: number;
+  trigger?: string;
+  /** A hand-off's: the ID of the App's comment that holds its task and instruction. */
+  handOff?: number;
+  createdAt: string;
+};
+
 /** A run of one of the factory's workflows, started with workflow_dispatch. */
 export type WorkflowRun = {
   id: number;
@@ -177,6 +193,10 @@ export class FakeGitHub {
   /** Artifacts listed as there, but gone by their download, as when one expires in between. */
   readonly goneArtifacts = new Set<string>();
   readonly workflowRuns: WorkflowRun[] = [];
+  /** The repo's refs outside its branches, as `refs/...` to the SHA they point at: the pending marks. */
+  readonly refs = new Map<string, string>();
+  /** The repo's blobs, by SHA. */
+  readonly blobs = new Map<string, string>();
   /** The labels added or removed through the API, in order: each a webhook on GitHub. */
   readonly labelEvents: { number: number; action: "labeled" | "unlabeled"; label: string; actor: string }[] =
     [];
@@ -185,6 +205,10 @@ export class FakeGitHub {
     [];
   /** The reactions on comments and review comments (`review`), by whom, in order. */
   readonly reactions: { id: number; review: boolean; content: string; by: string }[] = [];
+  /** The reactions on tickets and PRs themselves, by their number. */
+  readonly subjectReactions: { number: number; content: string; by: string }[] = [];
+  /** The GETs answered 304 Not Modified, as a conditional request's ETag still matched, by path. */
+  readonly notModified: string[] = [];
   /** The repo's labels, as its label API knows them. */
   readonly repoLabels = new Set<string>();
   /** The branches deleted through the API, in order. */
@@ -200,8 +224,12 @@ export class FakeGitHub {
   failNewComments = false;
   /** Answers every workflow_dispatch with a bare 204, as without the run's ID. */
   startsWithoutRunId = false;
+  /** Makes the calls it returns true for fail, as when GitHub's API errors, given the method and path. */
+  failCalls: ((method: string, path: string) => boolean) | undefined;
   /** Makes every listing of a workflow's runs fail. */
   failRunListings = false;
+  /** Listing the repo's runs, as by their status, fails. */
+  failRunsListing = false;
   /** How many listings of a workflow's runs leave out its newest run, as one GitHub hasn't listed yet. */
   unlistedRuns = 0;
   /**
@@ -211,6 +239,8 @@ export class FakeGitHub {
   unlistsQueuedRuns = false;
   /** Makes every read of one run by its ID fail, as when GitHub's API errors. */
   failRunReads = false;
+  /** Makes every write of a pending mark's blob fail, as when GitHub's API errors. */
+  failMarkWrites = false;
   /** Makes the workflow_dispatches it returns true for fail, as when GitHub's API errors. */
   failStart: ((file: string, inputs: Record<string, string>) => boolean) | undefined;
   /** Runs once, after the next subject read was answered from the state before it. */
@@ -249,6 +279,41 @@ export class FakeGitHub {
   }
 
   /** A timestamp later than every earlier one. */
+  /** The pending marks in the repo (lib/pending.ts), oldest first, as their blobs hold them, with their ref. */
+  pendingMarks(): PendingMarkBlob[] {
+    return [...this.refs]
+      .filter(([ref]) => ref.startsWith("refs/factory/pending/"))
+      .map(([ref, sha]) => ({
+        ref,
+        ...(JSON.parse(this.blobs.get(sha) ?? "{}") as Omit<PendingMarkBlob, "ref">),
+      }))
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.ref.localeCompare(b.ref));
+  }
+
+  /**
+   * Writes a pending mark (lib/pending.ts) as anyone who may push can: a ref and its blob, with
+   * whatever the blob claims.
+   */
+  forgeMark(queueKey: string, mark: Record<string, unknown>): void {
+    const content = JSON.stringify({ createdAt: new Date(this.now()).toISOString(), try: 1, ...mark });
+    const sha = createHash("sha1").update(content).digest("hex");
+    this.blobs.set(sha, content);
+    this.refs.set(`refs/factory/pending/${queueKey}/1-forged-${String(this.refs.size)}`, sha);
+  }
+
+  /** Makes every pending mark `ms` older, as when time passed since they were written. */
+  ageMarks(ms: number): void {
+    for (const [ref, sha] of this.refs) {
+      if (!ref.startsWith("refs/factory/pending/")) continue;
+      const mark = JSON.parse(this.blobs.get(sha) ?? "{}") as { createdAt: string };
+      mark.createdAt = new Date(Date.parse(mark.createdAt) - ms).toISOString();
+      const content = JSON.stringify(mark);
+      const aged = createHash("sha1").update(content).digest("hex");
+      this.blobs.set(aged, content);
+      this.refs.set(ref, aged);
+    }
+  }
+
   now(): string {
     this.clock += this.tickMs;
     return new Date(this.clock).toISOString();
@@ -268,7 +333,8 @@ export class FakeGitHub {
       nodeId: `S_${String(number)}`,
       title: `${kind === "pr" ? "PR" : "Ticket"} ${String(number)}`,
       body: "",
-      author: "ruben",
+      // The factory opens its PRs from agent/ branches: a person's PR from one sets its author.
+      author: kind === "pr" && headRef?.startsWith("agent/") ? BOT_LOGIN : "ruben",
       createdAt: this.now(),
       headRef,
       ...(kind === "pr" ? { headOid: `head${String(number)}` } : {}),
@@ -503,7 +569,10 @@ export class FakeGitHub {
       .reviews.filter((r) => r.author === BOT_LOGIN)
       .map((r) => ({
         review: `${r.event ?? ""} ${readTag(r.body).text}`,
-        comments: r.comments.map((c) => `${c.path ?? ""}:${String(c.line ?? "")} ${c.body}`),
+        comments: r.comments.map(
+          (c) =>
+            `${c.path ?? ""}:${c.startLine === undefined ? "" : `${String(c.startLine)}-`}${String(c.line ?? "")} ${c.body}`,
+        ),
       }));
   }
 
@@ -553,7 +622,9 @@ export class FakeGitHub {
     if (this.latencyMs) await new Promise((resolve) => setTimeout(resolve, this.latencyMs));
     this.onRequest?.();
     let reply: Answer;
-    if (credential.split(".").length === 3) {
+    if (this.failCalls?.(method, path)) {
+      reply = { status: 500, body: { message: "Boom" } };
+    } else if (credential.split(".").length === 3) {
       reply = verifyJwt(credential)
         ? this.routeApp(method, path, body)
         : { status: 401, body: { message: "Bad JWT" } };
@@ -570,6 +641,17 @@ export class FakeGitHub {
     if (reply.raw) {
       res.writeHead(reply.status, { "content-type": reply.contentType ?? "application/zip", date });
       res.end(reply.raw);
+    } else if (method === "GET" && reply.status === 200) {
+      // As GitHub's REST API: an ETag on each answer, and 304 to a request that names it still.
+      const etag = `"${createHash("sha1").update(JSON.stringify(reply.body)).digest("hex")}"`;
+      if (req.headers["if-none-match"] === etag) {
+        this.notModified.push(path);
+        res.writeHead(304, { etag, date });
+        res.end();
+      } else {
+        res.writeHead(200, { "content-type": "application/json", etag, date });
+        res.end(JSON.stringify(reply.body));
+      }
     } else {
       send(res, reply.status, reply.body, date);
     }
@@ -771,7 +853,7 @@ export class FakeGitHub {
     }
     if (method === "POST" && (match = new RegExp(`^${repo}/pulls/(\\d+)/reviews$`).exec(path))) {
       const number = Number(match[1]);
-      type Finding = { path: string; line: number; body: string };
+      type Finding = { path: string; line: number; start_line?: number; side?: string; body: string };
       const posted = body as { body: string; event: string; commit_id?: string; comments?: Finding[] };
       if (this.rejectsInlineComments && posted.comments?.length) {
         return { status: 422, body: { message: "Pull request review thread line must be part of the diff" } };
@@ -784,6 +866,8 @@ export class FakeGitHub {
         ...this.newComment(viewer, c.body, (id) => `${this.subject(number).url}#discussion_r${String(id)}`),
         path: c.path,
         line: c.line,
+        ...(c.start_line === undefined ? {} : { startLine: c.start_line }),
+        side: c.side ?? "",
       }));
       return { status: 200, body: { id: review.id } };
     }
@@ -839,6 +923,7 @@ export class FakeGitHub {
     });
     const pull = (s: Subject) => ({
       number: s.number,
+      user: { login: s.author },
       html_url: s.url,
       state: s.state === "OPEN" ? "open" : "closed",
       merged_at: s.state === "MERGED" ? (s.closedAt ?? null) : null,
@@ -902,6 +987,17 @@ export class FakeGitHub {
       child.parent = parent.number;
       this.writes.push(`sub-issue ${String(child.number)} of ${String(parent.number)}`);
       return { status: 201, body: issue(parent) };
+    }
+    if ((match = at("/issues/(\\d+)")) && method === "GET") {
+      const subject = this.subjects.get(Number(match[1]));
+      return subject ? { status: 200, body: issue(subject) } : { status: 404, body: {} };
+    }
+    if ((match = at("/issues/(\\d+)/reactions")) && method === "POST") {
+      const number = Number(match[1]);
+      if (!this.subjects.has(number)) return { status: 404, body: {} };
+      const { content } = body as { content: string };
+      this.subjectReactions.push({ number, content, by: viewer });
+      return { status: 201, body: { content } };
     }
     if ((match = at("/issues/(\\d+)")) && method === "PATCH") {
       const subject = this.subjects.get(Number(match[1]));
@@ -990,6 +1086,41 @@ export class FakeGitHub {
       const comments = (subject?.reviews ?? []).flatMap((r) => r.comments.map((c) => reviewComment(c, r)));
       return { status: 200, body: comments.sort((a, b) => a.id - b.id) };
     }
+    if (at("/git/blobs") && method === "POST") {
+      if (this.failMarkWrites) return { status: 502, body: { message: "Bad Gateway" } };
+      const { content } = body as { content: string };
+      const sha = createHash("sha1").update(content).digest("hex");
+      this.blobs.set(sha, content);
+      return { status: 201, body: { sha } };
+    }
+    if ((match = at("/git/blobs/(\\w+)")) && method === "GET") {
+      const content = this.blobs.get(match[1] ?? "");
+      return content === undefined
+        ? { status: 404, body: { message: "Not Found" } }
+        : { status: 200, body: { content: Buffer.from(content).toString("base64"), encoding: "base64" } };
+    }
+    if (at("/git/refs") && method === "POST") {
+      const { ref, sha } = body as { ref: string; sha: string };
+      if (this.refs.has(ref)) return { status: 422, body: { message: "Reference already exists" } };
+      this.refs.set(ref, sha);
+      return { status: 201, body: { ref, object: { sha } } };
+    }
+    if ((match = at("/git/matching-refs/(.+)")) && method === "GET") {
+      const prefix = `refs/${match[1] ?? ""}`;
+      return {
+        status: 200,
+        body: [...this.refs]
+          .filter(([ref]) => ref.startsWith(prefix))
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([ref, sha]) => ({ ref, object: { sha, type: "blob" } })),
+      };
+    }
+    if ((match = at("/git/refs/(factory/.+)")) && method === "DELETE") {
+      const ref = `refs/${match[1] ?? ""}`;
+      if (!this.refs.delete(ref)) return { status: 422, body: { message: "Reference does not exist" } };
+      this.writes.push(`unmark ${ref}`);
+      return { status: 204 };
+    }
     if ((match = at("/git/refs/heads/(.+)")) && method === "DELETE") {
       if (triage) return triage;
       this.deletedBranches.push(match[1] ?? "");
@@ -1030,6 +1161,7 @@ export class FakeGitHub {
       return { status: 200, body: { total_count: workflow_runs.length, workflow_runs } };
     }
     if (method === "GET" && path === "/runs") {
+      if (this.failRunsListing) return { status: 500, body: { message: "Boom" } };
       // Newest first, filtered by `status`, `per_page` (30 by default, at most 100) to a page.
       const status = query.get("status");
       const perPage = Math.min(Number(query.get("per_page") ?? 30), 100);
@@ -1065,12 +1197,6 @@ export class FakeGitHub {
           run_started_at: run.startedAt ?? run.createdAt,
         },
       };
-    }
-    if (method === "GET" && (match = /^\/runs\/(\d+)\/jobs$/.exec(path))) {
-      const run = this.workflowRuns.find((r) => r.id === Number(match?.[1]));
-      if (!run) return { status: 404, body: { message: "Not Found" } };
-      // One job per run, with the run's ID.
-      return { status: 200, body: { total_count: 1, jobs: [{ id: run.id, status: run.status }] } };
     }
     if (method === "GET" && (match = /^\/jobs\/(\d+)\/logs$/.exec(path))) {
       const run = this.workflowRuns.find((r) => r.id === Number(match?.[1]));
@@ -1122,8 +1248,20 @@ export class FakeGitHub {
     if (unexpected.length) {
       return { status: 422, body: { message: `Unexpected inputs provided: ${JSON.stringify(unexpected)}` } };
     }
+    // An expression's first part that is set: an input, the repo, or a quoted literal.
+    const value = (part: string): string => {
+      const input = /^inputs\.([\w-]+)$/.exec(part)?.[1];
+      if (input !== undefined) return inputs[input] ?? "";
+      if (part === "github.repository") return FACTORY_REPO;
+      return /^'(.*)'$/.exec(part)?.[1] ?? "";
+    };
     const fill = (text: string) =>
-      text.replace(/\$\{\{\s*inputs\.([\w-]+)\s*\}\}/g, (_, name: string) => inputs[name] ?? "");
+      text.replace(/\$\{\{\s*(.+?)\s*\}\}/g, (_, expression: string) =>
+        expression
+          .split("||")
+          .map((part) => value(part.trim()))
+          .reduce((first, next) => first || next, ""),
+      );
     const title = fill(/^run-name: (.+)$/m.exec(yaml)?.[1] ?? file);
     const group = fill(/^concurrency:\n {2}group: (.+)$/m.exec(yaml)?.[1] ?? "");
     const cancel = /^concurrency:\n.*\n {2}cancel-in-progress: true$/m.test(yaml);
@@ -1152,6 +1290,24 @@ export class FakeGitHub {
     this.writes.push(`start ${file}`);
     const url = `https://api.github.com/repos/${FACTORY_REPO}/actions/runs/${String(run.id)}`;
     return { status: 200, body: { workflow_run_id: run.id, run_url: url, html_url: url } };
+  }
+
+  /**
+   * A run of the factory at work on `key` in this repo, in `queue` when given, as Actions lists it
+   * while its job runs: dispatched as a run of its own would be, and in progress.
+   */
+  runAtWork(key: string, queue?: string): WorkflowRun {
+    this.startWorkflow("factory-events.yml", "main", {
+      repo: this.repo,
+      number: key,
+      try: "1",
+      ...(queue ? { queue } : {}),
+    });
+    const run = this.workflowRuns.at(-1);
+    if (!run) throw new Error("No run started.");
+    run.status = "in_progress";
+    run.startedAt = this.now();
+    return run;
   }
 
   /** The artifacts uploaded so far, by name; an artifact's ID is its place in this list, from 1. */
@@ -1349,8 +1505,9 @@ class GraphView {
       state: pr.state,
       createdAt: pr.createdAt,
       headRefName: pr.headRef,
-      author: { login: pr.author },
+      author: { login: pr.author.replace(/\[bot\]$/, "") },
       authorAssociation: this.associations.get(pr.author) ?? "NONE",
+      viewerDidAuthor: pr.author === this.viewer,
       labels: nodes(pr.labels.map((name) => ({ name }))),
       comments: this.page(pr.comments, undefined, this.entry),
       reviews: nodes(
@@ -1431,13 +1588,20 @@ class GraphView {
       title: subject.title,
       body: subject.body,
       createdAt: subject.createdAt,
-      author: { login: subject.author.replace(/\[bot\]$/, "") },
+      author: {
+        __typename: subject.author.endsWith("[bot]") ? "Bot" : "User",
+        login: subject.author.replace(/\[bot\]$/, ""),
+      },
       viewerDidAuthor: subject.author === this.viewer,
       labels: { nodes: subject.labels.map((name) => ({ name })) },
       lastEditedAt: subject.lastEditedAt,
       editor: subject.editor ? { login: subject.editor.replace(/\[bot\]$/, "") } : null,
       ...(subject.kind === "pr"
-        ? { headRefName: subject.headRef, isCrossRepository: subject.fromFork ?? false }
+        ? {
+            headRefName: subject.headRef,
+            headRefOid: subject.headOid,
+            isCrossRepository: subject.fromFork ?? false,
+          }
         : {}),
       comments: this.page(subject.comments, undefined, this.comment),
       ...(subject.kind === "pr" ? { reviews: this.page(subject.reviews, undefined, this.review) } : {}),

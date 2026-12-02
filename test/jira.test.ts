@@ -54,7 +54,7 @@ function comment(key: string, text: string, actor = "ruben-id") {
 /** The events the receiver started the factory's workflow for, as `<event> <action>`, from their inputs. */
 const started = () =>
   world.gh.workflowRuns.map((run) => {
-    const event = JSON.parse(run.inputs.event ?? "{}") as { event?: string; action?: string };
+    const event = JSON.parse(run.inputs.trigger ?? "{}") as { event?: string; action?: string };
     return `${run.workflow} ${run.inputs.number ?? ""}: ${event.event ?? ""} ${event.action ?? ""}`;
   });
 
@@ -68,7 +68,7 @@ async function begin(task: string, number: number | string, claude?: JobOptions[
   run.status = "in_progress";
   const job = world.job({
     number,
-    event: JSON.parse(run.inputs.event ?? "{}") as Partial<Payload>,
+    event: JSON.parse(run.inputs.trigger ?? "{}") as Partial<Payload>,
     runId: String(run.id),
     ...(claude ? { claude } : {}),
   });
@@ -148,16 +148,16 @@ test("Jira's issue and comment events each start a run: labels from the changelo
   ]);
   const routed = [];
   for (const run of world.gh.workflowRuns) {
-    routed.push((await world.route(JSON.parse(run.inputs.event ?? "{}") as Payload)).output.trim());
+    routed.push((await world.route(JSON.parse(run.inputs.trigger ?? "{}") as Payload)).output.trim());
   }
   assert.deepEqual(
     routed,
     [
       `Starting plan on ${REPO}#${KEY}, for its unanswered input.`,
       `Starting plan on ${REPO}#${KEY}, for its unanswered input.`,
-      `Starting plan on ${REPO}#${KEY}.`,
+      `Starting plan on ${REPO}#${KEY}, for its unanswered input.`,
     ],
-    "a label added and one taken off have no route, and go where the edit's unanswered input goes",
+    "each trigger reads the same state: the edit's unanswered input",
   );
 
   const created = await deliver({
@@ -259,7 +259,7 @@ test("a person who writes on a Jira ticket gives human input there; an app or a 
   for (const actor of ["bot-id", "customer-id"]) {
     await comment(KEY, "Do something.", actor);
     const run = world.gh.workflowRuns.at(-1);
-    const { output } = await world.route(JSON.parse(run?.inputs.event ?? "{}") as Payload);
+    const { output } = await world.route(JSON.parse(run?.inputs.trigger ?? "{}") as Payload);
     assert.equal(output.trim(), `Ignored: ${actor} doesn't direct the factory on ${REPO}.`);
   }
 
@@ -407,7 +407,7 @@ test("a retro reads the Jira ticket its PR names, and files its target tickets i
   });
   assert.equal((await job.begin()).code, 0);
   await job.run();
-  assert.match(readFileSync(`${job.runner}/temp/inputs-0/ticket-POR-1.md`, "utf8"), /label="needs-human"/);
+  assert.match(readFileSync(`${job.agentDir}/inputs-0/ticket-POR-1.md`, "utf8"), /label="needs-human"/);
   assert.equal((await job.end()).code, 0);
 
   const filed = [...world.gh.subjects.values()].find((s) => s.kind === "ticket");

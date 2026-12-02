@@ -1,15 +1,15 @@
 ## ruben comments
 
 PR #8 from agent/7
-Labels: agent, agent:review
+Labels: agent
 
 ruben:
   Why is it called fetchAll?
 
-## while comment-response works
+## while plan works
 
 PR #8 from agent/7
-Labels: agent, agent:review, agent:working
+Labels: agent, agent:working
 
 ruben:
   Why is it called fetchAll?
@@ -17,7 +17,7 @@ ruben:
 asf-demo[bot]:
   Thinking…
 
-  - [ ] **Comment response**
+  - [ ] **Plan**
 
 ## when the runs are over
 

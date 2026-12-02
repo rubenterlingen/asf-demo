@@ -27,7 +27,7 @@ The git credential a run's agent works with on the target repo: it only reads, n
 _Avoid_: GH token, installation token (that is the App's full token, which only a run's begin and end hold)
 
 **Factory tools**:
-The verbs a run's agent acts in, and its only route out: reading the conversation, a reply, a hand-off, writing the plan, opening a PR, a review, filing a ticket. A task gets only its own, and their rules hold whatever the agent says.
+The verbs a run's agent acts in, and its only route out: reading the conversation, a reply, a hand-off, directing the run, writing the plan, opening a PR, a review, filing a ticket, preparing the checkout. A run lists the same tools for all its tasks; their rules, keyed to the task at work, hold whatever the agent says. The runner serves them as itself, never as the agent user, and the agent reaches them with the run's bearer alone: their tokens stay in the runner's process.
 _Avoid_: the MCP server, the API, the outbox, the ASF tool set (their old name)
 
 **Run**:
@@ -39,8 +39,32 @@ A task naming the task that comes next, which moves the run on to it in the same
 _Avoid_: handover, delegation
 
 **Run limit**:
-A bound on one run: each task once, but for one review-fix round, and no task starting past the run's hour. A run that reaches one stops at the next task boundary and waits for a human.
+A bound on one run: no task finishes twice on a subject, but for one review-fix round; each task restarts at most once, after a plan stopped it or redirected implement; no task starts past the run's hour; and nothing of the run, its warm window included, goes past the job's 90 minutes. A run that reaches one stops at the next task boundary and waits for a human. New input at a task boundary or in the warm window counts the first two afresh.
 _Avoid_: chain guard, loop guard
+
+**Plan beside a task**:
+The plan that a person's entry starts while implement or review works, one at a time per run: it answers, and directs the run with `direct_run`: carry on (with a note the next task picks up), redirect implement (implement stops, its work goes to the WIP branch, and it starts again with the instruction) or stop (the task stops, and the run's work ends). At most 10 minutes, which count toward the run; one that times out, fails or doesn't direct carries on. It works in a throwaway copy of the checkout, with its own bearer, and its writes are a reply, the plan and its direction.
+_Avoid_: classifier, verdict, interrupt, triage
+
+**WIP branch**:
+`agent/<key>-wip`, where a stopped task's work goes: its commits, and a WIP commit of what it left uncommitted, on the run's own branch, never on that branch. The stop's reply, or the next task's prompt, names it; a later task can carry on from it. When the push fails, the work stays in the runner's clone until the job ends, and the reply says it couldn't push it, and why.
+_Avoid_: stash, scratch branch
+
+**Warm window**:
+The minutes a run keeps listening after a normal end, a stop or a limit's `needs-human` (`FACTORY_LISTEN_MINUTES`, 10 by default, 0 for none), with `agent:working` off and no working comment. New input there starts the run's next task in the same job, and the window starts again after it; the same task again carries on its agent's session, a different one starts afresh. Never after a failure.
+_Avoid_: grace period, idle time
+
+**Agent user**:
+The OS user a run's agent runs as on a runner, `factory-agent`: no sudo, and none of the runner's tokens. It works in the agent's folder, outside the runner's home and RUNNER_TEMP, which only the runner can read; the runner shares the checkout and the agent's files there with it, and after each task ends every process it has. A plan beside a working task runs as another, `factory-plan`, in a folder of its own.
+_Avoid_: running git in the agent's checkout as the runner.
+
+**Setup**:
+The target repo's own `factory:setup` script, run as the agent user, `factory-agent`, at most once per job: before implement's agent, and when plan or a retro calls `prepare_checkout`, as it will change code. Review and a plan beside a task never get it.
+_Avoid_: install step
+
+**Runner's clone**:
+The runner's own clone of the target repo, in RUNNER_TEMP, which the agent can't reach, with no git config but its own. The agent's checkout is a copy of it; after a task the runner fetches the agent's commits there from a bundle the agent's own git writes, scans them and pushes them from there.
+_Avoid_: sandbox (that is the stronger isolation the factory doesn't use)
 
 **Subject**:
 The ticket or PR a run works on.
@@ -66,10 +90,10 @@ The section in a ticket that grilling produces: goal, acceptance criteria, out o
 _Avoid_: spec, refinement
 
 **Plan task**:
-The task that grills in the ticket tracker and writes the plan. Every human input on a ticket goes to it.
+The task that hears every human input on a ticket or a PR, answers, plans and decides what runs; it may write, never next to a working task. On a ticket it grills and writes the plan; on a PR whose branch isn't the factory's, it only answers.
 
 **Review**:
-The task that checks a PR against its repo's standards and its ticket's plan, and leaves its findings for a human to act on. A human's review of a PR is human input.
+The task that checks a PR against its repo's standards and its ticket's plan, and leaves its findings for a human to act on. A finding whose fix is checked and a few lines in one place carries it as a one-click GitHub suggestion; applying one is a human commit, so review runs again. A human's review of a PR is human input.
 _Avoid_: code check, audit
 
 **Human gate**:
@@ -81,27 +105,43 @@ The factory's comment, review summary or thread reply that ends a task: the agen
 _Avoid_: status update, response, status comment, intro comment
 
 **Working comment**:
-The factory's one comment per run that it is at work on the subject, with a checklist of the run's tasks. It goes when the run ends, and the replies are comments of their own.
+The factory's one comment per run that it is at work on the subject, with a checklist of the run's tasks, each done, stopped or failed, and a line per decision of a plan beside a task. It goes when the run ends, and the replies are comments of their own.
 _Avoid_: placeholder, status comment
 
 **Human input**:
 A comment, review or edit to a ticket or PR by someone allowed to direct the factory there; never the factory's own words.
 _Avoid_: user input, feedback
 
+**Trigger**:
+Whatever starts a run: a GitHub event, a Jira event the webhook receiver passes on, or the factory itself, as for a retry. It only names the subject to look at.
+_Avoid_: event (GitHub's own event is one kind of trigger)
+
+**Queue**:
+Where a subject's runs wait, one at work at a time: a ticket and its PRs share one. GitHub keeps one run waiting per queue, the newest, and cancels the one it replaces before it does anything; what that run was for waits on as a pending mark, which the run that replaced it does.
+_Avoid_: concurrency group, lock
+
+**Intake**:
+The first, light step of every trigger, outside the queue: it drops a trigger that starts nothing (the App's own, a visitor's, a label only the factory sets) and writes a pending mark for the rest, before the run that waits in the queue follows. It decides no work.
+_Avoid_: pre-filter, gate
+
+**Pending mark**:
+A trigger's ask of a queue, kept outside any run: the subject, the trigger, the try it asks for, and for a hand-off the App's comment that holds its task and instruction. A mark is a pointer, not authority: anyone who may push can write one, so the router reads back from the tracker what it claims, and deletes one whose claim doesn't hold. The factory writes one for every run it starts itself, as a retry or a hand-off. A mark goes only once its work is done, or handed on as a new mark; one that asks for nothing goes at the next routing, and a director's stop or cancel clears the stopped work's. Tries count per subject.
+_Avoid_: pending trigger, job, ticket in the queue
+
 **Router**:
-The routing step at the start of each run: it picks the run's first task from the event, or ends the run.
+The routing step at the start of each run: it reads every subject in the queue the run waited in, and every pending mark there, and picks the run's first task, on whichever subject asks for one, or ends the run. A rejected trigger only leaves its own input unanswered; a mark for a subject in another queue moves there, and a run starts there.
 _Avoid_: dispatcher
 
+**Sweep**:
+The check every 30 minutes that picks up what no run took: a queue whose pending marks waited a quarter of an hour with no run there gets one, and an `agent:working` left with no run in its subject's queue comes off. Each pickup is a try of its subject: after the last, the subject gets the last failure's reply and `needs-human`, and its marks go.
+_Avoid_: janitor, cron, reaper
+
 **Retry**:
-A new try of a run that failed, which the factory starts itself and which carries on from the first task not done, up to three tries. Only the last one says it couldn't finish.
+A new try of a run that failed, which the factory starts itself and which carries on from the first task not done, up to three tries per subject. Only the last one says it couldn't finish. A run cancelled by a person gets none; any other stop, before its tasks too, or the job's timeout, is a failed try, and a job killed without its end is one when the sweep picks up its marks.
 _Avoid_: re-run (a re-run is started by hand on Actions)
 
-**Comment response**:
-The task that answers human input on a PR.
-_Avoid_: reply task
-
 **Webhook receiver**:
-The endpoint where Jira sends its webhook's events, which answers at once and then starts a run for each.
+The endpoint where Jira sends its webhook's events, which answers at once and then starts a run for each, as its trigger.
 _Avoid_: webhook server, listener
 
 **Live test**:

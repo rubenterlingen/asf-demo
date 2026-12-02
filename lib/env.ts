@@ -2,11 +2,14 @@
 // and does what only Actions does: start a run. Only the entry points use this: the router,
 // runner, tools and trackers know nothing of the host.
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { AgentName, Effort } from "./agent.ts";
+import { agentUserFrom } from "./agent-user.ts";
 import { connect, connectAsApp, type FactoryRepo, type Permissions } from "./github.ts";
-import type { Host, Run } from "./base.ts";
-import { eventFromWebhook, parseEvent, resume, type Event, type Webhook } from "./event.ts";
+import type { Host } from "./queue.ts";
+import type { Run } from "./state.ts";
+import { parseTrigger, resume, triggerFromWebhook, type Trigger, type Webhook } from "./trigger.ts";
 import { parseKey, parseRepo, repoPath, type SubjectRef } from "./subject.ts";
 
 export function required(name: string): string {
@@ -54,15 +57,15 @@ export function readRun(): Run {
 }
 
 /**
- * The event the run starts on: FACTORY_EVENT, the JSON a dispatch passes on, as the receiver does
- * for Jira; the webhook event a team repo's workflow passes on; or, for a run the factory started
- * itself, a resume.
+ * The trigger the run starts on: FACTORY_TRIGGER, the JSON a dispatch passes on, as the receiver
+ * does for Jira; the webhook event a team repo's workflow passes on; or, for a run the factory
+ * started itself, a resume.
  */
-export function readEvent(run: Run, appLogin: string): Event | undefined {
-  const given = set("FACTORY_EVENT");
-  if (given) return parseEvent(given);
+export function readTrigger(run: Run, appLogin: string): Trigger | undefined {
+  const given = set("FACTORY_TRIGGER");
+  if (given) return parseTrigger(given);
   const hook = webhook();
-  if (hook) return eventFromWebhook(hook.name, hook.payload);
+  if (hook) return triggerFromWebhook(hook.name, hook.payload);
   return resume(run.subject, appLogin);
 }
 
@@ -82,12 +85,12 @@ export const ownRepo = (): string => set("FACTORY_OWN_REPO") ?? required("GITHUB
 
 /**
  * Starting a run on Actions: a dispatch of the workflow this run runs from, in the repo it runs
- * in, with the App's token, so the new run shares this one's concurrency group per subject.
+ * in, with the App's token, and the subject's queue, which the workflow's concurrency group takes.
  * GITHUB_WORKFLOW_REF names the workflow: a team repo's caller, or factory.yml itself.
  */
 export function actionsHost(): Host {
   return {
-    startRun: async (subject, tryNumber) => {
+    startRun: async (subject, tryNumber, queue, trigger) => {
       const runsIn = required("GITHUB_REPOSITORY");
       const [path = "", ref = ""] = required("GITHUB_WORKFLOW_REF").split("@");
       const file = path.split("/").at(-1) ?? "";
@@ -103,6 +106,8 @@ export function actionsHost(): Host {
           repo: repoPath(subject.repo),
           number: subject.key,
           try: String(tryNumber),
+          queue,
+          ...(trigger ? { trigger } : {}),
         });
       } finally {
         await gh.revokeToken();
@@ -120,36 +125,79 @@ export function pollMs(variable: string): number | undefined {
   return value ? Number(value) : undefined;
 }
 
+/** How long a run listens after it ends, in minutes (FACTORY_LISTEN_MINUTES): 10 when unset, 0 for never. */
+export const listenMinutes = (): number => Number(set("FACTORY_LISTEN_MINUTES") ?? 10);
+
+/**
+ * The agent's folder (FACTORY_AGENT_DIR): its checkout, its home and the files it shares with the
+ * runner, outside the runner's home and RUNNER_TEMP, which the agent's user can't read
+ * (runner/bin/agent-user.sh). In RUNNER_TEMP when unset, as in a local run or a test.
+ */
+const agentDir = (): string => set("FACTORY_AGENT_DIR") ?? join(required("RUNNER_TEMP"), "factory-agent");
+
+/** The agent's own user, if it has one (FACTORY_AGENT_USER), and its view of the factory's files. */
+export const agentUser = () => agentUserFrom(process.env, FACTORY_ROOT);
+
+/** The own user of a plan beside a working task (FACTORY_PLAN_USER), if it has one, and its view of the factory's files. */
+export const planUser = () => agentUserFrom(process.env, FACTORY_ROOT, "FACTORY_PLAN_USER");
+
+/**
+ * The folder of a plan beside a working task (FACTORY_PLAN_DIR): its copies and its home, which the
+ * agent's user can't reach, nor it the agent's folder (runner/bin/agent-user.sh). In RUNNER_TEMP when unset.
+ */
+const planDir = (): string => set("FACTORY_PLAN_DIR") ?? join(required("RUNNER_TEMP"), "factory-plan");
+
+/**
+ * The agent's home folder: one of its own in the agent's folder when it runs as its own OS user
+ * (FACTORY_AGENT_USER), the runner's otherwise.
+ */
+export const agentHome = (): string => (agentUser() ? join(agentDir(), "home") : homedir());
+
 const isEffort = (level: string): level is Effort => ["low", "medium", "high"].includes(level);
 
 /**
- * The agent the run uses (FACTORY_AGENT, Claude by default), its model, and its effort (FACTORY_EFFORT:
- * medium when it's unset or not one of low, medium and high).
+ * The agent the run uses (FACTORY_AGENT, Claude by default), its model, its effort (FACTORY_EFFORT:
+ * medium when it's unset or not one of low, medium and high), and the effort of a plan beside a
+ * working task (FACTORY_BESIDE_EFFORT, Q275: the effort's when it's unset or not one of them).
  */
-export function readAgent(): { agent: AgentName; model: string; effort: Effort } {
+export function readAgent(): { agent: AgentName; model: string; effort: Effort; besideEffort: Effort } {
   // A workflow passes an unset variable as an empty string.
   const set = (name: string) => (process.env[name] === "" ? undefined : process.env[name]);
   const level = set("FACTORY_EFFORT") ?? "medium";
   const effort = isEffort(level) ? level : "medium";
+  const beside = set("FACTORY_BESIDE_EFFORT") ?? effort;
+  const efforts = { effort, besideEffort: isEffort(beside) ? beside : effort };
   const agent = set("FACTORY_AGENT") ?? "claude";
-  if (agent === "claude") return { agent, model: required("FACTORY_MODEL"), effort };
+  if (agent === "claude") return { agent, model: required("FACTORY_MODEL"), ...efforts };
   // auto lets Copilot pick the model.
-  if (agent === "copilot") return { agent, model: set("FACTORY_COPILOT_MODEL") ?? "auto", effort };
+  if (agent === "copilot") return { agent, model: set("FACTORY_COPILOT_MODEL") ?? "auto", ...efforts };
   throw new Error(`FACTORY_AGENT must be claude or copilot, not '${agent}'.`);
 }
 
-/** Files that pass state between the steps of one job, and each task's own, in `temp`. */
+/**
+ * Files that pass state between the steps of one job, and each task's own. The runner's own in
+ * `temp`, RUNNER_TEMP: the run's state and its private repo, from which it pushes. What the agent
+ * works in or reads in the agent's folder (agentDir): its checkout, the run log, the MCP config,
+ * and each task's inputs.
+ */
 export function stepFiles() {
   const temp = required("RUNNER_TEMP");
+  const agent = agentDir();
   return {
     temp,
-    checkout: join(temp, "target"),
     stateFile: join(temp, "factory-state.json"),
-    logFile: join(required("GITHUB_WORKSPACE"), ".sandcastle/logs/run.log"),
-    /** The agent's MCP config, with the task's factory tool server (lib/tools/config.ts). */
-    mcpConfig: join(temp, "factory-mcp.json"),
-    /** What the tool server knows of the task and the run. */
-    toolsScope: join(temp, "factory-tools.json"),
+    /** Written by the run step as its tasks start, and as a cancel's signal reaches it (runner/run.ts). */
+    ranTasks: join(temp, "factory-ran-tasks"),
+    cancelled: join(temp, "factory-cancelled"),
+    /** The runner's own clone of the target repo, which the agent can't reach (lib/workspace.ts). */
+    repo: join(temp, "factory-repo"),
+    agent,
+    /** The folder of a plan beside a working task (planDir). */
+    plan: planDir(),
+    checkout: join(agent, "target"),
+    logFile: join(agent, "run.log"),
+    /** The agent's MCP config: the run's factory tool server's URL and bearer (lib/tools/config.ts). */
+    mcpConfig: join(agent, "factory-mcp.json"),
   };
 }
 

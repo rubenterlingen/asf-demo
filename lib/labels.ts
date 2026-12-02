@@ -3,7 +3,7 @@
 /** The subject waits for a human: the App's own events start nothing on it. */
 export const NEEDS_HUMAN = "needs-human";
 
-/** A run is at work on the subject: input on its PR waits for it (lib/router.ts). */
+/** A run is at work on the subject: it shows people, and the router never reads it. */
 export const WORKING = "agent:working";
 
 /** On a PR, closed or open: it gets a retro when it closes, whatever went wrong or didn't. */

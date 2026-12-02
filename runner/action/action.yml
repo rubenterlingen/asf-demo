@@ -18,8 +18,13 @@ inputs:
   try:
     description: Which try of the run this is; a failed try starts the next.
     default: "1"
-  event:
-    description: The event as JSON (lib/event.ts), when it isn't the workflow's own; empty for none.
+  trigger:
+    description: The trigger as JSON (lib/trigger.ts), when it isn't the workflow's own event; empty for none.
+    default: ""
+  queue:
+    description: >-
+      The queue the run waited in (lib/tasks.ts queueOf): Begin routes it again as the routing step
+      did, so a rejected or requeued trigger still does that queue's work. Empty for none.
     default: ""
   factory-repo:
     description: The factory's own repo, owner/name, where a retro files the factory's tickets.
@@ -35,6 +40,12 @@ inputs:
     default: ""
   effort:
     description: How hard the agent thinks, from `vars.FACTORY_EFFORT`; see the README.
+    default: ""
+  poll-steps:
+    description: How often a working run reads its subjects, from `vars.FACTORY_POLL_STEPS`; see the README.
+    default: ""
+  beside-effort:
+    description: How hard a plan beside a working task thinks, from `vars.FACTORY_BESIDE_EFFORT`; see the README.
     default: ""
   copilot-github-token:
     description: A fine-grained token with Copilot Requests, for agent `copilot`.
@@ -69,6 +80,11 @@ runs:
         jira_email: ${{ inputs.jira-email }}
         jira_api_token: ${{ inputs.jira-api-token }}
 
+    # Registered after the end, so its post step, which runs only on a cancelled job, runs before
+    # the end's: a cancel before the run step started is on record for the end too.
+    - name: Record a cancel
+      uses: ./runner/action/cancelled
+
     # No npm cache here: the cache below holds node_modules itself.
     - uses: actions/setup-node@v4
       with:
@@ -87,7 +103,8 @@ runs:
         FACTORY_REPO: ${{ inputs.repo }}
         FACTORY_NUMBER: ${{ inputs.number }}
         FACTORY_TRY: ${{ inputs.try }}
-        FACTORY_EVENT: ${{ inputs.event }}
+        FACTORY_TRIGGER: ${{ inputs.trigger }}
+        FACTORY_QUEUE: ${{ inputs.queue }}
         FACTORY_APP_CLIENT_ID: ${{ inputs.app-client-id }}
         FACTORY_APP_PRIVATE_KEY: ${{ inputs.app-private-key }}
         JIRA_EMAIL: ${{ inputs.jira-email }}
@@ -136,6 +153,8 @@ runs:
         FACTORY_AGENT: ${{ inputs.agent }}
         FACTORY_COPILOT_MODEL: ${{ inputs.copilot-model }}
         FACTORY_EFFORT: ${{ inputs.effort }}
+        FACTORY_BESIDE_EFFORT: ${{ inputs.beside-effort }}
+        FACTORY_POLL_STEPS: ${{ inputs.poll-steps }}
         FACTORY_APP_CLIENT_ID: ${{ inputs.app-client-id }}
         FACTORY_APP_PRIVATE_KEY: ${{ inputs.app-private-key }}
         # The runs' logs, which a retro reads.

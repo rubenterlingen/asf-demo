@@ -52,7 +52,7 @@ asf-demo[bot]:
 ruben:
   Try again.
 
-## while comment-response works
+## while plan works
 
 PR #8 from agent/7
 Labels: agent, agent:working
@@ -66,9 +66,9 @@ ruben:
 asf-demo[bot]:
   Thinking…
 
-  - [ ] **Comment response**
+  - [ ] **Plan**
 
-## while comment-response works
+## while plan works
 
 PR #8 from agent/7
 Labels: agent, agent:working
@@ -88,12 +88,12 @@ asf-demo[bot] reviewed (COMMENT):
 asf-demo[bot]:
   Thinking…
 
-  - [ ] **Comment response**
+  - [ ] **Plan**
 
-## while comment-response works (try 2)
+## while plan works (try 2)
 
 PR #8 from agent/7
-Labels: agent, agent:working, agent:comment-response
+Labels: agent, agent:working, agent:plan
 
 asf-demo[bot]:
   I couldn't finish reviewing this after 3 tries. Reply to try again.
@@ -110,12 +110,12 @@ asf-demo[bot] reviewed (COMMENT):
 asf-demo[bot]:
   Thinking…
 
-  - [ ] **Comment response**
+  - [ ] **Plan**
 
-## while comment-response works (try 3)
+## while plan works (try 3)
 
 PR #8 from agent/7
-Labels: agent, agent:working, agent:comment-response
+Labels: agent, agent:working, agent:plan
 
 asf-demo[bot]:
   I couldn't finish reviewing this after 3 tries. Reply to try again.
@@ -132,7 +132,7 @@ asf-demo[bot] reviewed (COMMENT):
 asf-demo[bot]:
   Thinking…
 
-  - [ ] **Comment response**
+  - [ ] **Plan**
 
 ## when the runs are over
 
@@ -152,4 +152,4 @@ asf-demo[bot] reviewed (COMMENT):
   No findings.
 
 asf-demo[bot]:
-  I couldn't finish answering you after 3 tries. Reply to try again.
+  I couldn't finish planning this after 3 tries. Reply to try again.

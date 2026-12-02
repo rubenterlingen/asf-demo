@@ -35,8 +35,10 @@ export type Change = {
 };
 
 /** A piece of human input, the body edit included, under a key that is the same in every snapshot. */
-type Item = {
+export type Item = {
   key: string;
+  /** The tracker's own ID of a comment, review or review comment; none for the body edit. */
+  id?: string;
   kind: Change["kind"];
   nodeId: string;
   url: string;
@@ -47,7 +49,7 @@ type Item = {
   decision?: Input["decision"];
 };
 
-function items(now: Snapshot): Item[] {
+export function items(now: Snapshot): Item[] {
   const list: Item[] = [];
   const { subject } = now;
   if (subject.humanEdit && subject.editedAt) {

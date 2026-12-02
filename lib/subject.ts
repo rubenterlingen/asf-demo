@@ -41,3 +41,15 @@ export const subjectName = (key: string): string => (GITHUB_KEY.test(key) ? `#${
 
 /** The subject as run-names and logs name it: `owner/name#42`, `owner/name#POR-1`. */
 export const describeSubject = (subject: SubjectRef): string => `${repoPath(subject.repo)}#${subject.key}`;
+
+/** The queue a ticket's runs wait in, and its factory PRs' (lib/tasks.ts queueOf): `agent/<key>`. */
+export const ticketQueue = (key: string): string => `agent/${key}`;
+
+/** The ticket's key an `agent/<key>` branch is for; none for any other branch, a `-wip` one too. */
+export const ticketOfBranch = (branch: string | undefined): string | undefined => {
+  const key = /^agent\/(.+)$/.exec(branch ?? "")?.[1];
+  return key !== undefined && isKey(key) ? key : undefined;
+};
+
+/** A branch where a stopped task's work goes (lib/deliver.ts wipBranch): never a PR's own. */
+export const isWipBranch = (branch: string | undefined): boolean => /^agent\/.+-wip$/.test(branch ?? "");

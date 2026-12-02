@@ -1,9 +1,13 @@
 name: Factory events
 
-# asf-demo's own use of the factory, as each team repo uses it: its GitHub events go to the
-# factory's reusable workflow, and a run of the factory starts its next try or another subject's
-# run through workflow_dispatch here, so they share the subject's concurrency group. The App's
-# own events start nothing: no bot's do, but for the dispatches the factory sends itself.
+# asf-demo's own use of the factory, as each team repo uses it: its GitHub events are triggers for
+# the factory's reusable workflow, and a run of the factory starts its next try or another
+# subject's run through workflow_dispatch here, with the subject's queue. The App's own events start
+# nothing: no bot's do, but for the dispatches the factory sends itself. The run's name carries its
+# subject, and its queue last, which the sweep reads (lib/sweep.ts lists the active runs' queues):
+# a called workflow's own run-name isn't used. Every 30 minutes the schedule runs the sweep.
+run-name: factory · ${{ inputs.repo || github.repository }}#${{ inputs.number || github.event.issue.number || github.event.pull_request.number }} · try ${{ inputs.try || '1' }} · ${{ inputs.queue || (github.event.pull_request && (startsWith(github.event.pull_request.head.ref, 'agent/') && github.event.pull_request.head.ref || format('pr-{0}', github.event.pull_request.number))) || (github.event.issue.pull_request && format('pr-{0}', github.event.issue.number)) || format('agent/{0}', github.event.issue.number) }}
+
 on:
   issues:
     types: [opened, edited, labeled]
@@ -15,6 +19,9 @@ on:
     types: [submitted, edited]
   pull_request_review_comment:
     types: [created, edited]
+  # The sweep (lib/sweep.ts): a run for pending marks no run took, and a stale agent:working off.
+  schedule:
+    - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
       repo:
@@ -27,6 +34,13 @@ on:
         description: Which try of the run this is.
         required: false
         default: "1"
+      queue:
+        description: The subject's queue (lib/tasks.ts queueOf), as agent/3.
+        required: true
+      trigger:
+        description: The trigger as JSON (lib/trigger.ts), for a run requeued from another queue; empty for a resume.
+        required: false
+        default: ""
 
 permissions:
   actions: read
@@ -34,12 +48,24 @@ permissions:
 
 jobs:
   factory:
-    if: github.event_name == 'workflow_dispatch' || github.event.sender.type != 'Bot'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || github.event.sender.type != 'Bot'
     uses: ./.github/workflows/factory.yml
     with:
       repo: ${{ inputs.repo }}
       number: ${{ inputs.number }}
       try: ${{ inputs.try }}
+      trigger: ${{ inputs.trigger }}
+      # The queue the run waits in, one run at work at a time (lib/tasks.ts queueOf): a ticket's
+      # and its factory PR's are one, agent/<number>, as the PR's head is agent/<number>; any other
+      # PR has pr-<number>. The event can't say whether the App opened the PR, nor a comment on a
+      # PR its head, so this guess is corrected by the run: one in the wrong queue starts one in
+      # the right queue instead (lib/router.ts).
+      queue: >-
+        ${{ inputs.queue
+        || (github.event.pull_request && (startsWith(github.event.pull_request.head.ref, 'agent/')
+        && github.event.pull_request.head.ref || format('pr-{0}', github.event.pull_request.number)))
+        || (github.event.issue.pull_request && format('pr-{0}', github.event.issue.number))
+        || format('agent/{0}', github.event.issue.number) }}
       factory-repo: ${{ github.repository }}
       # The default branch, never the event's ref: a PR's own branch must not run with the secrets.
       factory-ref: ${{ github.event.repository.default_branch }}

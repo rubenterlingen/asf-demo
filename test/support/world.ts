@@ -17,7 +17,7 @@ import { join, resolve } from "node:path";
 import { APP_KEYS, FACTORY_REPO, CLIENT_ID, ACTIONS_TOKEN, FakeGitHub } from "./fake-github.ts";
 import { FakeJira, JIRA_EMAIL, JIRA_SECRET, JIRA_TOKEN } from "./fake-jira.ts";
 import type { AgentName } from "../../lib/agent.ts";
-import { parseEvent } from "../../lib/event.ts";
+import { parseTrigger } from "../../lib/trigger.ts";
 import { connectAsApp } from "../../lib/github.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
 import type { ReceiverConfig } from "../../lib/receiver.ts";
@@ -26,6 +26,8 @@ import { TASK_LABELS } from "../../lib/tasks.ts";
 import type { Scenario } from "./fake-claude.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
+/** The real git, which the fake one on a job's PATH runs. */
+const REAL_GIT = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
 export const REPO = "rubenterlingen/portfolio";
 
 /** The workflow a run starts its next try or another subject's run with, as Actions names it. */
@@ -33,7 +35,7 @@ export const WORKFLOW_REF = `${FACTORY_REPO}/.github/workflows/factory-events.ym
 
 export type Exit = { code: number | null; output: string };
 
-/** The event a run starts on, as JSON (lib/event.ts). */
+/** The trigger a run starts on, as JSON (lib/trigger.ts). */
 export type Payload = {
   repo: string;
   /** A GitHub number, or a Jira key. */
@@ -50,7 +52,7 @@ export type JobOptions = {
   /** A GitHub number, or a Jira key. */
   number: number | string;
   /**
-   * The event the run starts on; by default none, as for a run the factory started itself, which
+   * The trigger the run starts on; by default none, as for a run the factory started itself, which
    * resumes where the subject says. With `task`, a person's label for it.
    */
   event?: Partial<Payload>;
@@ -75,10 +77,24 @@ export type JobOptions = {
   uninstalled?: boolean;
   /** Which try of the run this is, as a retry's dispatch says (default 1). */
   try?: number;
+  /** The queue the run waited in, as its dispatch or caller says (FACTORY_QUEUE): none by default. */
+  queue?: string;
   /** Every task's own time limit, in minutes: a fraction for a test. */
   agentMinutes?: number;
   /** When the job started, in ms, as its first step records it; by default when Begin starts. */
   jobStartedAt?: number;
+  /** How often a working task reads its subjects, in ms; by default the runner's own 30 s. */
+  pollMs?: number;
+  /** The poll schedule, as FACTORY_POLL_STEPS writes it: by default 30 s throughout, so a short job doesn't poll. */
+  pollSteps?: string;
+  /** How long a plan beside a working task gets, in ms; by default the runner's own 10 minutes. */
+  besideMs?: number;
+  /** A plan's effort beside a working task, as `vars.FACTORY_BESIDE_EFFORT` sets it: unset by default. */
+  besideEffort?: string;
+  /** How long the run listens after it ends, in minutes (FACTORY_LISTEN_MINUTES): by default 0, off. */
+  listenMinutes?: number;
+  /** Run the agent as its own OS user, `factory-agent`, through the fake `sudo` (test/support/fake-sudo.ts). */
+  agentUser?: boolean;
 };
 
 export class World {
@@ -100,6 +116,16 @@ export class World {
   }
 
   async dispose(): Promise<void> {
+    // A fake agent that hangs and that no run killed, as one left behind without an agent user, ends
+    // here, as the job's end ends it on a runner.
+    const hung = join(this.dir, "hung-agents");
+    for (const pid of existsSync(hung) ? readFileSync(hung, "utf8").split("\n").filter(Boolean) : []) {
+      try {
+        process.kill(Number(pid), "SIGKILL");
+      } catch {
+        // Gone already.
+      }
+    }
     await this.gh.stop();
     await this.jira.stop();
     rmSync(this.dir, { recursive: true, force: true });
@@ -124,6 +150,13 @@ export class World {
     git(clone, "add", ".");
     git(clone, "commit", "-qm", "Add files");
     git(clone, "push", "-q", "origin", "main");
+  }
+
+  /** Makes origin refuse every push from now on, as a target repo that is down does. */
+  refusePushes(): void {
+    const hook = join(this.origin, "hooks", "pre-receive");
+    writeFileSync(hook, "#!/bin/sh\necho 'the remote is down' >&2\nexit 1\n");
+    chmodSync(hook, 0o755);
   }
 
   /** The files on a branch of origin, or undefined when the branch doesn't exist. */
@@ -164,7 +197,7 @@ export class World {
     };
   }
 
-  /** An event as JSON, with ruben's comment on the subject `payload` names by default. */
+  /** A trigger as JSON, with ruben's comment on the subject `payload` names by default. */
   payload(payload: Partial<Payload> & { number: number | string }): Payload {
     return {
       repo: REPO,
@@ -182,18 +215,22 @@ export class World {
   }
 
   /**
-   * The routing step on one event, in process, as a run's begins with: its line and the step it
+   * The routing step on one trigger, in process, as a run's begins with, in `queue` when given: its line and the step it
    * picked. The exit is 1 when routing threw.
    */
-  async route(payload: Partial<Payload> & { number: number | string }): Promise<Exit & { routed?: Routed }> {
+  async route(
+    payload: Partial<Payload> & { number: number | string },
+    queue?: string,
+  ): Promise<Exit & { routed?: Routed }> {
     const credentials = { apiUrl: this.gh.url, clientId: CLIENT_ID, privateKey: APP_KEYS.privateKey };
     try {
-      const parsed = parseEvent(JSON.stringify(this.payload(payload)));
+      const parsed = parseTrigger(JSON.stringify(this.payload(payload)));
       const target = await connectAsApp({ ...credentials, repo: parsed.subject.repo });
       const routed = await route(parsed, {
         gh: target.gh,
         trackers: connectTrackers(target.gh, this.env),
         appLogin: target.login,
+        ...(queue ? { queue } : {}),
       });
       return { code: 0, output: `${routed.line}\n`, routed };
     } catch (error) {
@@ -233,11 +270,40 @@ export class World {
       );
       chmodSync(bin, 0o755);
     }
+    // sudo, for a job whose agent runs as its own user; setfacl logs what the run shares with it.
+    writeFileSync(
+      join(this.bin, "sudo"),
+      `#!/bin/sh\nexec "${process.execPath}" "${ROOT}/test/support/fake-sudo.ts" "$@"\n`,
+    );
+    writeFileSync(join(this.bin, "setfacl"), `#!/bin/sh\necho "$*" >> "$FAKE_SUDO_DIR/setfacl"\n`);
+    // git, which logs each call before it runs the real one: the HOME and folder it ran with, and its
+    // arguments, one line each (gitCalls).
+    writeFileSync(
+      join(this.bin, "git"),
+      `#!/bin/sh\nprintf '%s\\t%s\\t%s\\n' "$HOME" "$(pwd)" "$*" >> "${this.gitLog}"\nexec "${REAL_GIT}" "$@"\n`,
+    );
+    for (const name of ["sudo", "setfacl", "git"]) chmodSync(join(this.bin, name), 0o755);
   }
 
   /** The factory's Actions artifacts, one folder per artifact: every job uploads its log here. */
   get artifacts(): string {
     return join(this.dir, "artifacts");
+  }
+
+  private get gitLog(): string {
+    return join(this.dir, "git-calls");
+  }
+
+  /** Each git the world's jobs ran from PATH: the HOME and folder it ran with, and its arguments. */
+  gitCalls(): { home: string; cwd: string; args: string }[] {
+    if (!existsSync(this.gitLog)) return [];
+    return readFileSync(this.gitLog, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => {
+        const [home = "", cwd = "", args = ""] = line.split("\t");
+        return { home, cwd, args };
+      });
   }
 
   get bin(): string {
@@ -268,7 +334,8 @@ export class Job {
     this.runId = options.runId ?? String(9000 + run);
     // A fresh runner per attempt, as on Actions.
     this.runner = join(world.dir, `runner-${this.runId}-${String(options.attempt ?? 1)}`);
-    for (const dir of ["temp", "workspace", "home"]) mkdirSync(join(this.runner, dir), { recursive: true });
+    for (const dir of ["temp", "workspace", "home", "sudo"])
+      mkdirSync(join(this.runner, dir), { recursive: true });
   }
 
   get artifacts(): string {
@@ -290,8 +357,24 @@ export class Job {
     return existsSync(file) ? readFileSync(file, "utf8") : "";
   }
 
+  /** The agent's folder (lib/env.ts stepFiles): its checkout, its home, the run log and each task's files. */
+  get agentDir(): string {
+    return join(this.runner, "temp", "factory-agent");
+  }
+
+  /** The folder of the plan beside a working task (lib/env.ts stepFiles): its copies and its home. */
+  get planDir(): string {
+    return join(this.runner, "temp", "factory-plan");
+  }
+
   get checkout(): string {
-    return join(this.runner, "temp", "target");
+    return join(this.agentDir, "target");
+  }
+
+  /** What the fake `sudo` and `setfacl` were asked, by file: `calls`, `setfacl`. */
+  sudoLog(file: "calls" | "setfacl"): string {
+    const path = join(this.runner, "sudo", file);
+    return existsSync(path) ? readFileSync(path, "utf8") : "";
   }
 
   /** The run's state on the runner, as Begin wrote it and the runner keeps it. */
@@ -396,6 +479,7 @@ export class Job {
       GITHUB_WORKSPACE: join(this.runner, "workspace"),
       GITHUB_API_URL: gh.url,
       GITHUB_SERVER_URL: `file://${join(this.world.dir, "git")}`,
+      FAKE_SERVER_URL: `file://${join(this.world.dir, "git")}`,
       GITHUB_REPOSITORY: FACTORY_REPO,
       GITHUB_WORKFLOW_REF: WORKFLOW_REF,
       GITHUB_EVENT_NAME: this.options.webhook?.name ?? "workflow_dispatch",
@@ -406,20 +490,30 @@ export class Job {
       FACTORY_REPO: this.options.webhook ? "" : REPO,
       FACTORY_NUMBER: this.options.webhook ? "" : String(number),
       FACTORY_TRY: this.options.try === undefined ? "" : String(this.options.try),
-      FACTORY_EVENT: event ? JSON.stringify(this.world.payload({ number, ...event })) : "",
+      FACTORY_TRIGGER: event ? JSON.stringify(this.world.payload({ number, ...event })) : "",
+      FACTORY_QUEUE: this.options.queue ?? "",
       FACTORY_APP_CLIENT_ID: CLIENT_ID,
       FACTORY_APP_PRIVATE_KEY: APP_KEYS.privateKey,
       FACTORY_MODEL: "claude-opus-5-5",
       FACTORY_AGENT_MINUTES: this.options.agentMinutes === undefined ? "" : String(this.options.agentMinutes),
+      FACTORY_POLL_MS: this.options.pollMs === undefined ? "" : String(this.options.pollMs),
+      FACTORY_POLL_STEPS: this.options.pollSteps ?? "30s",
+      FACTORY_BESIDE_MS: this.options.besideMs === undefined ? "" : String(this.options.besideMs),
+      FACTORY_LISTEN_MINUTES: String(this.options.listenMinutes ?? 0),
+      FACTORY_AGENT_USER: this.options.agentUser ? "factory-agent" : "",
+      FACTORY_PLAN_USER: this.options.agentUser ? "factory-plan" : "",
+      FAKE_SUDO_DIR: join(this.runner, "sudo"),
       FACTORY_JOB_STARTED: this.options.jobStartedAt === undefined ? "" : String(this.options.jobStartedAt),
       FACTORY_ACTIONS_TOKEN: ACTIONS_TOKEN,
       FACTORY_ARTIFACT_DIR: this.artifacts,
       CLAUDE_CODE_OAUTH_TOKEN: "fake-oauth-token",
       FACTORY_AGENT: this.options.agent ?? "",
       FACTORY_EFFORT: this.options.effort ?? "",
+      FACTORY_BESIDE_EFFORT: this.options.besideEffort ?? "",
       FACTORY_COPILOT_MODEL: "copilot-fake-model",
       COPILOT_GITHUB_TOKEN: "fake-copilot-token",
       FAKE_CLAUDE: JSON.stringify(this.options.claude ?? {}),
+      FAKE_HUNG_AGENTS: join(this.world.dir, "hung-agents"),
     };
   }
 

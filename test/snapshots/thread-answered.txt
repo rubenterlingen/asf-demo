@@ -32,7 +32,7 @@ asf-demo[bot] reviewed (COMMENT):
   > src/fetch.ts:10: **1 · Standards**: `data` says nothing; name it `pages`.
     ↳ ruben: Why `pages`?
 
-## while comment-response works
+## while plan works
 
 PR #8 from agent/7
 Labels: agent, agent:working
@@ -45,7 +45,7 @@ asf-demo[bot] reviewed (COMMENT):
 asf-demo[bot]:
   Thinking…
 
-  - [ ] **Comment response**
+  - [ ] **Plan**
 
 ## when the runs are over
 

@@ -35,10 +35,10 @@ const reviewed = (body: string, ...comments: string[]) => ({
 });
 
 test("a question on a PR is answered", async () => {
-  const talk = pr("agent", "agent:review");
+  const talk = pr("agent");
 
   await talk.comment("ruben", "Why is it called fetchAll?");
-  await talk.settle({ "comment-response": [{ reply: "It fetches every page, not just the first." }] });
+  await talk.settle({ "plan-pr": [{ reply: "It fetches every page, not just the first." }] });
 
   matchSnapshot("question-answered", talk.timeline);
 });
@@ -123,7 +123,7 @@ test("agent on a PR starts its review", async () => {
   matchSnapshot("agent-pr", talk.timeline);
 });
 
-test("fix 1 and 3: a reply to the review starts a comment response", async () => {
+test("fix 1 and 3: a reply to the review starts plan", async () => {
   const talk = pr("agent");
 
   await talk.label("ruben", "agent:review");
@@ -139,7 +139,7 @@ test("fix 1 and 3: a reply to the review starts a comment response", async () =>
   });
   await talk.comment("ruben", "Fix 1 and 3.");
   await talk.settle({
-    "comment-response": [{ reply: "I renamed it and took the dead branch out, in one commit." }],
+    "plan-pr": [{ reply: "I renamed it and took the dead branch out, in one commit." }],
   });
 
   matchSnapshot("fix-1-and-3", talk.timeline);
@@ -158,9 +158,10 @@ test("a failing run tries again quietly, then says it couldn't finish after 3 tr
   matchSnapshot("retries", talk.timeline);
 });
 
-test("a retry that can't be sent ends in the fallback reply", async () => {
+test("a retry whose mark can't be written ends in the fallback reply", async () => {
   const talk = ticket();
   world.gh.failStart = (_, inputs) => inputs.try !== "1";
+  world.gh.failCalls = (method, path) => method === "POST" && path.endsWith("/git/refs");
 
   await talk.label("ruben", "agent:implement");
   await talk.settle({ implement: [fails] });
@@ -179,7 +180,7 @@ test("a reply in a review thread is answered in that thread, with nothing more o
   assert.ok(finding);
   await talk.replyInThread("ruben", finding, "Why `pages`?");
   await talk.settle({
-    "comment-response": [{ threadReply: { to: finding.id, body: "It holds the pages the API returned." } }],
+    "plan-pr": [{ threadReply: { to: finding.id, body: "It holds the pages the API returned." } }],
   });
 
   matchSnapshot("thread-answered", talk.timeline);
@@ -192,7 +193,7 @@ test("after a failed review, try again restarts it", async () => {
   await talk.settle({ review: [fails, fails, fails] });
   await talk.comment("ruben", "Try again.");
   await talk.settle({
-    "comment-response": [
+    "plan-pr": [
       {
         tools: {
           calls: [
@@ -208,14 +209,14 @@ test("after a failed review, try again restarts it", async () => {
   matchSnapshot("review-try-again", talk.timeline);
 });
 
-test("a fix a comment response pushes gets a review in the same run: the one review-fix round", async () => {
+test("a fix plan pushes gets a review in the same run: the one review-fix round", async () => {
   const talk = pr("agent");
 
   await talk.label("ruben", "agent:review");
   await talk.settle({ review: [reviewed("1 finding.", "**1 · Standards**: a long name.")] });
   await talk.comment("ruben", "Fix 1.");
   await talk.settle({
-    "comment-response": [
+    "plan-pr": [
       { commit: { file: "fix.md", content: "Shorter" }, reply: "I shortened the name, in one commit." },
     ],
     review: [reviewed("No findings.")],

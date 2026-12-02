@@ -4,15 +4,41 @@ import type { ConversationEntry } from "./conversation.ts";
 import type { Input } from "./input.ts";
 import type { Entry, PrSources } from "./retro.ts";
 import { GITHUB_KEY, repoPath, type SubjectRef, type TargetRepo } from "./subject.ts";
-import type { SubjectView, TicketHistory, TicketQuery, TicketTracker } from "./tracker.ts";
+import type { PollAsk, PollTags, SubjectView, TicketHistory, TicketQuery, TicketTracker } from "./tracker.ts";
 
 export class GitHubError extends Error {
   readonly status: number;
+  /** A rate limit's wait, as GitHub told it: how long to leave the API alone. */
+  readonly retryAfterMs: number | undefined;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, retryAfterMs?: number) {
     super(message);
     this.status = status;
+    this.retryAfterMs = retryAfterMs;
   }
+}
+
+/**
+ * What a response's rate headers say (Q289): the share of the hour's requests left, from
+ * `x-ratelimit-remaining` and `x-ratelimit-limit`; and for a 403 or 429 that is a rate limit, primary
+ * or secondary, how long GitHub says to wait: `retry-after`, else until `x-ratelimit-reset`.
+ */
+export function rateOf(
+  headers: Headers,
+  status: number,
+  now = Date.now(),
+): { share?: number; retryAfterMs?: number } {
+  const remaining = Number(headers.get("x-ratelimit-remaining") ?? NaN);
+  const limit = Number(headers.get("x-ratelimit-limit") ?? NaN);
+  const share = Number.isFinite(remaining) && limit > 0 ? remaining / limit : undefined;
+  const rate = share === undefined ? {} : { share };
+  if (status !== 403 && status !== 429) return rate;
+  const after = Number(headers.get("retry-after") ?? NaN);
+  if (Number.isFinite(after)) return { ...rate, retryAfterMs: Math.max(0, after * 1000) };
+  const reset = Number(headers.get("x-ratelimit-reset") ?? NaN);
+  if (Number.isFinite(reset) && (remaining === 0 || status === 429))
+    return { ...rate, retryAfterMs: Math.max(0, reset * 1000 - now) };
+  return rate;
 }
 
 /** Roles that may direct the factory: triage or higher. */
@@ -52,6 +78,33 @@ function api(apiUrl: string, credential: string) {
       );
     }
     return response;
+  }
+
+  /**
+   * A conditional GET, which GitHub answers 304 for free when what `etag` names hasn't changed;
+   * with the ETag for the next one.
+   */
+  async function probe(
+    path: string,
+    etag?: string,
+  ): Promise<{ changed: boolean; etag?: string; share?: number }> {
+    const response = await fetch(`${apiUrl}${path}`, {
+      headers: {
+        authorization: `Bearer ${credential}`,
+        accept: "application/vnd.github+json",
+        "x-github-api-version": "2022-11-28",
+        ...(etag ? { "if-none-match": etag } : {}),
+      },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    const { share, retryAfterMs } = rateOf(response.headers, response.status);
+    const rate = share === undefined ? {} : { share };
+    if (response.status === 304) return { changed: false, ...(etag ? { etag } : {}), ...rate };
+    const text = await response.text();
+    if (!response.ok)
+      throw new GitHubError(`GET ${path}: ${String(response.status)} ${text}`, response.status, retryAfterMs);
+    const next = response.headers.get("etag");
+    return { changed: true, ...(next ? { etag: next } : {}), ...rate };
   }
 
   /** One call, and GitHub's clock when it answered. */
@@ -94,7 +147,7 @@ function api(apiUrl: string, credential: string) {
     return (await graphqlAt(query, variables)).data as T;
   }
 
-  return { call, download, graphql, graphqlAt, request };
+  return { call, download, graphql, graphqlAt, probe, request };
 }
 
 /** A JWT that proves the caller is the App, valid for 9 minutes. */
@@ -181,7 +234,7 @@ export function issueRef(subject: SubjectRef): IssueRef {
 export const subjectOf = (ref: IssueRef): SubjectRef => ({ repo: ref.repo, key: String(ref.number) });
 
 export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
-  const { call, download, graphql, graphqlAt, request } = api(apiUrl, token);
+  const { call, download, graphql, graphqlAt, probe, request } = api(apiUrl, token);
   const issuePath = (subject: IssueRef) =>
     `/repos/${repoPath(subject.repo)}/issues/${String(subject.number)}`;
 
@@ -353,6 +406,10 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
         open: subject.state === "OPEN",
         labels: subject.labels.nodes.map((label) => label.name),
         headRef: subject.headRefName,
+        ...(subject.__typename === "PullRequest" && subject.author
+          ? { author: loginOf(subject.author) }
+          : {}),
+        ...(subject.headRefOid ? { headOid: subject.headRefOid } : {}),
         fromFork: subject.isCrossRepository ?? false,
         snapshot: {
           subject: {
@@ -419,6 +476,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
         createdAt: pr.createdAt,
         author: pr.author?.login ?? "ghost",
         association: pr.authorAssociation,
+        byApp: pr.viewerDidAuthor,
         headRef: pr.headRefName,
         labels: pr.labels.nodes.map((label) => label.name),
         comments: await allComments(pr),
@@ -552,6 +610,41 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       }
     },
 
+    /** Reacts to a ticket or PR itself with 👀, as to an edit of its body. */
+    async reactSeenSubject(ref: IssueRef): Promise<void> {
+      await call("POST", `${issuePath(ref)}/reactions`, { content: "eyes" });
+    },
+
+    /**
+     * Whether a subject may have changed since `tags`: conditional reads of its issue, its comments
+     * updated at or after `since`, and a PR's reviews and review comments. Reviews have no `since`:
+     * past their first 100, a new one shows only at the next task boundary's read.
+     */
+    async changedSince(
+      ref: IssueRef,
+      { kind, since, tags }: PollAsk,
+    ): Promise<{ changed: boolean; tags: PollTags; share?: number }> {
+      const after = encodeURIComponent(since);
+      const pull = `/repos/${repoPath(ref.repo)}/pulls/${String(ref.number)}`;
+      const paths = [
+        issuePath(ref),
+        `${issuePath(ref)}/comments?since=${after}&per_page=100`,
+        ...(kind === "pr"
+          ? [`${pull}/reviews?per_page=100`, `${pull}/comments?since=${after}&per_page=100`]
+          : []),
+      ];
+      const next: PollTags = {};
+      let changed = false;
+      let share: number | undefined;
+      for (const path of paths) {
+        const answer = await probe(path, tags[path]);
+        if (answer.etag) next[path] = answer.etag;
+        changed ||= answer.changed;
+        if (answer.share !== undefined) share = Math.min(share ?? 1, answer.share);
+      }
+      return { changed, tags: next, ...(share === undefined ? {} : { share }) };
+    },
+
     /** Deletes a comment, a review comment's with `thread`; one that's gone already is fine. */
     async deleteComment(repo: TargetRepo, id: number, thread?: number): Promise<void> {
       try {
@@ -651,6 +744,14 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       return tickets
         .filter((t) => t.pull_request === undefined)
         .map((t) => ({ number: t.number, title: t.title, body: t.body ?? "", url: t.html_url }));
+    },
+
+    /** The numbers of the open tickets and PRs in `repo` with `label`, up to 100. */
+    async openWith(repo: TargetRepo, label: string): Promise<number[]> {
+      const query = `state=open&labels=${encodeURIComponent(label)}&per_page=100`;
+      return (await call<{ number: number }[]>("GET", `/repos/${repoPath(repo)}/issues?${query}`)).map(
+        (t) => t.number,
+      );
     },
 
     /**
@@ -800,10 +901,19 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
      */
     async postReview(
       subject: IssueRef,
-      review: { commit: string; body: string; comments: { path: string; line: number; body: string }[] },
+      review: {
+        commit: string;
+        body: string;
+        comments: { path: string; line: number; start_line?: number; body: string }[];
+      },
     ): Promise<number> {
       const path = `/repos/${repoPath(subject.repo)}/pulls/${String(subject.number)}/reviews`;
-      const comments = review.comments.map((c) => ({ ...c, side: "RIGHT" }));
+      // A range: GitHub takes its first line as start_line, and its side as start_side.
+      const comments = review.comments.map((c) => ({
+        ...c,
+        side: "RIGHT",
+        ...(c.start_line === undefined ? {} : { start_side: "RIGHT" }),
+      }));
       const posted = { commit_id: review.commit, event: "COMMENT", body: review.body, comments };
       return (await call<{ id: number }>("POST", path, posted)).id;
     },
@@ -821,6 +931,63 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       } catch (error) {
         if (!(error instanceof GitHubError && (error.status === 404 || error.status === 422))) throw error;
       }
+    },
+
+    /** Stores `content` as a blob in `repo`: its SHA. */
+    async createBlob(repo: TargetRepo, content: string): Promise<string> {
+      const path = `/repos/${repoPath(repo)}/git/blobs`;
+      return (await call<{ sha: string }>("POST", path, { content, encoding: "utf-8" })).sha;
+    },
+
+    /** A blob's content, as text. */
+    async readBlob(repo: TargetRepo, sha: string): Promise<string> {
+      const blob = await call<{ content: string; encoding: string }>(
+        "GET",
+        `/repos/${repoPath(repo)}/git/blobs/${sha}`,
+      );
+      return blob.encoding === "base64" ? Buffer.from(blob.content, "base64").toString("utf8") : blob.content;
+    },
+
+    /** Creates `ref`, a full ref name as `refs/factory/...`, pointing at `sha`. */
+    async createRef(repo: TargetRepo, ref: string, sha: string): Promise<void> {
+      await call("POST", `/repos/${repoPath(repo)}/git/refs`, { ref, sha });
+    },
+
+    /** The refs whose name under `refs/` starts with `prefix`, and what each points at. */
+    async matchingRefs(repo: TargetRepo, prefix: string): Promise<{ ref: string; sha: string }[]> {
+      type Rest = { ref: string; object: { sha: string } };
+      const refs = await call<Rest[]>("GET", `/repos/${repoPath(repo)}/git/matching-refs/${prefix}`);
+      return refs.map((r) => ({ ref: r.ref, sha: r.object.sha }));
+    },
+
+    /** Deletes a ref, named under `refs/`; one gone already is fine. */
+    async deleteRef(repo: TargetRepo, ref: string): Promise<void> {
+      try {
+        await call("DELETE", `/repos/${repoPath(repo)}/git/refs/${ref}`);
+      } catch (error) {
+        if (!(error instanceof GitHubError && (error.status === 404 || error.status === 422))) throw error;
+      }
+    },
+
+    /**
+     * The runs of `repo`'s workflows that aren't completed, newest first, from every page of its
+     * runs: their ID and their title, which names their queue (factory-events.yml's run-name).
+     */
+    async activeRuns(repo: string): Promise<{ id: number; title: string }[]> {
+      type Rest = {
+        total_count: number;
+        workflow_runs: { id: number; display_title: string; status: string }[];
+      };
+      const runs: Rest["workflow_runs"] = [];
+      for (let page = 1; ; page++) {
+        const { total_count, workflow_runs } = await call<Rest>(
+          "GET",
+          `/repos/${repo}/actions/runs?per_page=100&page=${String(page)}`,
+        );
+        runs.push(...workflow_runs);
+        if (workflow_runs.length < 100 || runs.length >= total_count) break;
+      }
+      return runs.filter((r) => r.status !== "completed").map((r) => ({ id: r.id, title: r.display_title }));
     },
 
     /** A PR's reviews, oldest first, up to 100; a review's time is when it was submitted. */
@@ -898,6 +1065,16 @@ export function githubIssues(gh: GitHub): TicketTracker {
   return {
     read: async (ticket) => gh.readSubject(issue(ticket)),
     mayDirect: async (ticket, login) => gh.mayDirect(issue(ticket).repo, login),
+    changed: async (ticket, ask) => gh.changedSince(issue(ticket), ask),
+    conditional: true,
+    retryAfter: (error) => (error instanceof GitHubError ? error.retryAfterMs : undefined),
+    // GitHub has no reactions on a review: its 👀 is the next reply.
+    seen: async (ticket, entry) => {
+      const { repo } = issue(ticket);
+      if (entry.kind === "body") await gh.reactSeenSubject(issue(ticket));
+      else if (entry.kind !== "review" && entry.id)
+        await gh.reactSeen(repo, Number(entry.id), entry.kind === "review comment");
+    },
     comment: async (ticket, body) => gh.createComment(issue(ticket), body),
     updateComment: async (ticket, id, body) => gh.updateComment(issue(ticket).repo, id, body),
     deleteComment: async (ticket, id) => gh.deleteComment(issue(ticket).repo, id),
@@ -950,9 +1127,18 @@ export type Ticket = CommentEntry & { number: number; url: string; open: boolean
 /** A label added to (`labeled`) or taken off (`unlabeled`) a subject, by `actor`. */
 export type LabelEvent = { action: "labeled" | "unlabeled"; label: string; actor: string; createdAt: string };
 
+/**
+ * An author's login as the REST API and the App's own login write it: GraphQL drops a bot's
+ * `[bot]`, which this puts back.
+ */
+const loginOf = (author: { __typename?: string; login: string }): string =>
+  author.__typename === "Bot" ? `${author.login}[bot]` : author.login;
+
 /** A PR as the REST API shows it. `closedAt` is null while it's open. */
 export type Pull = {
   number: number;
+  /** Who opened it: a bot's login ends in `[bot]`, as the App's does. */
+  author: string;
   url: string;
   open: boolean;
   merged: boolean;
@@ -967,6 +1153,7 @@ export type Pull = {
 };
 type RestPull = {
   number: number;
+  user: { login: string } | null;
   html_url: string;
   state: string;
   merged_at: string | null;
@@ -978,6 +1165,7 @@ type RestPull = {
 };
 const restPull = (p: RestPull): Pull => ({
   number: p.number,
+  author: p.user?.login ?? "ghost",
   url: p.html_url,
   open: p.state === "open",
   merged: p.merged_at !== null,
@@ -1036,11 +1224,12 @@ type SubjectNode = {
   state: "OPEN" | "CLOSED" | "MERGED";
   labels: { nodes: { name: string }[] };
   headRefName?: string;
+  headRefOid?: string;
   isCrossRepository?: boolean;
   title: string;
   body: string;
   createdAt: string;
-  author: { login: string } | null;
+  author: { __typename?: string; login: string } | null;
   viewerDidAuthor: boolean;
   lastEditedAt: string | null;
   editor: { login: string } | null;
@@ -1088,6 +1277,7 @@ type RetroNode = {
   createdAt: string;
   author: { login: string } | null;
   authorAssociation: string;
+  viewerDidAuthor: boolean;
   headRefName: string;
   labels: { nodes: { name: string }[] };
   comments: Page<EntryNode>;
@@ -1130,14 +1320,14 @@ const COMMENTS = `${PAGE} nodes { ${INPUT} }`;
 const REVIEW_COMMENT = `${INPUT} replyTo { databaseId } path line originalLine`;
 const REVIEWS = `${PAGE} nodes { ${INPUT} state commit { oid } comments(first: 100) { ${PAGE} nodes { ${REVIEW_COMMENT} } } }`;
 const SUBJECT =
-  "id url state title body createdAt author { login } viewerDidAuthor labels(first: 100) { nodes { name } } lastEditedAt editor { login }";
+  "id url state title body createdAt author { __typename login } viewerDidAuthor labels(first: 100) { nodes { name } } lastEditedAt editor { login }";
 
 const SUBJECT_QUERY = `query FactorySubject($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issueOrPullRequest(number: $number) {
       __typename
       ... on Issue { ${SUBJECT} comments(first: 100) { ${COMMENTS} } }
-      ... on PullRequest { ${SUBJECT} headRefName isCrossRepository
+      ... on PullRequest { ${SUBJECT} headRefName headRefOid isCrossRepository
         comments(first: 100) { ${COMMENTS} } reviews(first: 100) { ${REVIEWS} } }
     }
   }
@@ -1166,7 +1356,7 @@ const LABEL_CHANGE = "createdAt actor { login } label { name }";
 const RETRO_QUERY = `query FactoryRetroSources($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      id number title body url state createdAt headRefName author { login } authorAssociation
+      id number title body url state createdAt headRefName author { login } authorAssociation viewerDidAuthor
       labels(first: 100) { nodes { name } }
       comments(first: 100) { ${PAGE} nodes { ${ENTRY} } }
       reviews(first: 100) { ${HAS_MORE} nodes { ${ENTRY} state commit { oid } comments { totalCount } } }

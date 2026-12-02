@@ -26,6 +26,99 @@ jobs:
         with:
           args: -color
 
+  # The agents' own users on a real runner (runner/bin/agent-user.sh): what the tests' fake sudo
+  # can't show. As factory-agent or factory-plan, nothing of the runner's can be read, nor the
+  # other's folder and MCP config, and sudo is refused; each one's shared folder can be written,
+  # and the factory's files read.
+  agent-user:
+    runs-on: ubuntu-latest
+    env:
+      FACTORY_AGENT_USER: factory-agent
+      FACTORY_AGENT_DIR: /srv/factory-agent
+      FACTORY_AGENT_VIEW: /srv/factory-view
+      FACTORY_PLAN_USER: factory-plan
+      FACTORY_PLAN_DIR: /srv/factory-plan
+      FAKE_SECRET: ghs_fakeTokenOfTheRunner0123456789
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Plant the runner's files
+        run: |
+          git config --global user.name runner
+          chmod 644 ~/.gitconfig
+          mkdir -p "$RUNNER_TEMP/factory-repo"
+          echo "$FAKE_SECRET" > "$RUNNER_TEMP/factory-fake-token"
+          echo "$FAKE_SECRET" > "$RUNNER_TEMP/factory-repo/token"
+          chmod 644 "$RUNNER_TEMP/factory-fake-token" "$RUNNER_TEMP/factory-repo/token"
+      # Twice: a reused runner runs it again.
+      - name: The agents' own users
+        run: |
+          for again in 1 2; do
+            echo "Setting up the users, time $again of 2."
+            runner/bin/agent-user.sh "$FACTORY_AGENT_USER" "$FACTORY_AGENT_DIR" "$FACTORY_AGENT_VIEW" \
+              "$FACTORY_PLAN_USER" "$FACTORY_PLAN_DIR"
+          done
+      - name: Probe as the agents' users
+        run: |
+          failed=0
+          who="$FACTORY_AGENT_USER"
+          as() { sudo -n -u "$who" -- "$@"; }
+          cannot() {
+            if as "$@" > /dev/null 2>&1; then echo "::error::$who can: $*"; failed=1; else echo "$who can't: $*"; fi
+          }
+          can() {
+            if as "$@" > /dev/null; then echo "$who can: $*"; else echo "::error::$who can't: $*"; failed=1; fi
+          }
+          # Each one's MCP config and shared folder, as lib/runner.ts writes and shares them.
+          share() { setfacl -R -m "u:$1:rwX,d:u:$1:rwX,d:u:$(id -un):rwX" "$2"; }
+          mkdir "$FACTORY_AGENT_DIR/target" "$FACTORY_PLAN_DIR/plan-beside-probe"
+          share "$FACTORY_AGENT_USER" "$FACTORY_AGENT_DIR/target"
+          share "$FACTORY_PLAN_USER" "$FACTORY_PLAN_DIR/plan-beside-probe"
+          (umask 077 && echo "$FAKE_SECRET" > "$FACTORY_AGENT_DIR/factory-mcp.json")
+          setfacl -m "u:$FACTORY_AGENT_USER:rw" "$FACTORY_AGENT_DIR/factory-mcp.json"
+          (umask 077 && echo "$FAKE_SECRET" > "$FACTORY_PLAN_DIR/plan-beside-probe/factory-mcp.json")
+          setfacl -m "u:$FACTORY_PLAN_USER:rw" "$FACTORY_PLAN_DIR/plan-beside-probe/factory-mcp.json"
+          cannot ls "$RUNNER_TEMP"
+          cannot ls "$RUNNER_TEMP/_runner_file_commands"
+          cannot cat "$RUNNER_TEMP/factory-fake-token"
+          cannot cat "$RUNNER_TEMP/factory-repo/token"
+          cannot ls "$HOME"
+          cannot cat "$HOME/.gitconfig"
+          cannot cat "$GITHUB_WORKSPACE/package.json"
+          cannot cat "/proc/$$/environ"
+          cannot sudo -n true
+          cannot grep -rl "$FAKE_SECRET" "$RUNNER_TEMP" "$HOME"
+          cannot touch "$FACTORY_AGENT_DIR/planted"
+          cannot touch "$FACTORY_AGENT_VIEW/planted"
+          can cat "$FACTORY_AGENT_VIEW/package.json"
+          can cat "$FACTORY_AGENT_DIR/factory-mcp.json"
+          can mkdir "$FACTORY_AGENT_DIR/target/src"
+          can sh -c "echo work > '$FACTORY_AGENT_DIR/target/src/page.md'"
+          # Not the plan beside's folder, nor its MCP config.
+          cannot ls "$FACTORY_PLAN_DIR"
+          cannot ls "$FACTORY_PLAN_DIR/plan-beside-probe"
+          cannot cat "$FACTORY_PLAN_DIR/plan-beside-probe/factory-mcp.json"
+          cannot touch "$FACTORY_PLAN_DIR/plan-beside-probe/planted"
+
+          who="$FACTORY_PLAN_USER"
+          cannot ls "$RUNNER_TEMP"
+          cannot cat "$RUNNER_TEMP/factory-fake-token"
+          cannot cat "$HOME/.gitconfig"
+          cannot cat "/proc/$$/environ"
+          cannot sudo -n true
+          cannot touch "$FACTORY_PLAN_DIR/planted"
+          can cat "$FACTORY_AGENT_VIEW/package.json"
+          can cat "$FACTORY_PLAN_DIR/plan-beside-probe/factory-mcp.json"
+          can mkdir "$FACTORY_PLAN_DIR/plan-beside-probe/checkout"
+          can sh -c "echo answer > '$FACTORY_PLAN_DIR/plan-beside-probe/checkout/page.md'"
+          # Not the agent's folder, its checkout or its MCP config.
+          cannot ls "$FACTORY_AGENT_DIR"
+          cannot ls "$FACTORY_AGENT_DIR/target"
+          cannot cat "$FACTORY_AGENT_DIR/target/src/page.md"
+          cannot cat "$FACTORY_AGENT_DIR/factory-mcp.json"
+          exit "$failed"
+
   # The webhook receiver: a broken import from lib/ fails here, not on Vercel.
   web:
     runs-on: ubuntu-latest

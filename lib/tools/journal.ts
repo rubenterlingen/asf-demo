@@ -25,10 +25,27 @@ export function stagedPr(file: string): { title: string; body: string } | undefi
   return (done?.result as { staged?: { title: string; body: string } } | undefined)?.staged;
 }
 
-/** The task's hand-offs, in order: each task, and the ticket it names, when it does. */
-export function handOffs(file: string): { task: string; on?: string }[] {
+/** The task's hand-offs, in order: each task, the ticket it names, when it does, and its instruction. */
+export function handOffs(file: string): { task: string; on?: string; instruction?: string }[] {
   return readJournal(file)
     .filter((d) => d.tool === "hand_off")
-    .map((d) => (d.result as { handedOff: string; on: string } | undefined) ?? { handedOff: "", on: "" })
-    .map((r) => ({ task: r.handedOff, on: r.on }));
+    .map(
+      (d) =>
+        (d.result as { handedOff: string; on: string; instruction?: string } | undefined) ?? {
+          handedOff: "",
+          on: "",
+        },
+    )
+    .map((r) => ({ task: r.handedOff, on: r.on, ...(r.instruction ? { instruction: r.instruction } : {}) }));
+}
+
+/** What a plan beside a working task decided with direct_run (Q272): none when it didn't call it. */
+export type Direction =
+  | { directed: "carry_on"; note?: string }
+  | { directed: "redirect_implement"; instruction: string }
+  | { directed: "stop" };
+
+/** The plan's direct_run, when it made one. */
+export function directionOf(file: string): Direction | undefined {
+  return readJournal(file).find((d) => d.tool === "direct_run")?.result as Direction | undefined;
 }

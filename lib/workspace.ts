@@ -1,13 +1,14 @@
-// Prepares the runner for the agent: the target checkout on the run's branch, the App's git
-// identity and the agent's credentials, and the skills and instructions in the home folder (never
-// in the checkout). After each task, the runner pushes the run's branch from that checkout.
-import { execFile } from "node:child_process";
+// Prepares the runner for the agent: the runner's own clone of the target repo on the run's
+// branch, the agent's checkout copied from it, the App's git identity and the agent's credentials,
+// and the skills and instructions in the home folder (never in the checkout); and the runner's own
+// git, with no config but its own, which lib/deliver.ts pushes the agent's work with.
+import { execFile, spawn } from "node:child_process";
 import { appendFile, cp, mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { runAsAgent, runnerPath, type AsAgent } from "./agent-user.ts";
 import type { Kind, SubjectRef } from "./subject.ts";
 import { repoPath } from "./subject.ts";
-import { findSecret } from "./secrets.ts";
 import { afterCloseOf } from "./tasks.ts";
 
 const exec = promisify(execFile);
@@ -25,10 +26,15 @@ export type Workspace = {
   /** The agent's token, the git credential the agent works with: it only reads the repo. */
   agentToken: string;
   app: { login: string; id: number };
+  /** The runner's own clone, which the agent can't reach: the runner pushes from it. */
+  repo: string;
+  /** The agent's checkout, a copy of the runner's clone. */
   checkout: string;
   home: string;
   /** The asf-demo checkout: skills, docs and the CLAUDE.md template. */
   factoryRoot: string;
+  /** Where the agent sees `factoryRoot`: the same folder when it runs as the runner. */
+  factoryView: string;
 };
 
 /**
@@ -50,118 +56,207 @@ const credential = (serverUrl: string, token: string): [string, string] => [
   `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
 ];
 
+/** The runner's git's home folder, beside its clone: empty, as its config is the clone's alone. */
+const gitHome = (repo: string) => join(dirname(repo), "factory-git-home");
+
 /**
- * Git's environment variables for a command that uses `token` in place of the agent's: an empty
- * value first clears the credentials the global and the checkout's config give, so only this one
- * is sent.
+ * The environment of the runner's git, in its own clone: no global or system config, and a home of
+ * its own beside the clone, so only the clone's config counts, which only the runner writes. With
+ * the App's `token` as the clone's credential, which no config file holds.
  */
-function withToken(serverUrl: string, token: string): NodeJS.ProcessEnv {
+export function runnerGitEnv(repo: string, serverUrl: string, token: string): NodeJS.ProcessEnv {
   const [key, value] = credential(serverUrl, token);
   return {
-    GIT_CONFIG_COUNT: "2",
+    HOME: gitHome(repo),
+    PATH: runnerPath(),
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_COUNT: "1",
     GIT_CONFIG_KEY_0: key,
-    GIT_CONFIG_VALUE_0: "",
-    GIT_CONFIG_KEY_1: key,
-    GIT_CONFIG_VALUE_1: value,
+    GIT_CONFIG_VALUE_0: value,
   };
 }
 
-const cloneUrl = (serverUrl: string, subject: SubjectRef) => `${serverUrl}/${repoPath(subject.repo)}.git`;
+/** Git in the runner's own clone `repo`: its output, trimmed. */
+export const runnerGit =
+  (repo: string, serverUrl: string, token: string) =>
+  async (args: readonly string[], extra: NodeJS.ProcessEnv = {}): Promise<string> =>
+    (
+      await exec(
+        "git",
+        [
+          "--git-dir",
+          join(repo, ".git"),
+          "-c",
+          "core.hooksPath=/dev/null",
+          "-c",
+          "core.fsmonitor=false",
+          ...args,
+        ],
+        {
+          cwd: repo,
+          env: { ...runnerGitEnv(repo, serverUrl, token), ...extra },
+          maxBuffer: 256 * 1024 * 1024,
+        },
+      )
+    ).stdout.trim();
+
+export const cloneUrl = (serverUrl: string, subject: SubjectRef) =>
+  `${serverUrl}/${repoPath(subject.repo)}.git`;
 
 /**
  * Gives the agent a fresh git credential, `token`, in place of the one it had: a run outlasts an
- * installation token's hour, so each task gets its own.
+ * installation token's hour, so each task gets its own. The agent's own git writes it, as the
+ * agent's config is the agent's.
  */
-export async function setAgentToken(home: string, serverUrl: string, token: string): Promise<void> {
-  const env = { ...process.env, HOME: home };
-  await exec("git", ["config", "--global", ...credential(serverUrl, token)], { cwd: home, env });
+export async function setAgentToken(
+  as: AsAgent,
+  home: string,
+  serverUrl: string,
+  token: string,
+): Promise<void> {
+  await runAsAgent(as, "git", ["config", "--global", ...credential(serverUrl, token)], home);
 }
 
 export async function prepare(workspace: Workspace): Promise<{ branch: string }> {
-  const env = { ...process.env, HOME: workspace.home };
-  // The clone and the branch's checkout use the full token: a task's own may not read the repo.
-  const full = { ...env, ...withToken(workspace.serverUrl, workspace.token) };
-  const git = (cwd: string, ...args: string[]) => exec("git", args, { cwd, env: full });
+  const { repo, checkout, home } = workspace;
+  const git = runnerGit(repo, workspace.serverUrl, workspace.token);
+  const env = { ...process.env, PATH: runnerPath(), HOME: home };
   const setGlobal = (key: string, value: string) =>
-    exec("git", ["config", "--global", key, value], { cwd: workspace.home, env });
+    exec("git", ["config", "--global", key, value], { cwd: home, env });
+
+  // The runner's own clone. Blobless rather than shallow: the agent needs history, as implement's
+  // review against origin/main does.
+  const url = cloneUrl(workspace.serverUrl, workspace.subject);
+  await mkdir(dirname(repo), { recursive: true });
+  await mkdir(gitHome(repo), { recursive: true });
+  await exec("git", ["clone", "-q", "--filter=blob:none", url, repo], {
+    cwd: dirname(repo),
+    env: runnerGitEnv(repo, workspace.serverUrl, workspace.token),
+  });
+  const branch = branchFor(workspace);
+  const remote = await git(["ls-remote", "--heads", "origin", branch]);
+  await git(["--work-tree", repo, "checkout", "-q", ...(remote ? [branch] : ["-b", branch])]);
+  const { login, id } = workspace.app;
+  const name = login;
+  const email = `${String(id)}+${login}@users.noreply.github.com`;
+  await git(["config", "user.name", name]);
+  await git(["config", "user.email", email]);
+
+  // The agent's checkout: a copy of the clone, made before the agent ever ran.
+  await mkdir(dirname(checkout), { recursive: true });
+  await cp(repo, checkout, { recursive: true });
+  await appendFile(join(checkout, ".git/info/exclude"), ".sandcastle/\n");
 
   // Global config, so the agent's own commits and fetches use the same identity and its token.
-  const { login, id } = workspace.app;
-  await setGlobal("user.name", login);
-  await setGlobal("user.email", `${String(id)}+${login}@users.noreply.github.com`);
+  await mkdir(home, { recursive: true });
+  await setGlobal("user.name", name);
+  await setGlobal("user.email", email);
   await setGlobal(...credential(workspace.serverUrl, workspace.agentToken));
+  // The checkout is the runner's: an agent of its own OS user (lib/agent-user.ts) works in it too.
+  await setGlobal("safe.directory", checkout);
 
-  const url = cloneUrl(workspace.serverUrl, workspace.subject);
-  // Blobless rather than shallow: the agent needs history, as implement's review against origin/main does.
-  await git(workspace.home, "clone", "-q", "--filter=blob:none", url, workspace.checkout);
-  await appendFile(join(workspace.checkout, ".git/info/exclude"), ".sandcastle/\n");
+  await writeAgentHome(home, workspace.factoryRoot, workspace.factoryView);
+  return { branch };
+}
 
-  const branch = branchFor(workspace);
-  const remote = await git(workspace.checkout, "ls-remote", "--heads", "origin", branch);
-  await git(workspace.checkout, "checkout", "-q", ...(remote.stdout.trim() ? [branch] : ["-b", branch]));
-
-  // The same skills and instructions where each agent looks: Claude Code, then Copilot CLI.
-  const skills = join(workspace.factoryRoot, ".agents/skills");
+/**
+ * Writes the skills and instructions where each agent looks in `home`: Claude Code's, then
+ * Copilot CLI's, from `factoryRoot`, which the agent sees at `factoryView`.
+ */
+export async function writeAgentHome(home: string, factoryRoot: string, factoryView: string): Promise<void> {
+  const skills = join(factoryRoot, ".agents/skills");
   const instructions = (
-    await readFile(join(workspace.factoryRoot, "runner/action/agent-skills.md"), "utf8")
-  ).replaceAll("{{FACTORY}}", workspace.factoryRoot);
+    await readFile(join(factoryRoot, "runner/action/agent-skills.md"), "utf8")
+  ).replaceAll("{{FACTORY}}", factoryView);
   for (const [dir, file] of [
     [".claude", "CLAUDE.md"],
     [".copilot", "copilot-instructions.md"],
   ] as const) {
-    await mkdir(join(workspace.home, dir), { recursive: true });
-    await writeFile(join(workspace.home, dir, file), instructions);
+    await mkdir(join(home, dir), { recursive: true });
+    await writeFile(join(home, dir, file), instructions);
   }
   for (const dir of [".claude/skills", ".agents/skills"]) {
-    await cp(skills, join(workspace.home, dir), { recursive: true, dereference: true });
+    await cp(skills, join(home, dir), { recursive: true, dereference: true });
   }
-
-  return { branch };
 }
 
-export type Push = {
-  checkout: string;
-  subject: SubjectRef;
-  branch: string;
-  /** Where the target repo is, as in GITHUB_SERVER_URL. */
-  serverUrl: string;
-  /** The App's full token: the agent's can't push. */
-  token: string;
-  home: string;
-  /** The run's secret values: a push whose commits hold one, or a token's shape, is refused. */
-  secrets: readonly string[];
-};
-
 /**
- * Pushes the run's branch from the agent's checkout, when it has commits the target repo doesn't:
- * that branch only, to the target repo's URL, never forced. Returns whether it pushed. Git runs
- * with the home folder and PATH alone, without the checkout's hooks or file monitor, so the job's
- * other secrets stay out of reach of what the agent left in the checkout.
+ * Makes `checkout`, as `as` and so its own, a git repo of its own holding `commit`'s files from the
+ * runner's own clone `from.repo`, in one commit: nothing of the agent's checkout, neither its
+ * uncommitted work nor its git's config, hooks and history. Stopped by `signal`.
  */
-export async function pushBranch(push: Push): Promise<boolean> {
-  const env = { HOME: push.home, PATH: process.env.PATH, ...withToken(push.serverUrl, push.token) };
-  const git = async (...args: string[]) =>
-    (
-      await exec("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
-        cwd: push.checkout,
-        env,
-        maxBuffer: 256 * 1024 * 1024,
-      })
-    ).stdout.trim();
-  const ref = `refs/heads/${push.branch}`;
-  // New: on the run's branch, and on no branch of the target repo's as the checkout last fetched it.
-  const fresh = await git("rev-list", "--count", ref, "--not", "--remotes=origin");
-  if (fresh === "0") return false;
-  // What the push would publish: each new commit's message and the lines it adds, without the
-  // diff's own `+`, so a secret over several lines reads as it was written.
-  const added = (await git("log", "-p", "--format=%B", ref, "--not", "--remotes=origin"))
-    .split("\n")
-    .map((line) => line.replace(/^\+/, ""))
-    .join("\n");
-  const secret = findSecret(added, push.secrets);
-  if (secret) throw new Error(`The factory refused the push of ${push.branch}: its commits hold ${secret}.`);
-  await git("push", "--no-verify", "-q", cloneUrl(push.serverUrl, push.subject), `${ref}:${ref}`);
-  // The next task of the run starts from what is pushed: its own push holds only its own commits.
-  await git("update-ref", `refs/remotes/origin/${push.branch}`, ref);
-  return true;
+export async function snapshotCheckout(
+  from: { repo: string; serverUrl: string; token: string },
+  commit: string,
+  as: AsAgent,
+  checkout: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const cwd = dirname(checkout);
+  await runAsAgent(as, "mkdir", ["-p", checkout], cwd, signal);
+  const archive = spawn(
+    "git",
+    [
+      "--git-dir",
+      join(from.repo, ".git"),
+      "-c",
+      "core.hooksPath=/dev/null",
+      "archive",
+      "--format=tar",
+      commit,
+    ],
+    {
+      cwd: from.repo,
+      env: runnerGitEnv(from.repo, from.serverUrl, from.token),
+      signal,
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  const untar = as("tar", ["-x", "-C", checkout]);
+  const tar = spawn(untar.file, untar.args, {
+    cwd,
+    env: untar.env,
+    signal,
+    stdio: ["pipe", "ignore", "pipe"],
+  });
+  archive.stdout.pipe(tar.stdin);
+  const ended = (child: ReturnType<typeof spawn>, what: string) =>
+    new Promise<void>((done, failed) => {
+      let err = "";
+      child.stderr?.on("data", (chunk: Buffer) => (err += chunk.toString()));
+      child.on("error", failed);
+      child.on("close", (code) => {
+        if (code === 0) done();
+        else failed(new Error(`${what} failed (${String(code)}): ${err.trim()}`));
+      });
+    });
+  await Promise.all([ended(archive, "git archive"), ended(tar, "tar")]);
+  const git = (...args: string[]) => runAsAgent(as, "git", ["-C", checkout, ...args], cwd, signal);
+  await git("init", "-q");
+  await git("add", "-A");
+  await git(
+    "-c",
+    `user.name=${HOST_NAME}`,
+    "-c",
+    `user.email=${HOST_EMAIL}`,
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "-q",
+    "--no-verify",
+    "--allow-empty",
+    "-m",
+    `The files at ${commit}`,
+  );
+}
+
+/** The identity of a snapshot's one commit. */
+const HOST_NAME = "factory";
+const HOST_EMAIL = "factory@localhost";
+
+/** The commit the agent's checkout is at, as the agent's git reads it. */
+export async function headOf(as: AsAgent, checkout: string): Promise<string> {
+  return (await runAsAgent(as, "git", ["-C", checkout, "rev-parse", "HEAD"], checkout)).trim();
 }

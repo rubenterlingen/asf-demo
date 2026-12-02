@@ -16,6 +16,10 @@ export type SubjectView = {
   labels: string[];
   /** A PR's head branch. */
   headRef: string | undefined;
+  /** Who opened a PR, as the App's own login writes it: a bot's ends in `[bot]`. */
+  author?: string;
+  /** A PR's head commit; none where the tracker doesn't say. */
+  headOid?: string;
   /** A PR whose head branch is in a fork. */
   fromFork: boolean;
   /** The human input on the subject. */
@@ -52,6 +56,18 @@ export type TicketHistory = {
   labelHistoryCut: boolean;
 };
 
+/**
+ * What a tracker keeps between two of a run's polls of a subject, as its conditional requests need
+ * it: GitHub's ETag per read. Opaque to the runner.
+ */
+export type PollTags = Record<string, string>;
+
+/** A poll's ask: the subject's kind, what changed at or after `since` counts, and the last poll's tags. */
+export type PollAsk = { kind: Kind; since: string; tags: PollTags };
+
+/** A person's entry the run saw while it worked: its kind as a Change names it, and its ID; none for the body. */
+export type SeenEntry = { kind: "body" | "comment" | "review" | "review comment"; id?: string };
+
 /** An open ticket, as a list of them shows it. */
 export type OpenTicket = { ticket: TicketRef; title: string; body: string; url: string };
 
@@ -73,6 +89,22 @@ export type TicketTracker = {
    * the factory on the ticket: give it human input, and the go.
    */
   mayDirect(ticket: TicketRef, actor: string): Promise<boolean>;
+  /**
+   * Whether the subject may have changed since the last poll's `tags`, by conditional requests
+   * where the tracker takes them, which cost nothing when nothing changed; with the tags for the
+   * next poll, and the share of its rate limit left, where it says. A tracker without them answers
+   * `changed` every time, and the runner reads it all.
+   */
+  changed(ticket: TicketRef, ask: PollAsk): Promise<{ changed: boolean; tags: PollTags; share?: number }>;
+  /**
+   * Whether `changed` takes conditional requests: polling follows its schedule then (lib/listen.ts);
+   * a tracker without them is read every 30 s.
+   */
+  readonly conditional: boolean;
+  /** How long a failed call's `error` says to wait, in ms, as a rate limit does; undefined for any other error. */
+  retryAfter(error: unknown): number | undefined;
+  /** Shows a person that the run saw their entry, with 👀, where the tracker has reactions; once is enough. */
+  seen(ticket: TicketRef, entry: SeenEntry): Promise<void>;
   /** Posts a comment, as a working comment or a reply; returns its ID. */
   comment(ticket: TicketRef, body: string): Promise<number>;
   /** Replaces a comment's body, as the router rewrites a working comment; false when it's gone. */

@@ -15,3 +15,7 @@ Every target repo, its files, its code and its people may be hostile, so the age
 - On Copilot CLI the agent runs with `--allow-all-paths` (`lib/agent.ts`), as without it Copilot is denied every file outside the checkout, the retro's inputs and its skills too. So until the sandbox (#74) the agent may read the whole runner.
 - What a task may do is its row of tools in `lib/tasks.ts`; a task the table doesn't know gets none.
 - The App can't push files under `.github/workflows/`, so the prompts keep workflow changes out of the commits.
+
+## Update (2026-12-01)
+
+`factory:setup` runs as the agent user (`FACTORY_AGENT_USER`), through sudo and without sudo rights of its own, never as the runner. Plan works in the checkout first, so the setup script in its `package.json` may be the agent's own: run as the runner, it would read the runner's environment and tokens. With the agent user it gets that user's home and none of the runner's environment (`lib/setup.ts`).

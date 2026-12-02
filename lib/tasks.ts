@@ -1,13 +1,13 @@
 // The tasks a run does, one after the other, on one subject. The router picks a run's first task
-// (lib/routes.ts); a hand-off, or the runner's own rules (lib/runs.ts), the next. Each task is a
-// fresh CLI call with its prompt, runner/tasks/<task>/prompt.md, and its own factory tools. What a
-// task collects for its agent before the agent starts is in lib/prepare.ts.
+// from the subject's state (lib/router.ts); a hand-off, or the runner's own rules (lib/runs.ts), the next. Each task is a
+// CLI call with its prompt (promptOf), and the run's one list of factory tools,
+// whose rules are keyed to the task (lib/tools/tools.ts). What a task collects for its agent before
+// the agent starts is in lib/prepare.ts.
 import type { GitHub } from "./github.ts";
 import { RETRO } from "./labels.ts";
 import type { Mark } from "./reply.ts";
 import { RETRO_BRANCH, retroGate, type Gate } from "./retro.ts";
-import type { SubjectRef } from "./subject.ts";
-import type { ToolName } from "./tools/scope.ts";
+import { isWipBranch, ticketOfBranch, ticketQueue, type Kind, type SubjectRef } from "./subject.ts";
 import type { Trackers } from "./trackers.ts";
 
 export type TaskInfo = {
@@ -15,7 +15,7 @@ export type TaskInfo = {
   name: string;
   /**
    * False for a task human input never goes to: review, which a push starts. Its replies answer no
-   * input, so they leave the input for a comment response.
+   * input, so they leave the input for plan.
    */
   takesInput?: false;
   /**
@@ -27,8 +27,12 @@ export type TaskInfo = {
   mustReply?: true;
   /** Its open_pr needs the code review's result: a PR without it is refused, and the task fails. */
   mustReview?: true;
-  /** The runner runs the target's `factory:setup` (lib/setup.ts) first, as the task may change code and run the repo's checks. */
-  setup?: true;
+  /**
+   * The target's `factory:setup` (lib/setup.ts), once per job, for a task that may change code and
+   * run the repo's checks (Q223, Q227): `before`, the runner runs it before the agent; `asked`, the
+   * agent runs it with prepare_checkout when it will change code. Without it, never.
+   */
+  setup?: "before" | "asked";
   /** What the fallback reply calls the task's work: "I've finished <work>.", "I couldn't finish <work>." */
   work: string;
   /** The working comment's line while the task works. */
@@ -53,11 +57,6 @@ export type TaskInfo = {
    * has pushed new commits; with `reply`, it then posts the task's reply naming the PR.
    */
   pr?: { reply: boolean };
-  /**
-   * The factory tools its agent may call (lib/tools/): the server offers no other, and refuses any
-   * other by name. What isn't here, the task can't do.
-   */
-  tools: readonly ToolName[];
   /** The tasks its `hand_off` may start; none for most. */
   handsOffTo?: readonly string[];
   /** The agent's own time limit, in minutes, inside the run's. */
@@ -66,30 +65,28 @@ export type TaskInfo = {
   iterations: number;
 };
 
-/** The reads every task's agent gets, beside its writes. */
-const READ_TOOLS = ["read_conversation", "find_tickets", "read_checks"] as const;
-
 export const TASKS = {
+  // Every human input on a ticket or a PR (Q281, Q285): beside a working task too, as a plan of its
+  // own (lib/runner.ts), which may write nothing it keeps.
   plan: {
     name: "Plan",
+    setup: "asked",
     conversation: true,
     mustReply: true,
     work: "planning this",
     working: "Thinking…",
-    tools: [...READ_TOOLS, "reply", "write_plan", "hand_off", "set_labels", "file_ticket", "link_ticket"],
-    handsOffTo: ["implement"],
+    handsOffTo: ["implement", "review"],
     minutes: 17,
     iterations: 3,
   },
   implement: {
     name: "Implement",
-    setup: true,
+    setup: "before",
     conversation: true,
     work: "implementing this",
     working: "Building…",
     pr: { reply: true },
     mustReview: true,
-    tools: [...READ_TOOLS, "open_pr", "reply", "update_working_comment"],
     minutes: 27,
     iterations: 5,
   },
@@ -99,26 +96,13 @@ export const TASKS = {
     takesInput: false,
     work: "reviewing this",
     working: "Reviewing…",
-    tools: [...READ_TOOLS, "submit_review"],
     minutes: 17,
-    iterations: 3,
-  },
-  "comment-response": {
-    name: "Comment response",
-    setup: true,
-    conversation: true,
-    mustReply: true,
-    work: "answering you",
-    working: "Thinking…",
-    tools: [...READ_TOOLS, "reply", "hand_off"],
-    handsOffTo: ["plan", "implement", "review"],
-    minutes: 12,
     iterations: 3,
   },
   // On a closed PR, where a reply starts nothing: agent:retro tries again.
   retro: {
     name: "Retro",
-    setup: true,
+    setup: "asked",
     takesInput: false,
     mustReply: true,
     work: "looking back at this PR",
@@ -126,7 +110,6 @@ export const TASKS = {
     tryAgain: "Add `agent:retro` to try again.",
     afterClose: { branchPrefix: RETRO_BRANCH, gate: retroGate },
     pr: { reply: false },
-    tools: [...READ_TOOLS, "file_retro_ticket", "open_pr", "reply", "read_run_log"],
     minutes: 27,
     iterations: 5,
   },
@@ -138,6 +121,23 @@ export const isTask = (name: string): name is TaskName => Object.hasOwn(TASKS, n
 
 /** The task's row; a task the table doesn't know is a plain one that takes input. */
 const info = (task: string): Partial<TaskInfo> => (isTask(task) ? TASKS[task] : {});
+
+/**
+ * A plan beside a working task (Q272, Q274): its time, which counts toward the run, never toward a
+ * task's restarts, and the tasks it sits beside. Beside any other task, input waits for the boundary.
+ */
+export const BESIDE = { minutes: 10, beside: ["implement", "review"] as readonly string[] };
+
+/**
+ * A task's prompt, under runner/tasks: its own `<task>/prompt.md`; plan's on a PR is `plan/pr.md`,
+ * and beside a working task `plan/beside.md`.
+ */
+export const promptOf = (task: string, kind: "ticket" | "pr", beside = false): string =>
+  task === "plan" && beside
+    ? "plan/beside.md"
+    : task === "plan" && kind === "pr"
+      ? "plan/pr.md"
+      : `${task}/prompt.md`;
 
 /** What the fallback reply calls a task's work; a task without its own words falls back to its name. */
 export const workOf = (task: string): string => info(task).work ?? task;
@@ -155,7 +155,10 @@ export const mustReply = (task: string): boolean => info(task).mustReply ?? fals
 export const mustReview = (task: string): boolean => info(task).mustReview ?? false;
 
 /** Whether the runner runs the target's `factory:setup` before a task; a task the table doesn't know, it doesn't. */
-export const runsSetup = (task: string): boolean => info(task).setup ?? false;
+export const runsSetup = (task: string): boolean => info(task).setup === "before";
+
+/** Whether a task may run `factory:setup` with prepare_checkout: one that may change code. */
+export const preparesCheckout = (task: string): boolean => info(task).setup !== undefined;
 
 /** The mark a successful task's replies carry: a task that takes no input answers none. */
 export const replyMark = (task: string): Mark | null => (takesInput(task) ? null : "answers-no-input");
@@ -173,14 +176,45 @@ export const ownerOfBranch = (branch: string | undefined): TaskName | undefined 
     return prefix !== undefined && branch?.startsWith(prefix) === true;
   });
 
+/**
+ * A branch the factory makes for its work: `agent/<key>` for a ticket's, or a task's own, as a
+ * retro's; never a `-wip` one.
+ */
+export const isFactoryBranch = (branch: string | undefined): boolean =>
+  !isWipBranch(branch) && (ticketOfBranch(branch) !== undefined || ownerOfBranch(branch) !== undefined);
+
+/**
+ * Whether a PR is the factory's own (Q283), which its runs push to: the App opened it, from a
+ * factory branch. The App opens PRs only from the branch of a run on a ticket it works on, so a
+ * person's PR is never the factory's, whatever its branch, as `agent/fix-typo` or `agent/7`.
+ */
+export const isFactoryPr = (pr: { author?: string; headRef?: string }, appLogin: string): boolean =>
+  pr.author === appLogin && isFactoryBranch(pr.headRef);
+
+/**
+ * The queue a subject's runs wait in, one at work at a time (Q304): a ticket's, `agent/<key>`,
+ * which its factory PRs share, as their head is `agent/<key>`; a retro's PR, from
+ * `agent/retro-<number>`, its own head, as no ticket's key is `retro-<number>`; any other PR
+ * `pr-<number>`. A run for the queue routes for each subject in it (lib/router.ts). The callers'
+ * workflows build the same key from the trigger (.github/workflows/factory-events.yml), which a
+ * run in the wrong one corrects.
+ */
+export const queueOf = (
+  subject: SubjectRef,
+  view: { kind: Kind; author?: string; headRef?: string | undefined },
+  appLogin: string,
+): string =>
+  view.kind === "ticket"
+    ? ticketQueue(subject.key)
+    : isFactoryPr(view, appLogin) && view.headRef
+      ? view.headRef
+      : `pr-${subject.key}`;
+
 /** How the runner delivers a task's PR, for a task whose commits go in one. */
 export const prOf = (task: string): TaskInfo["pr"] => info(task).pr;
 
 /** The working comment's line while a task works; a task without its own says it's thinking. */
 export const workingText = (task: string): string => info(task).working ?? "Thinking…";
-
-/** The factory tools a task's agent may call; a task the table doesn't know gets none. */
-export const toolsOf = (task: string): readonly ToolName[] => info(task).tools ?? [];
 
 /**
  * The task label, which shows people the task at work on a subject, and which a person adds to
