@@ -32,8 +32,9 @@ The tickets the PR names, as their ticket trackers had them when this run began,
    Read the diff cold: judge the code as it stands, not as the PR's body describes it. A finding a person already answered in its thread is settled: this review leaves it out. This step is done when both axes have reported, and every finding has its axis, and its file and changed line when it has one: a line the diff adds or changes, on the PR's side.
 
 4. Number the findings 1, 2, 3… across both axes, so a human can answer "fix 1 and 3". Write each one as `**<number> · Standards**` or `**<number> · Spec**`, then the finding in a sentence or two. A finding suggests a fix only when you've checked that it holds: against the repo's own code and docs, or a primary source for a platform rule, such as WAI-ARIA for accessibility. It names what you checked it against. When you couldn't check a fix, the finding says so, and names only the problem.
+   - A checked fix of a few lines in one place on the PR's diff goes in the finding as a GitHub suggestion: a ```suggestion block holding the replacement for exactly the lines the comment covers. A fix that spans several places, or reaches past the diff, stays text.
 5. Post the review with `submit_review`, in one call: a comment-only review on the head commit.
-   - `findings`: each finding anchored to a changed line, with its `path` and `line`, becomes an inline comment there; one without them goes in the summary.
+   - `findings`: each finding anchored to a changed line, with its `path` and `line`, becomes an inline comment there; one without them goes in the summary. A finding with a suggestion also sets `start_line`, the first line it replaces (`line` is the last); a one-line suggestion needs no `start_line`.
    - `summary`: short: the number of findings per axis and the worst one in each. Without a ticket, it says the PR's body stood in for the plan, as the PR closes no ticket. With no findings, it says so.
    - When GitHub rejects an anchor, `submit_review` posts the review once more with every finding in the summary, and says so.
 

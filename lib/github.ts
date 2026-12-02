@@ -893,10 +893,19 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
      */
     async postReview(
       subject: IssueRef,
-      review: { commit: string; body: string; comments: { path: string; line: number; body: string }[] },
+      review: {
+        commit: string;
+        body: string;
+        comments: { path: string; line: number; start_line?: number; body: string }[];
+      },
     ): Promise<number> {
       const path = `/repos/${repoPath(subject.repo)}/pulls/${String(subject.number)}/reviews`;
-      const comments = review.comments.map((c) => ({ ...c, side: "RIGHT" }));
+      // A range: GitHub takes its first line as start_line, and its side as start_side.
+      const comments = review.comments.map((c) => ({
+        ...c,
+        side: "RIGHT",
+        ...(c.start_line === undefined ? {} : { start_side: "RIGHT" }),
+      }));
       const posted = { commit_id: review.commit, event: "COMMENT", body: review.body, comments };
       return (await call<{ id: number }>("POST", path, posted)).id;
     },

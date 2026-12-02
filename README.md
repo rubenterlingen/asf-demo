@@ -53,7 +53,7 @@ Beside the tools' reads, the runner puts what the agent needs of the ticket trac
 task's prompt (the conversation, the tickets a reviewed PR closes) or in the retro's inputs. A task
 whose prompt asks for a reply (plan, retro: `mustReply` in `lib/tasks.ts`) that
 signals completion without one has failed, and the run tries again. A review's reply is its
-review, through `submit_review`. Why:
+review, through `submit_review`, whose findings carry a one-click suggestion when the fix is checked and small. Why:
 [`docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md`](docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md).
 
 The agent commits; after each task that succeeded, the runner pushes the run's branch alone, when

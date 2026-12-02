@@ -55,12 +55,12 @@ export type Checklist = { steps: ChecklistStep[]; done: number; heard?: string[]
  * work, and the run's checklist: it isn't a reply. A retry takes its failed try's comment over,
  * and starts at the checklist's first step that isn't done. A tag from before checklists has none.
  */
-export const workingTag = (run: string, task?: string, checklist?: Checklist): string => {
+export const workingTag = (run: string, task?: string, checklist?: Checklist, tries = 1): string => {
   const steps = checklist?.steps
     .map((step) => `${step.task}@${step.key}${step.end ? `!${step.end}` : ""}`)
     .join(",");
   const notes = steps && checklist?.notes ? ` notes=${encodeURIComponent(checklist.notes)}` : "";
-  return `<!-- factory-working ${run}${task ? ` task=${task}` : ""}${steps ? ` steps=${steps} done=${String(checklist?.done ?? 0)}` : ""}${notes} -->`;
+  return `<!-- factory-working ${run}${task ? ` task=${task}` : ""}${steps ? ` steps=${steps} done=${String(checklist?.done ?? 0)}` : ""}${notes}${tries > 1 ? ` try=${String(tries)}` : ""} -->`;
 };
 
 /**
@@ -89,22 +89,27 @@ export function checklistLines(
 export const workingBody = (
   text: string,
   run: string,
-  { task, checklist, name }: { task: string; checklist?: Checklist; name?: (step: ChecklistStep) => string },
+  {
+    task,
+    checklist,
+    name,
+    tries,
+  }: { task: string; checklist?: Checklist; name?: (step: ChecklistStep) => string; tries?: number },
 ): string => {
   const list = checklist?.steps.length ? `\n\n${checklistLines(checklist, name ?? ((s) => s.task))}` : "";
-  return `${text}${list}\n\n${workingTag(run, task, checklist)}`;
+  return `${text}${list}\n\n${workingTag(run, task, checklist, tries)}`;
 };
 
 /** Only the line at the very end of a body is its tag: one quoted or pasted above it isn't. */
 const TAIL = new RegExp(
-  String.raw`\s*<!-- factory-(?:reply (\S+) (\S+)(?: (${MARKS.join("|")}))?(?: task=(\S+))?(?: tries=(\d+))?|(paused)|working (\S+)(?: task=(\S+))?(?: steps=(\S+) done=(\d+)(?: notes=(\S+))?)?) -->\s*$`,
+  String.raw`\s*<!-- factory-(?:reply (\S+) (\S+)(?: (${MARKS.join("|")}))?(?: task=(\S+))?(?: tries=(\d+))?|(paused)|working (\S+)(?: task=(\S+))?(?: steps=(\S+) done=(\d+)(?: notes=(\S+))?)?(?: try=(\d+))?) -->\s*$`,
 );
 
 /** What ends a body, and `text`, the rest of it. */
 export type Ending = { text: string } & (
   | { kind: "reply"; tag: Tag }
   | { kind: "pause" }
-  | { kind: "working"; run: string; task: string | null; checklist?: Checklist }
+  | { kind: "working"; run: string; task: string | null; checklist?: Checklist; tries: number }
   | { kind: "none" }
 );
 
@@ -125,8 +130,21 @@ function parseChecklist(steps: string, done: string, notes: string | undefined):
 export function readTag(body: string): Ending {
   const match = TAIL.exec(body);
   if (!match) return { text: body, kind: "none" };
-  const [all, run = "", startedAt = "", mark, task, tries, pause, working, workingTask, steps, done, notes] =
-    match;
+  const [
+    all,
+    run = "",
+    startedAt = "",
+    mark,
+    task,
+    tries,
+    pause,
+    working,
+    workingTask,
+    steps,
+    done,
+    notes,
+    workingTry,
+  ] = match;
   const text = body.slice(0, body.length - all.length);
   if (pause) return { text, kind: "pause" };
   if (working) {
@@ -135,6 +153,7 @@ export function readTag(body: string): Ending {
       kind: "working",
       run: working,
       task: workingTask ?? null,
+      tries: Number(workingTry ?? 1),
       ...(steps && done ? { checklist: parseChecklist(steps, done, notes) } : {}),
     };
   }
@@ -183,6 +202,8 @@ export type WorkingComment = {
   run: string;
   task: string | null;
   checklist?: Checklist;
+  /** The try the comment's work is: the pending retry's, when a failed try left it. */
+  tries: number;
   createdAt: string;
   thread?: number;
 };
@@ -197,6 +218,7 @@ export const workingComments = ({ replies }: History): WorkingComment[] =>
             commentId,
             run: ending.run,
             task: ending.task,
+            tries: ending.tries,
             ...(ending.checklist ? { checklist: ending.checklist } : {}),
             createdAt,
             ...(thread === undefined ? {} : { thread }),

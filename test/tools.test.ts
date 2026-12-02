@@ -470,6 +470,29 @@ test("a review is a comment, and on GitHub's 422 its findings move into the summ
   assert.match(world.gh.subject(8).reviews[0]?.body ?? "", new RegExp(`${REPLY_TAG}$`));
 });
 
+test("a review's finding with a start_line is a multi-line comment on the PR's side, for a suggestion that replaces those lines", async () => {
+  world.gh.addSubject(8, "pr", "agent/7");
+  tools = await Tools.start(world, { task: "review", key: "8" });
+  const suggestion = "**1 · Standards** Name it.\n\n```suggestion\nconst a = 1;\nconst b = 2;\n```";
+
+  const posted = await tools.call("submit_review", {
+    summary: "One finding.",
+    findings: [
+      { path: "src/a.ts", start_line: 4, line: 5, body: suggestion },
+      { path: "src/b.ts", start_line: 7, line: 7, body: "One line." },
+    ],
+  });
+
+  assert.equal(posted.isError, false, posted.text);
+  assert.deepEqual(world.gh.appReviews(8)[0]?.comments, [
+    `src/a.ts:4-5 ${suggestion}`,
+    "src/b.ts:7 One line.",
+  ]);
+  const [range, single] = world.gh.subject(8).reviews.flatMap((r) => r.comments);
+  assert.deepEqual([range?.side, range?.startLine], ["RIGHT", 4]);
+  assert.deepEqual([single?.side, single?.startLine], ["RIGHT", undefined], "a one-line anchor has no start");
+});
+
 test("a retro files at most 10 retro tickets, with agent and retro, and adds to the target's only", async () => {
   world.gh.addSubject(8, "pr", "agent/7");
   world.gh.addSubject(5, "ticket");

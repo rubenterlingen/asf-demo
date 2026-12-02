@@ -113,7 +113,7 @@ const isTaskLabel = (label: string): boolean => /^agent(?::|$)/.test(label);
 const bodyOf = (view: SubjectView): string =>
   view.conversation.find((entry) => entry.kind.endsWith("body"))?.body ?? "";
 
-type Finding = { path?: string; line?: number; body: string };
+type Finding = { path?: string; line?: number; start_line?: number; body: string };
 
 /** A ticket's or PR's conversation as `read_conversation` returns it, each entry marked may_direct. */
 function conversationOf(view: SubjectView, subject: SubjectRef) {
@@ -178,9 +178,13 @@ const ranIn = (scope: ToolScope, repo: SubjectRef["repo"]) =>
       : [],
   );
 
+/** A finding's lines: `5`, or `4-5` for a range. */
+const rangeOf = ({ start_line, line }: Finding): string =>
+  start_line && line && start_line < line ? `${String(start_line)}-${String(line)}` : String(line);
+
 /** A finding in the review's summary, as it reads where no line holds it. */
 const findingLine = (finding: Finding): string =>
-  `- ${finding.path ? `\`${finding.path}${finding.line ? `:${String(finding.line)}` : ""}\`: ` : ""}${finding.body.trim()}`;
+  `- ${finding.path ? `\`${finding.path}${finding.line ? `:${rangeOf(finding)}` : ""}\`: ` : ""}${finding.body.trim()}`;
 
 const TOOLS: Record<ToolName, Tool> = {
   read_conversation: {
@@ -317,6 +321,7 @@ const TOOLS: Record<ToolName, Tool> = {
           : step.task;
       const body = workingBody(line, ending.run, {
         task: ending.task ?? scope.task,
+        tries: ending.tries,
         ...(ending.checklist ? { checklist: ending.checklist } : {}),
         name,
       });
@@ -526,7 +531,8 @@ const TOOLS: Record<ToolName, Tool> = {
       summary: { type: "string", description: "The review's summary, in Markdown." },
       findings: {
         type: "findings",
-        description: "The findings: each a body, with the path and line of a line the PR adds or changes.",
+        description:
+          "The findings: each a body, with the path and line of a line the PR adds or changes. Add start_line, the range's first line, for a comment on several lines: a suggestion block replaces exactly the lines from start_line to line.",
       },
     },
     write: true,
@@ -543,7 +549,12 @@ const TOOLS: Record<ToolName, Tool> = {
       const ref = issueRef(subject);
       // The commit the run reviewed: a push since then gets a review of its own.
       const commit = scope.head ?? (await gh.pull(ref)).headOid;
-      const comments = inline.map((f) => ({ path: f.path ?? "", line: f.line ?? 0, body: f.body }));
+      const comments = inline.map((f) => ({
+        path: f.path ?? "",
+        line: f.line ?? 0,
+        ...(f.start_line && f.start_line < (f.line ?? 0) ? { start_line: f.start_line } : {}),
+        body: f.body,
+      }));
       try {
         return {
           review: await gh.postReview(ref, { commit, body: body(loose), comments }),
@@ -681,7 +692,12 @@ function schemaOf(param: Param): Record<string, unknown> {
   if (param.type === "findings") {
     const item = {
       type: "object",
-      properties: { path: { type: "string" }, line: { type: "number" }, body: { type: "string" } },
+      properties: {
+        path: { type: "string" },
+        line: { type: "number" },
+        start_line: { type: "number" },
+        body: { type: "string" },
+      },
       required: ["body"],
     };
     return { type: "array", items: item, description };
@@ -700,7 +716,8 @@ function fits(param: Param, value: unknown): boolean {
         return (
           typeof f?.body === "string" &&
           (f.path === undefined || typeof f.path === "string") &&
-          (f.line === undefined || typeof f.line === "number")
+          (f.line === undefined || typeof f.line === "number") &&
+          (f.start_line === undefined || typeof f.start_line === "number")
         );
       })
     );

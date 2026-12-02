@@ -440,6 +440,7 @@ test("a failed run hands its working comment to its retry, and its last try's fa
   await first.all();
   const retrying = world.gh.replies(7);
   const handedOver = world.gh.working(7);
+  await world.job({ number: 7, task: null, try: 2, claude: { complete: false } }).all();
   await world.job({ number: 7, task: null, try: 3, claude: { complete: false } }).all();
 
   assert.deepEqual(retrying, [], "a try that will be retried says nothing");
@@ -448,6 +449,18 @@ test("a failed run hands its working comment to its retry, and its last try's fa
   assert.deepEqual(world.gh.replies(7), [
     "I couldn't finish implementing this after 3 tries. Reply to try again.",
   ]);
+});
+
+test("a run that takes over a replaced retry counts the retry's try, not its own", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+
+  await world.job({ number: 7, claude: { complete: false } }).all();
+  assert.deepEqual(routed(), ["#7 try 2"], "the first try fails, and try 2 waits");
+  // Another run starts before try 2 does, and takes the working comment over as its own try 1.
+  const taker = world.job({ number: 7, task: null, try: 1, claude: { complete: false } });
+  await taker.all();
+
+  assert.deepEqual(routed(), ["#7 try 2", "#7 try 3"], "the taker is try 2, so its failure starts try 3");
 });
 
 test("a working comment someone deleted is fine: the run still replies", async () => {
@@ -1392,7 +1405,8 @@ test("a run that runs out of its own time tries again too; one cancelled by hand
   const timedOut = await slow.timeoutRun();
   await slow.end();
   const retried = routed();
-  const cancelled = world.job({ number: 7, task: "plan" });
+  // It takes the retry's working comment over, and so is its try 2.
+  const cancelled = world.job({ number: 7, task: "plan", try: 2 });
   await cancelled.begin();
   await cancelled.cancelRun();
   await cancelled.end();
@@ -1400,7 +1414,9 @@ test("a run that runs out of its own time tries again too; one cancelled by hand
   assert.equal(timedOut.code, 1);
   assert.deepEqual(retried, ["#7 try 2"]);
   assert.deepEqual(routed(), ["#7 try 2"], "no retry for the cancelled run");
-  assert.deepEqual(world.gh.replies(7), ["I couldn't finish planning this. Reply to try again."]);
+  assert.deepEqual(world.gh.replies(7), [
+    "I couldn't finish planning this after 2 tries. Reply to try again.",
+  ]);
 });
 
 test("a retry that can't be started ends the run as the last try would: the fallback, no working comment", async () => {

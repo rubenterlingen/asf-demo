@@ -93,7 +93,7 @@ _Avoid_: spec, refinement
 The task that hears every human input on a ticket or a PR, answers, plans and decides what runs; it may write, never next to a working task. On a ticket it grills and writes the plan; on a PR whose branch isn't the factory's, it only answers.
 
 **Review**:
-The task that checks a PR against its repo's standards and its ticket's plan, and leaves its findings for a human to act on. A human's review of a PR is human input.
+The task that checks a PR against its repo's standards and its ticket's plan, and leaves its findings for a human to act on. A finding whose fix is checked and a few lines in one place carries it as a one-click GitHub suggestion; applying one is a human commit, so review runs again. A human's review of a PR is human input.
 _Avoid_: code check, audit
 
 **Human gate**:

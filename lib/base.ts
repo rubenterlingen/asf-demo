@@ -69,6 +69,11 @@ export type RunState = {
   branch: string;
   /** When the run began, in ms: its time limit counts from here. */
   startedAt: number;
+  /**
+   * Which try the run is, when that isn't the one it was started as: a run that takes over a
+   * working comment does that comment's pending try (`WorkingComment.tries`).
+   */
+  tries?: number;
   /** The run's working comment on its subject; none when posting it failed. */
   workingComment?: number;
   /** The steps done, the one at work last when the run isn't over. */
@@ -119,12 +124,17 @@ const nameFor =
   (step: ChecklistStep): string =>
     isTask(step.task) ? stepName({ task: step.task, subject: subjectOf(run, step) }, run.subject) : step.task;
 
+/** The run as the state says it is: the try it does, when it took over a working comment's. */
+export const triedRun = (run: Run, state: Pick<RunState, "tries">): Run =>
+  state.tries === undefined ? run : { ...run, try: state.tries };
+
 /** The working comment's body for the run's state, with `line` on top. */
 export const workingNow = (run: Run, state: RunState, line: string): string =>
   workingBody(line, String(run.runId), {
     task: state.current?.task ?? state.checklist.steps.at(-1)?.task ?? "",
     checklist: state.checklist,
     name: nameFor(run),
+    tries: state.tries ?? run.try,
   });
 
 /** Rewrites the run's working comment; a comment that's gone stays gone. */
@@ -169,6 +179,8 @@ export async function beginRun(
   const earlier = routed.resumes?.checklist;
   const before = earlier ? earlier.steps.slice(0, earlier.done) : [];
   const state: RunState = {
+    // A run that takes a working comment over does its pending try, not the one it was started as.
+    ...(routed.resumes && routed.resumes.tries !== run.try ? { tries: routed.resumes.tries } : {}),
     kind: view.kind,
     branch,
     startedAt,
@@ -413,7 +425,7 @@ export async function wakeRun(ctx: BaseContext, run: Run, state: RunState): Prom
  * - The last try's failure, a cancellation, or a retry that can't be started: the working comment
  *   becomes the fallback reply, which leaves the input unanswered; after a failure, `needs-human`.
  */
-export async function endRun(ctx: BaseContext, run: Run, host: Host): Promise<unknown[]> {
+export async function endRun(ctx: BaseContext, started: Run, host: Host): Promise<unknown[]> {
   const errors: unknown[] = [];
   const attempt = async <T>(work: () => Promise<T>): Promise<T | undefined> => {
     try {
@@ -426,6 +438,7 @@ export async function endRun(ctx: BaseContext, run: Run, host: Host): Promise<un
   const state = await readState(ctx.stateFile);
   // Without state, the routing step started nothing.
   if (!state) return errors;
+  const run = triedRun(started, state);
   const tracker = ctx.trackers.of(run.subject);
   const end: RunEnd = state.end ?? {
     kind: "failed",
@@ -472,6 +485,8 @@ export async function endRun(ctx: BaseContext, run: Run, host: Host): Promise<un
   if (end.why) console.error(`The run failed: ${end.why}`);
   if (end.result !== "cancelled" && run.try < MAX_TRIES) {
     const retried = await attempt(async () => {
+      // The retry's own try is on the comment, for a run that takes it over first.
+      state.tries = run.try + 1;
       await showWorking(ctx, run, state, "Something went wrong: I'm trying again…");
       await host.startRun(run.subject, run.try + 1, await queueFor(ctx, run.subject));
       return true;

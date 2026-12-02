@@ -43,6 +43,9 @@ export type Comment = {
   /** A review comment's file and line. */
   path?: string;
   line?: number;
+  /** A multi-line review comment's first line and the side its lines are on. */
+  startLine?: number;
+  side?: string;
   /** A reply in a review thread: the ID of the thread's first comment. */
   replyTo?: number;
 };
@@ -512,7 +515,10 @@ export class FakeGitHub {
       .reviews.filter((r) => r.author === BOT_LOGIN)
       .map((r) => ({
         review: `${r.event ?? ""} ${readTag(r.body).text}`,
-        comments: r.comments.map((c) => `${c.path ?? ""}:${String(c.line ?? "")} ${c.body}`),
+        comments: r.comments.map(
+          (c) =>
+            `${c.path ?? ""}:${c.startLine === undefined ? "" : `${String(c.startLine)}-`}${String(c.line ?? "")} ${c.body}`,
+        ),
       }));
   }
 
@@ -793,7 +799,7 @@ export class FakeGitHub {
     }
     if (method === "POST" && (match = new RegExp(`^${repo}/pulls/(\\d+)/reviews$`).exec(path))) {
       const number = Number(match[1]);
-      type Finding = { path: string; line: number; body: string };
+      type Finding = { path: string; line: number; start_line?: number; side?: string; body: string };
       const posted = body as { body: string; event: string; commit_id?: string; comments?: Finding[] };
       if (this.rejectsInlineComments && posted.comments?.length) {
         return { status: 422, body: { message: "Pull request review thread line must be part of the diff" } };
@@ -806,6 +812,8 @@ export class FakeGitHub {
         ...this.newComment(viewer, c.body, (id) => `${this.subject(number).url}#discussion_r${String(id)}`),
         path: c.path,
         line: c.line,
+        ...(c.start_line === undefined ? {} : { startLine: c.start_line }),
+        side: c.side ?? "",
       }));
       return { status: 200, body: { id: review.id } };
     }

@@ -39,6 +39,7 @@ import {
   settleRun,
   showWorking,
   taskTag,
+  triedRun,
   wakeRun,
   writeState,
   type BaseContext,
@@ -238,9 +239,11 @@ const jobEndsAt = (state: RunState) => state.startedAt + JOB_MINUTES * 60_000;
  * Runs the run's tasks from the state Begin wrote, until the run ends, reaches a limit or a task
  * fails; the state then says which, for the run's end step, and so does what it returns.
  */
-export async function runTasks(ctx: RunnerContext): Promise<RunState["end"]> {
-  const state = await readState(ctx.stateFile);
+export async function runTasks(started: RunnerContext): Promise<RunState["end"]> {
+  const state = await readState(started.stateFile);
   if (!state) return undefined;
+  // A run that took a working comment over does its pending try (lib/base.ts triedRun).
+  const ctx = { ...started, run: triedRun(started.run, state) };
   const ears: Ears = { listener: new Listener(pollSteps(ctx)), queue: [], notes: [] };
   await shareRunFiles(ctx);
   // The run's one tool server, as the runner: the agent's config holds its URL and the task's

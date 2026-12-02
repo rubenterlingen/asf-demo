@@ -892,15 +892,17 @@ test("a failed retro tries again by its own count, whatever needs-human and the 
   pr.labels.push("agent:retro", "needs-human");
   for (let i = 0; i < 3; i++) reply(20, "review");
   const first = world.job({ number: 20, task: "retro", claude: { complete: false } });
+  const second = world.job({ number: 20, task: "retro", try: 2, claude: { complete: false } });
   const last = world.job({ number: 20, task: "retro", try: 3, claude: { complete: false } });
 
   await first.all();
   const retried = world.gh.workflowRuns.map(
     (run) => `#${run.inputs.number ?? ""} try ${run.inputs.try ?? ""}`,
   );
+  await second.all();
   await last.all();
 
   assert.deepEqual(retried, ["#20 try 2"]);
-  assert.equal(world.gh.workflowRuns.length, 1, "its third try is its last");
+  assert.equal(world.gh.workflowRuns.length, 2, "try 3 is the last: only tries 2 and 3 were started");
   assert.match(world.gh.replies(20).at(-1) ?? "", /after 3 tries\. Add `agent:retro` to try again\./);
 });
