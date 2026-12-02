@@ -132,7 +132,7 @@ test("the end pushes the run's own branch only, and only the new commits of a ru
 });
 
 test("implement's end opens the PR the agent staged with open_pr, and replies with it", async () => {
-  world.gh.addSubject(7, "ticket").body = "Ticket details.";
+  world.gh.addSubject(7, "ticket");
   world.gh.comment(7, "ruben", "Please add a page.");
   const job = world.job({
     number: 7,
@@ -158,7 +158,7 @@ test("implement's end opens the PR the agent staged with open_pr, and replies wi
     ["agent/7", "main", "Add a page", "Closes #7\n\nA page.", ["agent"]],
   );
   assert.deepEqual(world.gh.replies(7), [`I opened #${String(pr.number)}.`]);
-  assert.equal(world.gh.subject(7).body, `Ticket details.\n\nPull request: #${String(pr.number)}`);
+  assert.equal(world.gh.subject(7).body, `Pull request: #${String(pr.number)}`);
   assert.deepEqual(
     world.gh.tags(7).map((tag) => [tag.task, tag.mark, tag.run]),
     [["implement", null, `${job.runId}-1`]],

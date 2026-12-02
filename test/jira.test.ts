@@ -336,7 +336,11 @@ test("the go on Jira: plan hands off to implement, which goes on in the same run
 });
 
 test("implement on a Jira ticket opens its PR with the key at the title's start, and replies in Jira", async () => {
-  world.jira.addIssue(KEY, { summary: "Add a page", labels: ["agent", "agent:implement"] });
+  world.jira.addIssue(KEY, {
+    summary: "Add a page",
+    description: "Ticket details.",
+    labels: ["agent", "agent:implement"],
+  });
   const job = world.job({
     number: KEY,
     task: "implement",
@@ -354,7 +358,7 @@ test("implement on a Jira ticket opens its PR with the key at the title's start,
   const n = String(pr.number);
   assert.match(
     adfToMarkdown(world.jira.issue(KEY).description),
-    new RegExp(`^Pull request: \\[${REPO}#${n}\\]\\(.+/pull/${n}\\)$`),
+    new RegExp(`^Ticket details\\.\\n\\nPull request: \\[${REPO}#${n}\\]\\(.+/pull/${n}\\)$`),
   );
   const [reply] = world.jira.replies(KEY);
   assert.match(
