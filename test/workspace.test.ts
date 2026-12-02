@@ -58,9 +58,21 @@ function setUp(): Push {
 }
 
 const pushed = () =>
-  execFileSync("git", ["-C", join(dir, "git", "owner", "name.git"), "log", "--format=%s", "agent/7"], {
-    encoding: "utf8",
-  })
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "safe.bareRepository=all",
+      "-C",
+      join(dir, "git", "owner", "name.git"),
+      "log",
+      "--format=%s",
+      "agent/7",
+    ],
+    {
+      encoding: "utf8",
+    },
+  )
     .trim()
     .split("\n");
 
