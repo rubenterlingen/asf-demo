@@ -146,7 +146,8 @@ export async function prepare(workspace: Workspace): Promise<{ branch: string }>
 
   // The agent's checkout: a copy of the clone, made before the agent ever ran.
   await mkdir(dirname(checkout), { recursive: true });
-  await cp(repo, checkout, { recursive: true });
+  // Verbatim, so a tracked relative symlink isn't resolved to the runner's absolute path.
+  await cp(repo, checkout, { recursive: true, verbatimSymlinks: true });
   await appendFile(join(checkout, ".git/info/exclude"), ".sandcastle/\n");
 
   // Global config, so the agent's own commits and fetches use the same identity and its token.
