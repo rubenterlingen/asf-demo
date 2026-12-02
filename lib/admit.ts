@@ -3,7 +3,7 @@
 // (F2): what it claims is read back from the tracker first (lib/rejection.ts verifyMark), and one
 // whose claim doesn't hold is deleted, never acted on.
 import { NEEDS_HUMAN } from "./labels.ts";
-import type { PendingMark } from "./pending.ts";
+import type { Checklist, PendingMark } from "./pending.ts";
 import { isPush, rejection, verifyMark } from "./rejection.ts";
 import type { Routed, RouterContext } from "./router.ts";
 import type { Step } from "./runs.ts";
@@ -14,8 +14,11 @@ import { isInputTrigger } from "./trigger.ts";
 
 /** What the queue's marks ask, per subject, once their claims are checked. */
 export type Asks = {
-  /** Per subject key: whether a person's checked trigger is there, and a hand-off's task. */
-  bySubject: Map<string, { human: boolean; handOff?: Step }>;
+  /**
+   * Per subject key: whether a person's checked trigger is there, a hand-off's task, and the
+   * checklist of a failed try's retry to carry on from.
+   */
+  bySubject: Map<string, { human: boolean; handOff?: Step; resume?: Checklist }>;
   /** The subjects of the marks, as read, which are queue members whatever their state, as a closed PR. */
   members: { subject: SubjectRef; view: SubjectView }[];
   accepted: PendingMark[];
@@ -84,6 +87,7 @@ export async function admit(router: RouterContext): Promise<Asks | undefined> {
     const ask = asks.bySubject.get(mark.subject.key) ?? { human: false };
     if (trigger) ask.human = true;
     if (handOff) ask.handOff = handOff;
+    if (mark.checklist && mark.checklist.done < mark.checklist.steps.length) ask.resume = mark.checklist;
     asks.bySubject.set(mark.subject.key, ask);
   }
   return asks;

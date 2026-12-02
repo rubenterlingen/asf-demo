@@ -2,15 +2,14 @@
 // run is, what it did, what it does next and how it ended (lib/base.ts, lib/runner.ts).
 import { existsSync } from "node:fs";
 import { readFile, rename, writeFile } from "node:fs/promises";
-import type { PendingMark } from "./pending.ts";
-import type { Checklist } from "./reply.ts";
+import type { Checklist, PendingMark } from "./pending.ts";
 import type { RouterContext } from "./router.ts";
 import { attemptName, type DoneStep, type Step } from "./runs.ts";
 import type { Kind, SubjectRef } from "./subject.ts";
 import type { TaskName } from "./tasks.ts";
 
 export type Run = {
-  /** The subject the run is on: where its working comment is, and its concurrency. */
+  /** The subject the run is on, and its concurrency. */
   subject: SubjectRef;
   /** The run on its host, and which attempt of it this is: a re-run is a run of its own. */
   runId: number;
@@ -40,12 +39,12 @@ export type RunState = {
   /** When the run began, in ms: its time limit counts from here. */
   startedAt: number;
   /**
-   * Which try the run is, when that isn't the one it was started as: a run that takes over a
-   * working comment does that comment's pending try (`WorkingComment.tries`).
+   * Which try the run is, when that isn't the one it was started as: a run does the pending try
+   * its subject's marks ask for.
    */
   tries?: number;
-  /** The run's working comment on its subject; none when posting it failed. */
-  workingComment?: number;
+  /** The note of where the run stopped at a limit, a comment on its subject; none before it stops. */
+  pauseNote?: number;
   /** The steps done, the one at work last when the run isn't over. */
   checklist: Checklist;
   /** What the steps done did, beside the checklist. */

@@ -8,6 +8,17 @@
 import type { GitHub } from "./github.ts";
 import { parseRepo, repoPath, type SubjectRef, type TargetRepo } from "./subject.ts";
 
+/** A step of a run's checklist: a task, on a subject by its key. */
+export type ChecklistStep = { task: string; key: string };
+
+/**
+ * A run's checklist: its steps so far, of which the first `done` are over. The step at `done`, when
+ * there is one, is the one at work, or the one a retry starts at. `notes` is what a failed try
+ * leaves for the step at `done`: its own note, what plans beside it left for after it (carry_on),
+ * and an instruction a redirect gave; the retry hands them to it.
+ */
+export type Checklist = { steps: ChecklistStep[]; done: number; notes?: string };
+
 /**
  * One trigger's ask of a queue. A mark is a pointer, not authority (F2): anyone who may push can
  * write a ref, so the router checks what it points at on the tracker before it acts on it
@@ -31,6 +42,11 @@ export type PendingMark = {
    * (lib/reply.ts handOffBody), which only the App can write.
    */
   handOff?: number;
+  /**
+   * A failed try's checklist, on the retry's mark: the retry carries on from its first step not
+   * done, with the notes the failed try left.
+   */
+  checklist?: Checklist;
   /** When it was written, as an ISO time: the sweep starts a run for marks left too long. */
   createdAt: string;
 };
@@ -86,6 +102,7 @@ export function refMarks(gh: GitHub, repo: TargetRepo, writer: string): PendingM
         try: mark.try,
         ...(mark.trigger ? { trigger: mark.trigger } : {}),
         ...(mark.handOff === undefined ? {} : { handOff: mark.handOff }),
+        ...(mark.checklist ? { checklist: mark.checklist } : {}),
         createdAt,
       };
       const sha = await gh.createBlob(repo, JSON.stringify(stored));
@@ -106,6 +123,7 @@ export function refMarks(gh: GitHub, repo: TargetRepo, writer: string): PendingM
             try: stored.try,
             ...(stored.trigger ? { trigger: stored.trigger } : {}),
             ...(typeof stored.handOff === "number" ? { handOff: stored.handOff } : {}),
+            ...(isChecklist(stored.checklist) ? { checklist: stored.checklist } : {}),
             createdAt: stored.createdAt,
           });
         } catch (error) {
@@ -119,6 +137,17 @@ export function refMarks(gh: GitHub, repo: TargetRepo, writer: string): PendingM
     },
   };
 }
+
+/** Whether a stored value is a checklist: a mark anyone may write can hold anything. */
+const isChecklist = (value: unknown): value is Checklist => {
+  const list = value as Partial<Checklist> | undefined;
+  return (
+    typeof list?.done === "number" &&
+    Array.isArray(list.steps) &&
+    list.steps.every((s) => typeof s?.task === "string" && typeof s.key === "string") &&
+    (list.notes === undefined || typeof list.notes === "string")
+  );
+};
 
 /** The marks on `subject`, of those given. */
 export const marksOn = (marks: readonly PendingMark[], subject: SubjectRef): PendingMark[] =>

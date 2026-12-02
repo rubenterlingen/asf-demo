@@ -6,11 +6,12 @@
 // runs low, or after it said to wait, until a probe shows it recovered; not at all while it says to
 // wait (Q289). Only
 // the entries of people who may direct the factory count: the snapshot holds nothing else (not
-// the factory's own comments, nor the edits to its working comment, nor reactions or labels).
+// the factory's own comments, nor reactions or labels).
 // Each new entry gets 👀 once, through its tracker, and goes to `hear`, which hands it to a plan
 // (lib/runner.ts). Host-agnostic: the trackers do the reads and the reactions.
 import type { ConversationEntry } from "./conversation.ts";
 import { items, type Item } from "./input.ts";
+import { handledBefore } from "./reply.ts";
 import { describeSubject, type Kind, type SubjectRef } from "./subject.ts";
 import type { PollTags, SubjectView, TicketTracker } from "./tracker.ts";
 import type { Trackers } from "./trackers.ts";
@@ -117,10 +118,13 @@ export class Listener {
 
   /**
    * Takes in a read a task starts from: the task answers what's new in it itself, so it isn't
-   * heard, but it gets its 👀. A subject's first read is what was there before the run listened.
+   * heard, but it gets its 👀. A subject's first read is what was there before the run listened:
+   * what no reply has handled yet, the input that started the run, gets its 👀 there.
    */
   async absorb(tracker: TicketTracker, subject: SubjectRef, view: SubjectView): Promise<void> {
+    const first = !this.known.has(describeSubject(subject));
     await this.take(tracker, subject, this.fresh(subject, view));
+    if (first) await this.greet(tracker, subject, view);
   }
 
   /**
@@ -132,7 +136,9 @@ export class Listener {
       if (this.known.has(describeSubject(ref))) continue;
       const tracker = trackers.of(ref);
       try {
-        await this.take(tracker, ref, this.fresh(ref, await tracker.read(ref), after));
+        const view = await tracker.read(ref);
+        await this.take(tracker, ref, this.fresh(ref, view, after));
+        await this.greet(tracker, ref, view, after);
       } catch (error) {
         console.error(`Reading ${describeSubject(ref)} failed:`, error);
       }
@@ -281,6 +287,26 @@ export class Listener {
     for (const { item } of fresh) {
       await this.react(tracker, subject, item);
       this.know(subject, item);
+    }
+  }
+
+  /**
+   * Shows 👀 on the input of a subject's first read that no reply has handled, as the input that
+   * started the run: `fresh` takes it as known, so no poll hears it. Once per entry, as any 👀; an
+   * entry changed after `after` stays for the first poll, which reacts to it.
+   */
+  private async greet(
+    tracker: TicketTracker,
+    subject: SubjectRef,
+    view: SubjectView,
+    after?: string,
+  ): Promise<void> {
+    const handled = handledBefore(view);
+    for (const item of items(view.snapshot)) {
+      const changed = Date.parse(item.updatedAt);
+      if (handled !== undefined && changed < handled) continue;
+      if (after !== undefined && changed > Date.parse(after)) continue;
+      await this.react(tracker, subject, item);
     }
   }
 

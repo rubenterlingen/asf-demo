@@ -2,12 +2,11 @@
 // as its state file and the job's record of a cancel say: settled, retried, stopped for a human,
 // or stopped by a person; and the runs its end starts. Split from the base (lib/base.ts), whose
 // start, task boundaries and settle it builds on.
-import { commentsOn } from "./comments.ts";
 import { changesSince } from "./input.ts";
 import { NEEDS_HUMAN, WORKING } from "./labels.ts";
 import { handledBefore } from "./reply.ts";
 import type { RouterContext } from "./router.ts";
-import { fallbackReply, READ_MARGIN_MS, settleRun, showWorking, taskTag, triedRun } from "./base.ts";
+import { fallbackReply, READ_MARGIN_MS, settleRun, taskTag, triedRun } from "./base.ts";
 import { marksDone, marksOf, marksStopped, queueFor, startRuns, type Host, type Queues } from "./queue.ts";
 import { MAX_TRIES } from "./runs.ts";
 import { readState, type BaseContext, type Run, type RunEnd } from "./state.ts";
@@ -20,11 +19,12 @@ import { isFactoryPr, labelOf } from "./tasks.ts";
  *
  * - Done: settled (settleRun), and the other subjects a task handed off to get their runs.
  * - A limit: settled.
- * - Stopped by a person: the working comment and the labels go.
- * - A failure that isn't the last try: the working comment and the labels stay for the next try,
- *   which this end starts, and which carries on from the checklist's first step not done.
- * - The last try's failure, a cancellation, or a retry that can't be started: the working comment
- *   becomes the fallback reply, which leaves the input unanswered; after a failure, `needs-human`.
+ * - Stopped by a person: the labels go.
+ * - A failure that isn't the last try: the labels go, and the retry's pending mark keeps the
+ *   checklist and notes; the next try, which this end starts, carries on from the checklist's first
+ *   step not done.
+ * - The last try's failure, a cancellation, or a retry that can't be started: the fallback reply,
+ *   which leaves the input unanswered; after a failure, `needs-human`.
  *
  * However it ends, `state.starts` get their runs, one per queue (startRuns): the hand-offs, and the
  * queue's work the routing step found beside the run's first step, which no run would do else.
@@ -66,7 +66,6 @@ export async function endRun(
     errors.push(...(await startRuns(ctx, state, host, queues)));
   };
   const step = state.current ?? state.done.at(-1);
-  const comments = commentsOn(tracker, ctx.gh, run.subject);
 
   const labelsOff = async () => {
     await attempt(() => tracker.removeLabel(run.subject, WORKING));
@@ -77,7 +76,6 @@ export async function endRun(
   // A person stopped the run, and its reply said what it did: nothing more starts on its subject,
   // but the queue's other work, and the hand-offs, still get their runs.
   if (end.kind === "stopped") {
-    if (state.workingComment !== undefined) await attempt(() => comments.delete(state.workingComment ?? 0));
     await labelsOff();
     await attempt(() => marksStopped(ctx, run, state));
     await finish();
@@ -109,13 +107,13 @@ export async function endRun(
   if (end.why) console.error(`The run failed: ${end.why}`);
   if (end.result !== "cancelled" && run.try < MAX_TRIES) {
     const retried = await attempt(async () => {
-      // The retry's own try is on the comment, for a run that takes it over first, and on its
-      // mark, written before the retry starts: a retry that GitHub cancels, or that fails to
-      // start, is done by the queue's next run, or the sweep's.
+      // The retry's try and checklist are on its mark, written before the retry starts: a retry
+      // that GitHub cancels, or that fails to start, is done by the queue's next run, or the sweep's.
       state.tries = run.try + 1;
-      await showWorking(ctx, run, state, "Something went wrong: I'm trying again…");
       const queue = await queueFor(ctx, run.subject);
-      await marksOf(ctx, run.subject)?.write({ queue, subject: run.subject, try: run.try + 1 });
+      const marks = marksOf(ctx, run.subject);
+      if (!marks) throw new Error("The run has no pending marks to keep its retry in.");
+      await marks.write({ queue, subject: run.subject, try: run.try + 1, checklist: state.checklist });
       return queue;
     });
     if (retried) {
@@ -131,7 +129,6 @@ export async function endRun(
   const task = step?.task ?? "this";
   const tag = taskTag(run, task, new Date(state.startedAt - READ_MARGIN_MS).toISOString(), "failed");
   const body = `${fallbackReply(task, end.result === "success" ? "failed" : end.result, run.try)}\n\n${tag}`;
-  if (state.workingComment !== undefined) await attempt(() => comments.delete(state.workingComment ?? 0));
   await attempt(() =>
     (step ? ctx.trackers.of(step.subject) : tracker).comment(step?.subject ?? run.subject, body),
   );

@@ -10,7 +10,7 @@ import { subjectName } from "./subject.ts";
 
 /**
  * The warm window (Q222): after a normal end, a stop, or a limit's needs-human, the run shows as
- * ended (settleRun), agent:working off and no working comment, and listens on for `listenMinutes`, never
+ * ended (settleRun), agent:working off, and listens on for `listenMinutes`, never
  * past the job's time. The first new input on its subjects wakes it: true, with its next step
  * current. False when the window closes on nothing, or the run can't take the input, as past its
  * time; the input then waits for a run of its own.

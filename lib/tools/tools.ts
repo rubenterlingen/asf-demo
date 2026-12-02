@@ -6,7 +6,7 @@
 // writes, and has its mentions of strangers made plain text.
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { readTag, workingBody, workingComments } from "../reply.ts";
+import { readTag } from "../reply.ts";
 import { GitHubError, issueRef, type GitHub } from "../github.ts";
 import { RETRO_TICKET } from "../labels.ts";
 import { commentsOn } from "../comments.ts";
@@ -99,7 +99,7 @@ const arg = (args: Args, name: string): string => (typeof args[name] === "string
 const optional = (args: Args, name: string): string | undefined =>
   typeof args[name] === "string" && args[name] !== "" ? args[name] : undefined;
 
-/** One line: a working comment's text, or a link's reason. */
+/** One line: a link's reason. */
 const oneLine = (value: string, what: string): string => {
   const line = value.trim();
   if (!line) refuse(`${what} is empty.`);
@@ -118,7 +118,6 @@ type Finding = { path?: string; line?: number; start_line?: number; body: string
 /** A ticket's or PR's conversation as `read_conversation` returns it, each entry marked may_direct. */
 function conversationOf(view: SubjectView, subject: SubjectRef) {
   const entries = view.conversation
-    .filter((entry) => !(entry.byApp && readTag(entry.body).kind === "working"))
     .map((entry) => {
       const ending = readTag(entry.body);
       return {
@@ -300,38 +299,6 @@ const TOOLS: Record<ToolName, Tool> = {
       const text = args.more === true ? body : `${body}\n\n${scope.replyTag}`;
       const id = await commentsOn(trackers.of(subject), gh, subject).create(text, thread);
       return { posted: id };
-    },
-  },
-
-  update_working_comment: {
-    description:
-      "Rewrites the run's working comment's line, the one that says what the run is doing, as 'Building the page…'. Its checklist of tasks stays.",
-    params: { text: { type: "string", description: "One line." } },
-    write: true,
-    run: async (args, { scope, gh, trackers }) => {
-      const line = oneLine(arg(args, "text"), "A working comment");
-      const own = scope.workingComment;
-      if (!own) return refuse("This run has no working comment.");
-      // The working comment is on the run's own subject, which may not be this task's.
-      const on = scope.run.subject;
-      const view = await trackers.of(on).read(on);
-      const comment = workingComments(view).find((c) => c.commentId === own.id);
-      const ending = readTag(view.replies.find((r) => r.commentId === own.id)?.body ?? "");
-      if (!comment || ending.kind !== "working") return refuse("The run's working comment is gone.");
-      const name = (step: { task: string; key: string }) =>
-        isTask(step.task)
-          ? stepName({ task: step.task, subject: { repo: on.repo, key: step.key } }, on)
-          : step.task;
-      const body = workingBody(line, ending.run, {
-        task: ending.task ?? scope.task,
-        tries: ending.tries,
-        ...(ending.checklist ? { checklist: ending.checklist } : {}),
-        name,
-      });
-      if (!(await commentsOn(trackers.of(on), gh, on).update(own.id, body, comment.thread))) {
-        refuse("The run's working comment is gone.");
-      }
-      return { updated: own.id };
     },
   },
 

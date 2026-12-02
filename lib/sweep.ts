@@ -5,12 +5,11 @@
 // the last failure's reply and needs-human, and its marks go. It reads marks, runs and labels, and
 // checks nothing out: seconds.
 import { fallbackReply } from "./base.ts";
-import { commentsOn } from "./comments.ts";
 import type { Host } from "./queue.ts";
 import type { GitHub } from "./github.ts";
 import { NEEDS_HUMAN, WORKING } from "./labels.ts";
 import { olderThan, type PendingMark, type PendingMarks } from "./pending.ts";
-import { replyTag, workingComments } from "./reply.ts";
+import { replyTag } from "./reply.ts";
 import { MAX_TRIES } from "./runs.ts";
 import { describeSubject, type SubjectRef, type TargetRepo } from "./subject.ts";
 import { isTask, labelOf, queueOf } from "./tasks.ts";
@@ -88,17 +87,13 @@ const subjectsOf = (marks: PendingMark[]): SubjectRef[] =>
   marks.filter((m, i) => marks.findIndex((n) => n.subject.key === m.subject.key) === i).map((m) => m.subject);
 
 /**
- * The last try of `subject` was a pickup that came to nothing: its leftover working comment gives
- * way to the last failure's reply, which leaves the input unanswered, the subject gets needs-human,
+ * The last try of `subject` was a pickup that came to nothing: the last failure's reply, which
+ * leaves the input unanswered, is posted, the subject gets needs-human,
  * its labels of work come off, and its `marks` go.
  */
 async function giveUp(ctx: SweepContext, subject: SubjectRef, marks: PendingMark[]): Promise<string> {
   const tracker = ctx.trackers.of(subject);
-  const view = await tracker.read(subject);
-  const left = workingComments(view);
-  const task = [...left].reverse().find((c) => c.task)?.task ?? undefined;
-  const comments = commentsOn(tracker, ctx.gh, subject);
-  for (const comment of left) await comments.delete(comment.commentId, comment.thread);
+  const task = marks.flatMap((m) => (m.checklist ? [m.checklist.steps[m.checklist.done]?.task] : [])).at(-1);
   const work = task ?? "this";
   const tag = replyTag({
     run: "sweep",

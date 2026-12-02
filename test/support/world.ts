@@ -22,6 +22,7 @@ import { connectAsApp } from "../../lib/github.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
 import type { ReceiverConfig } from "../../lib/receiver.ts";
 import { route, type Routed } from "../../lib/router.ts";
+import type { PendingMark } from "../../lib/pending.ts";
 import { TASK_LABELS } from "../../lib/tasks.ts";
 import type { Scenario } from "./fake-claude.ts";
 
@@ -215,12 +216,13 @@ export class World {
   }
 
   /**
-   * The routing step on one trigger, in process, as a run's begins with, in `queue` when given: its line and the step it
-   * picked. The exit is 1 when routing threw.
+   * The routing step on one trigger, in process, as a run's begins with, in `queue` and with the queue's `pending` marks when
+   * given: its line and the step it picked. The exit is 1 when routing threw.
    */
   async route(
     payload: Partial<Payload> & { number: number | string },
     queue?: string,
+    pending?: PendingMark[],
   ): Promise<Exit & { routed?: Routed }> {
     const credentials = { apiUrl: this.gh.url, clientId: CLIENT_ID, privateKey: APP_KEYS.privateKey };
     try {
@@ -231,6 +233,7 @@ export class World {
         trackers: connectTrackers(target.gh, this.env),
         appLogin: target.login,
         ...(queue ? { queue } : {}),
+        ...(pending ? { pending } : {}),
       });
       return { code: 0, output: `${routed.line}\n`, routed };
     } catch (error) {

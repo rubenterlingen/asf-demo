@@ -33,9 +33,8 @@ export const replyTag = ({ run, startedAt, mark, task, tries }: Tag): string =>
 
 /**
  * The hidden line that ends a run's note that it stopped to wait for a human: it isn't a reply.
- * `notes` is what the run left for its next step, as a failed try's checklist keeps it: what plans
- * beside its last task left for after it (carry_on). The run that starts plan for them (Q300)
- * takes them off the note.
+ * `notes` is what the run left for its next step: what plans beside its last task left for after
+ * it (carry_on). The run that starts plan for them (Q300) takes them off the note.
  */
 export const pauseTag = (notes?: string): string =>
   `<!-- factory-paused${notes ? ` notes=${encodeURIComponent(notes)}` : ""} -->`;
@@ -52,100 +51,20 @@ export const handOffBody = (task: string, note?: string, taken = false): string 
 const handOffText = (task: string, note?: string): string =>
   `A hand-off asks for ${task} here${note ? `, with this instruction:\n\n> ${note.replaceAll("\n", "\n> ")}` : "."}`;
 
-/**
- * A step of a run's checklist, as its working comment's tag keeps it: a task, on a subject by its
- * key, and how it ended when that wasn't by finishing: stopped by a person, or failed. `note` says
- * who stopped it and why; the tag doesn't keep it.
- */
-export type ChecklistStep = { task: string; key: string; end?: "stopped" | "failed"; note?: string };
-
-/**
- * A run's checklist: its steps so far, of which the first `done` are over. The step at `done`, when
- * there is one, is the one at work, or the one a retry starts at. `heard` has a line per entry a
- * person wrote while a task worked, with what the run made of it; the tag doesn't keep them.
- * `notes` is what a failed try leaves for the step at `done`: its own note, what plans beside it
- * left for after it (carry_on), and an instruction a redirect gave; the retry hands them to it.
- */
-export type Checklist = { steps: ChecklistStep[]; done: number; heard?: string[]; notes?: string };
-
-/**
- * The hidden line that ends a working comment, naming the run that owns it (its ID), the task at
- * work, and the run's checklist: it isn't a reply. A retry takes its failed try's comment over,
- * and starts at the checklist's first step that isn't done. A tag from before checklists has none.
- */
-export const workingTag = (run: string, task?: string, checklist?: Checklist, tries = 1): string => {
-  const steps = checklist?.steps
-    .map((step) => `${step.task}@${step.key}${step.end ? `!${step.end}` : ""}`)
-    .join(",");
-  const notes = steps && checklist?.notes ? ` notes=${encodeURIComponent(checklist.notes)}` : "";
-  return `<!-- factory-working ${run}${task ? ` task=${task}` : ""}${steps ? ` steps=${steps} done=${String(checklist?.done ?? 0)}` : ""}${notes}${tries > 1 ? ` try=${String(tries)}` : ""} -->`;
-};
-
-/**
- * Each step of a checklist as a line, by `name`: ✓ done, ⏹ stopped, ✗ failed, in bold while at
- * work; then a line per entry the run heard.
- */
-export function checklistLines(
-  checklist: Checklist,
-  name: (step: ChecklistStep) => string,
-  working = true,
-): string {
-  const steps = checklist.steps.map((step, i) => {
-    if (step.end === "stopped") return `- ⏹ ${name(step)}${step.note ? `: ${step.note}` : ""}`;
-    if (step.end === "failed") return `- ✗ ${name(step)}`;
-    if (i < checklist.done) return `- ✓ ${name(step)}`;
-    return i === checklist.done && working ? `- [ ] **${name(step)}**` : `- [ ] ${name(step)}`;
-  });
-  const heard = checklist.heard?.length ? `\n\n${checklist.heard.map((line) => `- ${line}`).join("\n")}` : "";
-  return `${steps.join("\n")}${heard}`;
-}
-
-/**
- * A working comment's body: what the factory is doing (lib/tasks.ts workingText), the run's
- * checklist when it has one, and the tag naming the run that owns it, its task and its checklist.
- */
-export const workingBody = (
-  text: string,
-  run: string,
-  {
-    task,
-    checklist,
-    name,
-    tries,
-  }: { task: string; checklist?: Checklist; name?: (step: ChecklistStep) => string; tries?: number },
-): string => {
-  const list = checklist?.steps.length ? `\n\n${checklistLines(checklist, name ?? ((s) => s.task))}` : "";
-  return `${text}${list}\n\n${workingTag(run, task, checklist, tries)}`;
-};
-
 /** Only the line at the very end of a body is its tag: one quoted or pasted above it isn't. */
 const TAIL = new RegExp(
-  String.raw`\s*<!-- factory-(?:reply (\S+) (\S+)(?: (${MARKS.join("|")}))?(?: task=(\S+))?(?: tries=(\d+))?|(paused)(?: notes=(\S+))?|working (\S+)(?: task=(\S+))?(?: steps=(\S+) done=(\d+)(?: notes=(\S+))?)?(?: try=(\d+))?|handoff task=(\S+)(?: note=(\S+))?( taken)?) -->\s*$`,
+  String.raw`\s*<!-- factory-(?:reply (\S+) (\S+)(?: (${MARKS.join("|")}))?(?: task=(\S+))?(?: tries=(\d+))?|(paused)(?: notes=(\S+))?|handoff task=(\S+)(?: note=(\S+))?( taken)?) -->\s*$`,
 );
 
 /** What ends a body, and `text`, the rest of it. */
 export type Ending = { text: string } & (
   | { kind: "reply"; tag: Tag }
   | { kind: "pause"; notes?: string }
-  | { kind: "working"; run: string; task: string | null; checklist?: Checklist; tries: number }
   | { kind: "handoff"; task: string; note?: string; taken: boolean }
   | { kind: "none" }
 );
 
-/** A checklist as a working comment's tag writes it. */
-function parseChecklist(steps: string, done: string, notes: string | undefined): Checklist {
-  return {
-    ...(notes ? { notes: decodeURIComponent(notes) } : {}),
-    steps: steps.split(",").map((step) => {
-      const [task = "", at = ""] = step.split("@");
-      const [key = "", end] = at.split("!");
-      return { task, key, ...(end === "stopped" || end === "failed" ? { end } : {}) };
-    }),
-    done: Number(done),
-  };
-}
-
-/** Reads the tag that ends a body: a run's reply tag, the pause's, a working comment's, a hand-off's, or none. */
+/** Reads the tag that ends a body: a run's reply tag, the pause's, a hand-off's, or none. */
 export function readTag(body: string): Ending {
   const match = TAIL.exec(body);
   if (!match) return { text: body, kind: "none" };
@@ -158,12 +77,6 @@ export function readTag(body: string): Ending {
     tries,
     pause,
     pauseNotes,
-    working,
-    workingTask,
-    steps,
-    done,
-    notes,
-    workingTry,
     handOffTask,
     handOffNote,
     handOffTaken,
@@ -178,16 +91,6 @@ export function readTag(body: string): Ending {
       ...(handOffNote ? { note: decodeURIComponent(handOffNote) } : {}),
     };
   if (pause) return { text, kind: "pause", ...(pauseNotes ? { notes: decodeURIComponent(pauseNotes) } : {}) };
-  if (working) {
-    return {
-      text,
-      kind: "working",
-      run: working,
-      task: workingTask ?? null,
-      tries: Number(workingTry ?? 1),
-      ...(steps && done ? { checklist: parseChecklist(steps, done, notes) } : {}),
-    };
-  }
   const tag = {
     run,
     startedAt,
@@ -223,41 +126,6 @@ export const hasDone = ({ replies }: History, task: string): boolean =>
     return ending.kind === "reply" && ending.tag.task === task && ending.tag.mark !== "failed";
   });
 
-/**
- * A working comment: its ID, the run and the task its tag names (null in a tag from before tags
- * named it), the run's checklist when it has one, and when it was posted; `thread` for an old one in
- * a review thread, by the thread's first comment.
- */
-export type WorkingComment = {
-  commentId: number;
-  run: string;
-  task: string | null;
-  checklist?: Checklist;
-  /** The try the comment's work is: the pending retry's, when a failed try left it. */
-  tries: number;
-  createdAt: string;
-  thread?: number;
-};
-
-/** The App's working comments, on the subject and in its review threads. */
-export const workingComments = ({ replies }: History): WorkingComment[] =>
-  replies.flatMap(({ body, commentId, createdAt, thread }) => {
-    const ending = readTag(body);
-    return ending.kind === "working" && commentId !== undefined
-      ? [
-          {
-            commentId,
-            run: ending.run,
-            task: ending.task,
-            tries: ending.tries,
-            ...(ending.checklist ? { checklist: ending.checklist } : {}),
-            createdAt,
-            ...(thread === undefined ? {} : { thread }),
-          },
-        ]
-      : [];
-  });
-
 /** A note a run left as it stopped to wait for a human, with what it left for its next step. */
 export type PausedNote = { commentId: number; text: string; notes: string };
 
@@ -278,7 +146,7 @@ export function pausedNote({ replies }: History): PausedNote | undefined {
 /**
  * The cutoff for handled input, in ms: input last changed before it is handled. It is the start of
  * the latest run whose replies carry no mark. A ticket from before the tags, with no tag at all, has the App's
- * newest comment as its cutoff, other than a pause or a working comment; without one, or with only
+ * newest comment as its cutoff, other than a pause; without one, or with only
  * marked runs, nothing is handled.
  */
 export function handledBefore(history: History): number | undefined {

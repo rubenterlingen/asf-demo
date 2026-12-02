@@ -1,6 +1,5 @@
 // The ticket tracker, as the runner talks to it: Begin reads the run's ticket, the run's factory tool
-// server (lib/tools/) writes the agent's replies, labels and plan, and End its working comment's
-// end. The agent never talks to it itself (docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md). Its implementations are GitHub
+// server (lib/tools/) writes the agent's replies, labels and plan, and End the run's end. The agent never talks to it itself (docs/adr/0002-the-runner-talks-to-the-ticket-tracker.md). Its implementations are GitHub
 // Issues (lib/github.ts, githubIssues) and Jira (lib/jira.ts); lib/trackers.ts picks a subject's.
 import type { ConversationEntry } from "./conversation.ts";
 import type { Snapshot } from "./input.ts";
@@ -79,7 +78,7 @@ export type TicketQuery = { label?: string; text?: string; open?: boolean };
 
 /**
  * What the runner does on a ticket. A comment's body ends with its hidden tag (lib/reply.ts), as
- * a reply's and a working comment's do; comment IDs are the tracker's own.
+ * a reply's does; comment IDs are the tracker's own.
  */
 export type TicketTracker = {
   /** The ticket as it stands: its labels, its human input, the factory's replies, its conversation. */
@@ -105,9 +104,9 @@ export type TicketTracker = {
   retryAfter(error: unknown): number | undefined;
   /** Shows a person that the run saw their entry, with 👀, where the tracker has reactions; once is enough. */
   seen(ticket: TicketRef, entry: SeenEntry): Promise<void>;
-  /** Posts a comment, as a working comment or a reply; returns its ID. */
+  /** Posts a comment, as a reply or a hand-off; returns its ID. */
   comment(ticket: TicketRef, body: string): Promise<number>;
-  /** Replaces a comment's body, as the router rewrites a working comment; false when it's gone. */
+  /** Replaces a comment's body, as the run takes the notes off a pause's note; false when it's gone. */
   updateComment(ticket: TicketRef, id: number, body: string): Promise<boolean>;
   /** Deletes a comment; one that's gone already is fine. */
   deleteComment(ticket: TicketRef, id: number): Promise<void>;

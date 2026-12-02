@@ -35,6 +35,7 @@ const anew = (mark: PendingMark, queue = mark.queue): NewMark => ({
   try: mark.try,
   ...(mark.trigger ? { trigger: mark.trigger } : {}),
   ...(mark.handOff === undefined ? {} : { handOff: mark.handOff }),
+  ...(mark.checklist ? { checklist: mark.checklist } : {}),
 });
 
 /**

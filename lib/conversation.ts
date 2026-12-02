@@ -58,17 +58,13 @@ function renderEntry(entry: ConversationEntry): string {
   return element(TAGS[entry.kind], attrs, parts.filter(Boolean).join("\n"));
 }
 
-/** The factory's working comments say only that it is at work: they stay out. */
-const isWorking = (entry: ConversationEntry): boolean =>
-  entry.byApp && readTag(entry.body).kind === "working";
-
 /**
  * The conversation of ticket or PR `key` as one `<conversation>`, under its `number`. Entries come in time order;
  * the comments of a review thread come together, where the thread's first comment falls. The
  * factory's replies come without their hidden tags, with the tag's task and mark as attributes.
  */
 export function renderConversation(entries: ConversationEntry[], kind: string, key: string): string {
-  const shown = entries.filter((entry) => !isWorking(entry));
+  const shown = entries;
   const at = (entry: ConversationEntry) => Date.parse(entry.createdAt);
   const threads = new Map<number, ConversationEntry[]>();
   for (const entry of shown) {

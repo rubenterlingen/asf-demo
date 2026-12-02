@@ -101,13 +101,10 @@ const SEEN = new Set(["OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR"]);
 
 const noneLeftOut = (): LeftOut => ({ comments: 0, reviews: 0, reviewComments: 0 });
 
-/** A working comment of the App's: a run saying it's at work, no input of its own. */
-const isWorking = (entry: Entry): boolean => entry.byApp && readTag(entry.body).kind === "working";
-
 /**
  * The sources with only the words a retro sees: the factory's own, and those of people associated
  * with the repo or who direct the factory there. Everyone else's comments are only counted, in
- * `left`, and a title and body of theirs is left out, with `textLeftOut`. Working comments go.
+ * `left`, and a title and body of theirs is left out, with `textLeftOut`.
  */
 async function sift(
   sources: RetroSources,
@@ -117,7 +114,7 @@ async function sift(
     author.byApp === true || SEEN.has(author.association) || mayDirect(author.author);
   const keep = async <T extends Entry>(entries: T[], left: LeftOut, kind: keyof LeftOut): Promise<T[]> => {
     const kept: T[] = [];
-    for (const entry of entries.filter((e) => !isWorking(e))) {
+    for (const entry of entries) {
       if (await seen(entry)) kept.push(entry);
       else left[kind]++;
     }

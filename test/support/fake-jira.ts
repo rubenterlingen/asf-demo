@@ -157,18 +157,8 @@ export class FakeJira {
   /** The factory's comments on a ticket, as people see them: their text, without a tag. */
   replies(key: string): string[] {
     return this.issue(key)
-      .comments.filter((c) => c.author === SERVICE_ID && !this.isWorking(c))
+      .comments.filter((c) => c.author === SERVICE_ID)
       .map((c) => adfToMarkdown(c.body));
-  }
-
-  /** The factory's working comments on a ticket, as `<run> <line>`, without their checklist. */
-  working(key: string): string[] {
-    return this.issue(key).comments.flatMap((c) => {
-      const ending = readTag(this.tagOf(c) ?? "");
-      return c.author === SERVICE_ID && ending.kind === "working"
-        ? [`${ending.run} ${adfToMarkdown(c.body).split("\n\n")[0] ?? ""}`]
-        : [];
-    });
   }
 
   /** A comment's hidden tag, from its property. */
@@ -176,10 +166,6 @@ export class FakeJira {
     const value = comment.properties.find((p) => p.key === TAG_PROPERTY)?.value as
       { tag?: string } | undefined;
     return value?.tag;
-  }
-
-  private isWorking(comment: JiraComment): boolean {
-    return readTag(this.tagOf(comment) ?? "").kind === "working";
   }
 
   /** A signed webhook delivery's body and headers, as Jira's admin webhook sends them. */

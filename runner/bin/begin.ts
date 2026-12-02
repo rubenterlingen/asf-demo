@@ -1,5 +1,5 @@
 // Before the agents: the routing step, then, when it picked a first task, the workspace, the
-// working comment and agent:working. The runner (runner/run.ts) does the tasks after the install.
+// agent:working. The runner (runner/run.ts) does the tasks after the install.
 import { beginRun } from "../../lib/base.ts";
 import { runName } from "../../lib/state.ts";
 import {

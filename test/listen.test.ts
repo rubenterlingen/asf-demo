@@ -53,11 +53,8 @@ async function until(condition: () => boolean, what: string): Promise<void> {
 const started = () =>
   world.gh.workflowRuns.map((run) => `#${run.inputs.number ?? ""} try ${run.inputs.try ?? ""}`);
 
-/** Whether a working comment on `number` ever held `text`, as the run rewrote it. */
-const seenWorking = (number: number, text: string, seen: string[]) => () => {
-  seen.push(...world.gh.checklists(number));
-  return seen.some((c) => c.includes(text));
-};
+/** Whether the factory has replied `text` on `number`. */
+const replied = (number: number, text: string) => () => world.gh.replies(number).includes(text);
 
 /** A run on ticket 7 whose implement waits for `release`, with `beside` as the plan beside it. */
 function pausedImplement(
@@ -121,11 +118,7 @@ test("beside implement, a plan answers a person's new entries on the ticket and 
   const onPr = world.gh.comment(8, "ruben", "Keep the old name.");
   world.gh.comment(7, "stranger", "Do something else.");
   world.gh.comment(7, BOT_LOGIN, "A reply of the factory's own.");
-  const working: string[] = [];
-  const both = () => {
-    working.push(...world.gh.checklists(7));
-    return working.some((c) => c.split("after this implement").length > 2);
-  };
+  const both = () => replied(7, "Noted.")() && replied(8, "Noted.")();
   const decided = await until(both, "both plans' decisions").catch((error: unknown) => error);
   writeFileSync(release, "");
   const run = await running;
@@ -134,8 +127,6 @@ test("beside implement, a plan answers a person's new entries on the ticket and 
   await job.end();
 
   assert.equal(run.code, 0, run.output);
-  const lines = working.find((c) => c.split("after this implement").length > 2) ?? "";
-  assert.match(lines, /- \[ruben's comment\]\(.+#issuecomment-\d+\) at \d\d:\d\d UTC: after this implement/);
   const prompts = readFileSync(heard, "utf8");
   assert.equal(prompts.split("You're hearing").length - 1, 2, "one plan per subject");
   assert.match(prompts, /Also make it red\./);
@@ -193,8 +184,7 @@ test("a plan's redirect_implement stops implement, parks its work on agent/<key>
   const running = job.run();
   await until(() => existsSync(hung), "implement to start");
   const redirect = world.gh.comment(7, "ruben", "Wait, make it red instead.");
-  const working: string[] = [];
-  await until(seenWorking(7, "⏹", working), "the stopped step");
+  await until(replied(7, "Red it is: implement starts again."), "the plan's answer");
   const run = await running;
   const state = job.state as { done: { task: string; stopped?: boolean }[] };
   await job.end();
@@ -204,12 +194,6 @@ test("a plan's redirect_implement stops implement, parks its work on agent/<key>
     state.done.map((d) => `${d.task}${d.stopped ? " stopped" : ""}`),
     ["implement stopped", "implement", "review"],
   );
-  const list = working.find((c) => c.includes("⏹")) ?? "";
-  assert.match(
-    list,
-    /^- ⏹ Implement: stopped by \[ruben's comment\]\(.+\) at \d\d:\d\d UTC, which redirected it$/m,
-  );
-  assert.match(list, /UTC: redirected implement$/m);
   const prompts = readFileSync(implementPrompt, "utf8");
   assert.match(
     prompts,
@@ -256,7 +240,6 @@ test("a plan's stop ends the run's work with a reply saying where it got to, and
     reply,
     /^I've stopped, as ruben asked\. Implement's work so far is on the branch `agent\/7-wip`\. Where the run got to:\n\n- ⏹ Implement: stopped by .+, which stopped the run\n\n- .+: stopped$/,
   );
-  assert.deepEqual(world.gh.working(7), []);
   assert.deepEqual(world.gh.subject(7).labels, ["agent"]);
   assert.deepEqual(started(), []);
   assert.equal(world.filesOn("agent/7"), undefined);
@@ -317,10 +300,7 @@ for (const agent of ["claude", "copilot"] as const) {
     const running = job.run();
     await until(() => existsSync(paused), "implement to start");
     world.gh.comment(7, "ruben", "Why red?");
-    const working: string[] = [];
-    const decided = await until(seenWorking(7, "UTC: answered", working), "the plan's answer").catch(
-      (error: unknown) => error,
-    );
+    const decided = await until(replied(7, "Noted."), "the plan's answer").catch((error: unknown) => error);
     writeFileSync(release, "");
     const run = await running;
     await job.end();
@@ -382,16 +362,13 @@ test("on a PR whose branch the factory didn't make, the runner pushes nothing th
   }
 });
 
-test("a plan beside that replies without direct_run is carry_on: the entry gets its answered line, and the run goes on", async () => {
+test("a plan beside that replies without direct_run is carry_on: its reply is posted, and the run goes on", async () => {
   const { job, paused, release } = pausedImplement({ reply: "Hm." });
   await job.begin();
   const running = job.run();
   await until(() => existsSync(paused), "implement to start");
   world.gh.comment(7, "ruben", "Also make it red.");
-  const working: string[] = [];
-  const heard = await until(seenWorking(7, "UTC: answered", working), "the plan's line").catch(
-    (error: unknown) => error,
-  );
+  const heard = await until(replied(7, "Hm."), "the plan's answer").catch((error: unknown) => error);
   writeFileSync(release, "");
   const run = await running;
   await job.end();
@@ -399,7 +376,7 @@ test("a plan beside that replies without direct_run is carry_on: the entry gets 
   assert.equal(run.code, 0, run.output);
 });
 
-test("a plan beside that times out without a reply gives its entries back: the next plan beside gets them, and after a second miss the boundary's plan; no line says answered", async () => {
+test("a plan beside that times out without a reply gives its entries back: the next plan beside gets them, and after a second miss the boundary's plan;", async () => {
   const heard = join(world.dir, "heard");
   const planPrompt = join(world.dir, "plan-prompt");
   const { job, paused, release } = pausedImplement(
@@ -437,10 +414,6 @@ test("a plan beside that times out without a reply gives its entries back: the n
     ["implement", "plan"],
   );
   assert.match(readFileSync(planPrompt, "utf8"), new RegExp(asked.url));
-  assert.ok(
-    !world.gh.checklists(7).some((c) => c.includes("UTC: answered")),
-    "never answered without a reply",
-  );
   assert.deepEqual(world.gh.replies(7), ["I've finished implementing this.", "Red it is."]);
 });
 
@@ -456,8 +429,7 @@ test("a direct_run a plan beside made before its time ran out counts: its note g
   const running = job.run();
   await until(() => existsSync(paused), "implement to start");
   world.gh.comment(7, "ruben", "Also make it red.");
-  const working: string[] = [];
-  const decided = await until(seenWorking(7, "after this implement", working), "the plan's line").catch(
+  const decided = await until(replied(7, "After this build."), "the plan's answer").catch(
     (error: unknown) => error,
   );
   writeFileSync(release, "");
@@ -469,7 +441,7 @@ test("a direct_run a plan beside made before its time ran out counts: its note g
   assert.match(readFileSync(planPrompt, "utf8"), /Make it red\./);
 });
 
-test("a carry_on note outlives a failed task: the next try's task gets it, from the working comment", async () => {
+test("a carry_on note outlives a failed task: the next try's task gets it, from the retry's pending mark", async () => {
   const retryPrompt = join(world.dir, "retry-prompt");
   const paused = join(world.dir, "paused");
   const release = join(world.dir, "release");
@@ -489,8 +461,7 @@ test("a carry_on note outlives a failed task: the next try's task gets it, from 
   const running = job.run();
   await until(() => existsSync(paused), "implement to start");
   world.gh.comment(7, "ruben", "Also make it red.");
-  const working: string[] = [];
-  const decided = await until(seenWorking(7, "after this implement", working), "the plan's line").catch(
+  const decided = await until(replied(7, "After this build."), "the plan's answer").catch(
     (error: unknown) => error,
   );
   writeFileSync(release, "");
@@ -531,8 +502,7 @@ test("a carry_on note outlives a limit: the pause keeps it, and the plan that ca
   const running = job.run();
   await until(() => existsSync(paused), "implement to start");
   world.gh.comment(7, "ruben", "Also make it red.");
-  const working: string[] = [];
-  const decided = await until(seenWorking(7, "after this implement", working), "the plan's line").catch(
+  const decided = await until(replied(7, "After this build."), "the plan's answer").catch(
     (error: unknown) => error,
   );
   writeFileSync(release, "");
@@ -632,11 +602,9 @@ test("one plan at a time: entries in one poll go to one plan, and those that com
   await new Promise((done) => setTimeout(done, 3500));
   const alone = readFileSync(heard, "utf8").split("You're hearing").length - 1;
   writeFileSync(go, "");
-  const working: string[] = [];
   const decided = await until(
-    () =>
-      seenWorking(7, "Fourth thought", working)() || working.some((c) => c.split("UTC: answered").length > 2),
-    "the second plan's line",
+    () => readFileSync(heard, "utf8").includes("Fourth thought") && world.gh.replies(7).length >= 2,
+    "the second plan's answer",
   ).catch((error: unknown) => error);
   writeFileSync(release, "");
   const run = await running;
@@ -697,10 +665,7 @@ test("a poll whose read fails doesn't lose the entry: the next poll reads it aga
     return true;
   };
   const asked = world.gh.comment(7, "ruben", "Also make it red.");
-  const working: string[] = [];
-  const heard = await until(seenWorking(7, "UTC: answered", working), "the entry heard").catch(
-    (error: unknown) => error,
-  );
+  const heard = await until(replied(7, "Noted."), "the entry heard").catch((error: unknown) => error);
   writeFileSync(release, "");
   const run = await running;
   await job.end();

@@ -33,11 +33,6 @@ const SAYS = {
 };
 
 /**
- * How soon a working comment follows the event that started its run, in s by GitHub's clock: the
- * run job's routing step, its set-up and its begin come first.
- */
-const WORKING_WITHIN_S = 90;
-/**
  * How soon each task replies after the event that started it, in s by GitHub's clock. Live, they
  * take 20 to 80 s: the limits leave room for a slow runner.
  */
@@ -49,13 +44,11 @@ const REPLY_WITHIN_S = {
   thread: 180,
   retro: 300,
 };
-/** How long after the last reply the runs' ends may take to delete their working comments. */
-const CLEANUP_GRACE_S = 60;
 /** How long the ticket's timeline may take to show a label the test account added. */
 const LABEL_WITHIN_S = 30;
 /**
  * The wait between two reads. A read is six calls on the test account's token, which GitHub allows
- * 5,000 an hour; a working comment lives 20 s or more, so a read every 5 s sees it.
+ * 5,000 an hour.
  */
 const POLL_MS = 5000;
 
@@ -86,9 +79,6 @@ type Post = CommentEntry & { where: Where; inReplyTo?: number; reviewId?: number
 /** A reply of the factory's: a post that ends with a reply tag. */
 type Reply = { post: Post; task: string | null; run: string };
 
-/** A working comment of the factory's, as first seen, with each task its tag named while seen. */
-type Working = Post & { task: string | null; tasks: string[] };
-
 type LabelChange = LabelEvent & { on: "ticket" | "pr" };
 
 /** One read of the conversation, and GitHub's clock when it answered. */
@@ -115,8 +105,6 @@ type Pass = {
   report: LiveReport;
   ticket?: Opened;
   pr?: Opened;
-  /** Every working comment seen, by where and ID: the runs' ends delete them. */
-  working: Map<string, Working>;
   actions: Action[];
   view: View;
   /** Checks made once the conversation is over, or stopped. */
@@ -132,7 +120,6 @@ export async function liveTest(options: LiveTestOptions): Promise<LiveReport> {
   const pass: Pass = {
     options,
     report,
-    working: new Map(),
     actions: [],
     view: { posts: [], labels: [], readAt: "" },
     atEnd: [],
@@ -147,7 +134,6 @@ export async function liveTest(options: LiveTestOptions): Promise<LiveReport> {
   try {
     if (pass.ticket) {
       if (!halted) {
-        await leftovers(pass);
         await agentLogs(pass);
       }
       for (const atEnd of pass.atEnd) atEnd();
@@ -172,7 +158,7 @@ async function conversation(pass: Pass): Promise<void> {
   act(pass, "opened the ticket", "ticket", opened.createdAt);
 
   const implementAt = await talk(pass, ticket);
-  const building = await commentWhileBuilding(pass, ticket, implementAt);
+  const building = await commentWhileBuilding(pass, ticket);
   const pr = await implementation(pass, ticket, implementAt);
   const review = await reviewed(pass, pr);
   await heardBeside(pass, building, review);
@@ -221,47 +207,35 @@ async function talk(pass: Pass, ticket: Opened): Promise<string> {
   );
 }
 
-/** The run's working comment while implement works, and the comments the test account posted under it. */
-type Building = { working: Working; comments: CommentEntry[] };
+/** The comments the test account posted while implement works. */
+type Building = { comments: CommentEntry[] };
 
 /**
- * Scenario 2's start: two comments while implement works, once the run's working comment shows it
+ * Scenario 2's start: two comments while implement works, once agent:implement is on the ticket
  * and before its reply. Undefined when its reply came first.
  */
-async function commentWhileBuilding(
-  pass: Pass,
-  ticket: Opened,
-  implementAt: string,
-): Promise<Building | undefined> {
+async function commentWhileBuilding(pass: Pass, ticket: Opened): Promise<Building | undefined> {
   const { gh } = pass.options;
-  const working = await waitFor(
-    pass,
-    () =>
-      [...pass.working.values()].find((w) => w.tasks.includes("implement")) ??
-      (replies(pass.view).some((r) => r.task === "implement") ? null : undefined),
-    implementAt,
-    REPLY_WITHIN_S.implement,
-  );
-  if (!working) return undefined;
+  pass.view = await read(pass);
+  if (replies(pass.view).some((r) => r.task === "implement")) return undefined;
   const comments: CommentEntry[] = [];
   for (const text of SAYS.waiting) {
     const comment = await gh.addComment(ticket, text);
     comments.push(comment);
     act(pass, "commented while implement works", "ticket", comment.createdAt);
   }
-  return { working, comments };
+  return { comments };
 }
 
 /** Scenario 1's build: implement's reply is the PR line alone. Returns the PR. */
 async function implementation(pass: Pass, ticket: Opened, implementAt: string): Promise<Opened> {
   const { gh, repo } = pass.options;
-  // Implement goes on in the go's run, under its working comment.
+  // Implement goes on in the go's run.
   const implemented = await answer(pass, {
     name: "Implement",
     tasks: ["implement"],
     from: { what: "agent:implement", at: implementAt },
     within: REPLY_WITHIN_S.implement,
-    working: false,
   });
   const line = readTag(implemented.post.body).text.trim();
   const opened = /^I opened #(\d+)\.$/.exec(line);
@@ -272,7 +246,6 @@ async function implementation(pass: Pass, ticket: Opened, implementAt: string): 
     opened ? undefined : cell(line),
   );
 
-  // The PR is read from here on, so the review's working comment is seen while it lives.
   let pull: Pull | undefined;
   if (opened) pull = await gh.pull({ repo, number: Number(opened[1]) });
   pull ??= (await gh.pullsFrom(repo, `agent/${String(ticket.number)}`)).find((p) => p.open);
@@ -298,7 +271,7 @@ async function heardBeside(pass: Pass, building: Building | undefined, review: R
       pass.report,
       "A plan beside the run at work",
       false,
-      "no working comment of implement was seen to comment under",
+      "no implement at work was seen to comment beside",
     );
     return;
   }
@@ -308,7 +281,6 @@ async function heardBeside(pass: Pass, building: Building | undefined, review: R
     tasks: ["plan"],
     from: { what: "the comments", at: first.createdAt },
     within: REPLY_WITHIN_S.plan,
-    working: false,
   });
   const beside = between(answered.post.createdAt, first.createdAt, over);
   addCheck(
@@ -336,7 +308,6 @@ async function reviewed(pass: Pass, pr: Opened): Promise<Reply> {
     name: "Review",
     tasks: ["review"],
     from: { what: "the PR", at: pr.openedAt },
-    working: false,
     // agent:review shows the review at work: the PR's events show it once the PR is there.
     startedBy: (view) => {
       const at = labeled(view, "pr", "agent:review", pr.openedAt);
@@ -416,28 +387,9 @@ async function retro(pass: Pass, pr: Opened): Promise<void> {
   );
 }
 
-/** The last checks: no working comment left once the runs are over. */
-async function leftovers(pass: Pass): Promise<void> {
-  const last = replies(pass.view).at(-1)?.post.createdAt;
-  const left = (view: View) =>
-    view.posts.filter((p) => isFactory(pass, p) && readTag(p.body).kind === "working");
-  if (left(pass.view).length && last) {
-    await waitFor(pass, (view) => (left(view).length ? undefined : true), last, CLEANUP_GRACE_S);
-  }
-  const still = left(pass.view);
-  addCheck(
-    pass.report,
-    "No working comment left",
-    !still.length,
-    still.length
-      ? `left after ${String(CLEANUP_GRACE_S)} s: ${still.map((p) => `${task(p) ?? "?"} on the ${place(p.where)}`).join(", ")}`
-      : undefined,
-  );
-}
-
 /**
- * No agent was refused a permission: the log of each run that replied, which its end uploads
- * before it deletes the run's working comment, has no denial in it.
+ * No agent was refused a permission: the log of each run that replied, which its end uploads, has
+ * no denial in it.
  */
 async function agentLogs(pass: Pass): Promise<void> {
   const { workflow, repo } = pass.options;
@@ -478,8 +430,7 @@ function duplicates(pass: Pass): void {
 }
 
 /**
- * Waits for a reply of one of `tasks` after `from`, and checks its working comment and its
- * reply's time. Without a reply in time, the conversation stops.
+ * Waits for a reply of one of `tasks` after `from`, and checks its time. Without a reply in time, the conversation stops.
  */
 async function answer(
   pass: Pass,
@@ -489,7 +440,6 @@ async function answer(
     from,
     within,
     where = ["ticket"],
-    working,
     startedBy,
   }: {
     name: string;
@@ -498,12 +448,7 @@ async function answer(
     within: number;
     where?: Where[];
     /**
-     * The event that started the run, when it isn't `from`: undefined when the view lacks it.
-     * False for a task that goes on in a run already at work, under its working comment.
-     */
-    working?: false | ((view: View) => { what: string; at: string } | undefined);
-    /**
-     * The event that started the run, for both checks, when the view has it; `from` still bounds
+     * The event that started the run, when it isn't `from`, when the view has it; `from` still bounds
      * the replies looked for.
      */
     startedBy?: (view: View) => { what: string; at: string } | undefined;
@@ -523,18 +468,6 @@ async function answer(
     within,
   );
   const begun = startedBy?.(pass.view) ?? from;
-  if (working !== false) {
-    const start = working?.(pass.view) ?? begun;
-    const workingComment = firstWorking(pass, tasks, start.at);
-    const workingS = workingComment && seconds(start.at, workingComment.createdAt);
-    addCheck(
-      pass.report,
-      `${name}: working comment within ${String(WORKING_WITHIN_S)} s of ${start.what}`,
-      workingS !== undefined && workingS <= WORKING_WITHIN_S,
-      workingComment ? undefined : "none came",
-      workingS,
-    );
-  }
   const replyS = reply && seconds(begun.at, reply.post.createdAt);
   addCheck(
     pass.report,
@@ -593,7 +526,7 @@ async function waitFor<T>(
   }
 }
 
-/** Reads the ticket, and the PR once there is one; and remembers each working comment it sees. */
+/** Reads the ticket, and the PR once there is one. */
 async function read(pass: Pass): Promise<View> {
   const { gh } = pass.options;
   const { ticket, pr } = pass;
@@ -620,30 +553,10 @@ async function read(pass: Pass): Promise<View> {
     );
     labels.push(...prLabels.map((c): LabelChange => ({ ...c, on: "pr" })));
   }
-  for (const post of posts) {
-    const ending = readTag(post.body);
-    if (ending.kind !== "working" || !isFactory(pass, post)) continue;
-    const seen = pass.working.get(key(post));
-    const task = ending.task ?? "";
-    if (seen) {
-      if (task && !seen.tasks.includes(task)) seen.tasks.push(task);
-    } else {
-      pass.working.set(key(post), { ...post, task: ending.task, tasks: task ? [task] : [] });
-    }
-  }
   return { posts, labels, readAt: comments.readAt };
 }
 
 const key = (post: Post): string => `${post.where} ${String(post.id)}`;
-
-/** Whether the factory wrote a post: one by another account than the test's, with a tag. */
-const isFactory = (pass: Pass, post: Post): boolean =>
-  post.author !== pass.options.login && readTag(post.body).kind !== "none";
-
-const task = (post: Post): string | null => {
-  const ending = readTag(post.body);
-  return ending.kind === "reply" ? ending.tag.task : ending.kind === "working" ? ending.task : null;
-};
 
 /** The factory's replies in a view, oldest first. */
 function replies(view: View): Reply[] {
@@ -654,12 +567,6 @@ function replies(view: View): Reply[] {
     })
     .sort(byTime((r) => r.post.createdAt));
 }
-
-/** The first working comment seen at work on one of `tasks`, posted at or after `from`. */
-const firstWorking = (pass: Pass, tasks: string[], from: string): Working | undefined =>
-  [...pass.working.values()]
-    .filter((w) => w.tasks.some((t) => tasks.includes(t)) && !after(from, w.createdAt))
-    .sort(byTime((w) => w.createdAt))[0];
 
 /** When `label` was first added at or after `from`, by `by` when given, or by anyone but `notBy`. */
 function labeled(
@@ -800,7 +707,7 @@ async function retroDone(pass: Pass, pull: Pull): Promise<void> {
   }
 }
 
-/** The conversation, in order: the test account's actions, the factory's replies, working comments and labels. */
+/** The conversation, in order: the test account's actions, the factory's replies and labels. */
 function shape(pass: Pass): Row[] {
   const { ticket, pr } = pass;
   const on = (where: Where | "ticket" | "pr") =>
@@ -815,12 +722,6 @@ function shape(pass: Pass): Row[] {
       who: r.post.author,
       what: `reply, task=${r.task ?? "?"}`,
       where: on(r.post.where),
-    })),
-    ...[...pass.working.values()].map((w) => ({
-      at: w.createdAt,
-      who: w.author,
-      what: `working comment, task=${w.tasks.join(",") || "?"}`,
-      where: on(w.where),
     })),
     ...pass.view.labels
       .filter((c) => c.actor !== login)

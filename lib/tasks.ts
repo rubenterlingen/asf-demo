@@ -11,7 +11,7 @@ import { isWipBranch, ticketOfBranch, ticketQueue, type Kind, type SubjectRef } 
 import type { Trackers } from "./trackers.ts";
 
 export type TaskInfo = {
-  /** What the working comment's checklist calls the task. */
+  /** What the factory calls the task. */
   name: string;
   /**
    * False for a task human input never goes to: review, which a push starts. Its replies answer no
@@ -35,8 +35,6 @@ export type TaskInfo = {
   setup?: "before" | "asked";
   /** What the fallback reply calls the task's work: "I've finished <work>.", "I couldn't finish <work>." */
   work: string;
-  /** The working comment's line while the task works. */
-  working: string;
   /** How the fallback for a failed run says to try again; by default, a reply. */
   tryAgain?: string;
   /**
@@ -74,7 +72,6 @@ export const TASKS = {
     conversation: true,
     mustReply: true,
     work: "planning this",
-    working: "Thinking…",
     handsOffTo: ["implement", "review"],
     minutes: 17,
     iterations: 3,
@@ -84,7 +81,6 @@ export const TASKS = {
     setup: "before",
     conversation: true,
     work: "implementing this",
-    working: "Building…",
     pr: { reply: true },
     mustReview: true,
     minutes: 27,
@@ -95,7 +91,6 @@ export const TASKS = {
     conversation: true,
     takesInput: false,
     work: "reviewing this",
-    working: "Reviewing…",
     minutes: 17,
     iterations: 3,
   },
@@ -106,7 +101,6 @@ export const TASKS = {
     takesInput: false,
     mustReply: true,
     work: "looking back at this PR",
-    working: "Looking back…",
     tryAgain: "Add `agent:retro` to try again.",
     afterClose: { branchPrefix: RETRO_BRANCH, gate: retroGate },
     pr: { reply: false },
@@ -213,9 +207,6 @@ export const queueOf = (
 /** How the runner delivers a task's PR, for a task whose commits go in one. */
 export const prOf = (task: string): TaskInfo["pr"] => info(task).pr;
 
-/** The working comment's line while a task works; a task without its own says it's thinking. */
-export const workingText = (task: string): string => info(task).working ?? "Thinking…";
-
 /**
  * The task label, which shows people the task at work on a subject, and which a person adds to
  * start it. A hand-off to a task on another subject puts it there, for that subject's run.
@@ -228,7 +219,7 @@ export const TASK_LABELS = Object.keys(TASKS).map(labelOf);
 /** The tasks a task's `hand_off` may start; none for most. */
 export const handsOffToOf = (task: string): readonly string[] => info(task).handsOffTo ?? [];
 
-/** What the checklist calls a task; a task the table doesn't know by its own name. */
+/** What the factory calls a task; a task the table doesn't know by its own name. */
 export const nameOf = (task: string): string => info(task).name ?? task;
 
 /** A task's agent limit, in minutes, and how often the agent may be asked to finish. */

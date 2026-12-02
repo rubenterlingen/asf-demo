@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { replyTag, workingBody } from "../lib/reply.ts";
+import { replyTag } from "../lib/reply.ts";
 import {
   ACTIONS_TOKEN,
   FACTORY_REPO,
@@ -38,8 +38,6 @@ afterEach(async () => {
 type Faults = {
   /** Plan replies twice. */
   duplicate?: true;
-  /** Plan's working comment comes this many seconds after `agent`. */
-  planWorking?: number;
   /** No plan answers beside implement: the comments wait for the run's end. */
   waits?: true;
   /** The review leaves no inline comment. */
@@ -48,8 +46,6 @@ type Faults = {
   noReview?: true;
   /** The thread's plan replies on the PR, not in the thread. */
   outsideThread?: true;
-  /** The retro's working comment stays. */
-  leftover?: true;
   /** Plan answers the go, but never adds agent:implement. */
   noHandOff?: true;
   /** Implement's reply says more than the PR line. */
@@ -127,29 +123,19 @@ const testerComments = (subject: Subject | undefined) =>
 /** Plays the factory on the test account's ticket and its PR, with `faults`. */
 function factory(faults: Faults = {}): void {
   let pr: Subject | undefined;
-  /** Each run's working comment, by its run's name. */
-  const working = new Map<string, Comment>();
-  let building: Comment | undefined;
   let implemented: number | undefined;
   let reviewed: number | undefined;
   let inline: Comment | undefined;
-  let threadWorking: Comment | undefined;
-  let retroWorking: Comment | undefined;
   let waited = false;
   let retroReply = "Nothing to improve from this PR.";
   const t = () => ticket()?.number ?? 0;
-  // Plan replies 38 s after its working comment.
-  const planReplyAt = (faults.planWorking ?? 2) + 38;
+  const planReplyAt = 40;
 
   const runs: Run[] = [
     {
       name: "plan",
       trigger: () => labeledAt(ticket(), "agent", TESTER_LOGIN),
       steps: [
-        [
-          faults.planWorking ?? 2,
-          (at) => working.set("plan", post(t(), workingBody("Thinking…", "7102", { task: "plan" }), at)),
-        ],
         [planReplyAt, (at) => post(t(), `1. What should it say?\n\n${tag("plan", at)}`, at)],
         ...(faults.duplicate
           ? [
@@ -159,12 +145,6 @@ function factory(faults: Faults = {}): void {
               ] as Step,
             ]
           : []),
-        [
-          planReplyAt + 2,
-          () => {
-            remove(t(), working.get("plan"));
-          },
-        ],
       ],
     },
     {
@@ -174,7 +154,6 @@ function factory(faults: Faults = {}): void {
         return go && ms(go.createdAt);
       },
       steps: [
-        [2, (at) => working.set("go", post(t(), workingBody("Thinking…", "7103", { task: "plan" }), at))],
         [
           38,
           (at) => {
@@ -182,32 +161,12 @@ function factory(faults: Faults = {}): void {
           },
         ],
         [40, (at) => post(t(), `I'm starting the implementation.\n\n${tag("plan", at)}`, at)],
-        // No hand-off: the run ends here.
-        ...(faults.noHandOff
-          ? [
-              [
-                41,
-                () => {
-                  remove(t(), working.get("go"));
-                },
-              ] as Step,
-            ]
-          : []),
       ],
     },
     {
       name: "implement",
       trigger: () => labeledAt(ticket(), "agent:implement", BOT_LOGIN),
       steps: [
-        // The go's run goes on: its working comment shows implement at work.
-        [
-          3,
-          () => {
-            building = working.get("go");
-            if (building)
-              gh.editComment(building, BOT_LOGIN, workingBody("Building…", "7103", { task: "implement" }));
-          },
-        ],
         [
           45,
           (at) => {
@@ -242,8 +201,9 @@ function factory(faults: Faults = {}): void {
     {
       name: "input beside implement",
       trigger: () => {
+        const building = labeledAt(ticket(), "agent:implement", BOT_LOGIN);
         const comment = testerComments(ticket()).find(
-          (c) => building && ms(c.createdAt) > ms(building.createdAt) && implemented === undefined,
+          (c) => building && ms(c.createdAt) >= building && implemented === undefined,
         );
         return comment && ms(comment.createdAt);
       },
@@ -262,40 +222,14 @@ function factory(faults: Faults = {}): void {
       name: "the waiting input's plan",
       // The input waited for the run at work, which ended with the review.
       trigger: () => (waited ? reviewed : undefined),
-      steps: [
-        [
-          4,
-          (at) => working.set("waiting", post(t(), workingBody("Thinking…", "7105", { task: "plan" }), at)),
-        ],
-        [30, (at) => post(t(), `Kept it short, and it says weekly.\n\n${tag("plan", at)}`, at)],
-        [
-          31,
-          () => {
-            remove(t(), working.get("waiting"));
-          },
-        ],
-      ],
+      steps: [[30, (at) => post(t(), `Kept it short, and it says weekly.\n\n${tag("plan", at)}`, at)]],
     },
     {
       name: "review",
       trigger: () => labeledAt(pr, "agent:review"),
       steps: faults.noReview
-        ? [
-            [
-              1,
-              () => {
-                remove(t(), working.get("go"));
-              },
-            ],
-          ]
+        ? []
         : [
-            [
-              2,
-              () => {
-                const go = working.get("go");
-                if (go) gh.editComment(go, BOT_LOGIN, workingBody("Reviewing…", "7103", { task: "review" }));
-              },
-            ],
             [
               20,
               (at) => {
@@ -310,12 +244,6 @@ function factory(faults: Faults = {}): void {
                 if (!faults.noInline) inline = gh.inlineComment(pr.number, review, "**1 · Standards** Here.");
               },
             ],
-            [
-              21,
-              () => {
-                remove(t(), working.get("go"));
-              },
-            ],
           ],
     },
     {
@@ -325,13 +253,6 @@ function factory(faults: Faults = {}): void {
         return reply && ms(reply.createdAt);
       },
       steps: [
-        [
-          2,
-          (at) => {
-            if (!pr || !inline) return;
-            threadWorking = post(pr.number, workingBody("Thinking…", "7107", { task: "plan" }), at);
-          },
-        ],
         [
           30,
           (at) => {
@@ -343,27 +264,12 @@ function factory(faults: Faults = {}): void {
             if (faults.alsoOnPr) post(pr.number, body, at);
           },
         ],
-        [
-          31,
-          () => {
-            remove(pr?.number ?? 0, threadWorking);
-          },
-        ],
       ],
     },
     {
       name: "retro",
       trigger: () => (pr?.closedAt ? ms(pr.closedAt) : undefined),
       steps: [
-        [
-          3,
-          (at) =>
-            (retroWorking = post(
-              pr?.number ?? 0,
-              workingBody("Looking back…", "7108", { task: "retro" }),
-              at,
-            )),
-        ],
         // As the retro's prompt says: tickets for the target repo name the PR as #N, the retro
         // PR closes some of them, the factory's tickets have the PR's URL in backticks, and the
         // reply names the target's tickets and the retro PR.
@@ -402,16 +308,6 @@ function factory(faults: Faults = {}): void {
             post(pr?.number ?? 0, `${retroReply}\n\n${tag("retro", at, log)}`, at);
           },
         ],
-        ...(faults.leftover
-          ? []
-          : [
-              [
-                (faults.retroAfter ?? 80) + 1,
-                () => {
-                  remove(pr?.number ?? 0, retroWorking);
-                },
-              ] as Step,
-            ]),
       ],
     },
   ];
@@ -490,7 +386,6 @@ test("a pass where the factory gets every conversation right passes, and closes 
   assert.ok(gh.repoLabels.has("live-test"), "the label is made when missing");
   const opened = ticket();
   assert.deepEqual(opened?.labels.includes("live-test"), true);
-  assert.equal(row(summary, "Plan: working comment within 90 s of agent"), "2 s | pass");
   assert.equal(row(summary, "Plan: reply within 4 minutes of agent"), "40 s | pass");
   assert.equal(row(summary, "Implement: reply within 5 minutes of agent:implement"), "50 s | pass");
   assert.equal(row(summary, 'Implement\'s reply is "I opened #N." alone'), "pass");
@@ -507,7 +402,6 @@ test("a pass where the factory gets every conversation right passes, and closes 
     row(summary, "The retro's tickets carry agent and retro"),
     "pass: it filed 3: #102, #103, #105",
   );
-  assert.equal(row(summary, "No working comment left"), "pass");
   assert.equal(row(summary, "No duplicate answers"), "pass");
   assert.equal(row(summary, "No permission denial in the agents' logs"), "pass: 7 logs");
   // The test account did what a person does, with its own token.
@@ -528,7 +422,6 @@ test("a pass where the factory gets every conversation right passes, and closes 
   for (const line of [
     "| asf-tester | opened the ticket | #100 |",
     "| asf-demo[bot] | reply, task=plan | #100 |",
-    "| asf-demo[bot] | working comment, task=plan,implement,review | #100 |",
     "| asf-demo[bot] | reply, task=review | #101 review |",
     "| asf-tester | replied in a review thread | #101 thread |",
     "| asf-demo[bot] | reply, task=plan | #101 thread |",
@@ -573,27 +466,6 @@ test("an answer outside the review thread fails the pass", async () => {
     "The thread's answer is in the thread: fail: on the PR",
     "No reply on the PR itself from the thread's run: fail: 1 there",
   ]);
-});
-
-test("a working comment left after the last reply fails the pass", async () => {
-  factory({ leftover: true });
-
-  const { code, summary } = await liveTest();
-
-  assert.equal(code, 1);
-  assertTidy();
-  assert.deepEqual(notPassed(summary), ["No working comment left: fail: left after 60 s: retro on the PR"]);
-});
-
-test("a working comment later than 90 s after its event fails the pass, and the summary has its time", async () => {
-  factory({ planWorking: 120 });
-
-  const { code, summary } = await liveTest();
-
-  assert.equal(code, 1);
-  assertTidy();
-  assert.deepEqual(notPassed(summary), ["Plan: working comment within 90 s of agent: fail"]);
-  assert.equal(row(summary, "Plan: working comment within 90 s of agent"), "120 s | fail");
 });
 
 test("a missing reply fails the pass and ends the conversation; the PR it closes gets its retro's tickets closed too", async () => {

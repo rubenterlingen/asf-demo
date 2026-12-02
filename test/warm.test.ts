@@ -28,7 +28,7 @@ async function until(condition: () => boolean, what: string): Promise<void> {
 
 const started = () => world.gh.workflowRuns.map((run) => `#${run.inputs.number ?? ""}`);
 
-test("after a normal end the run listens, agent:working off and no working comment, and new input starts the next task in the same job", async () => {
+test("after a normal end the run listens, agent:working off, and new input starts the next task in the same job", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   const prompts = join(world.dir, "plan-prompts");
   const job = world.job({
@@ -43,17 +43,10 @@ test("after a normal end the run listens, agent:working off and no working comme
   const started_ = Date.now();
   const running = job.run();
   const subject = world.gh.subject(7);
-  const listening = () =>
-    world.gh.replies(7).length === 1 &&
-    !subject.labels.includes("agent:working") &&
-    world.gh.working(7).length === 0;
+  const listening = () => world.gh.replies(7).length === 1 && !subject.labels.includes("agent:working");
   await until(listening, "the run to listen");
   const asked = world.gh.comment(7, "ruben", "One more thing: make it red.");
-  const working: string[] = [];
-  await until(() => {
-    working.push(...world.gh.working(7));
-    return world.gh.replies(7).length === 2;
-  }, "the next task's reply");
+  await until(() => world.gh.replies(7).length === 2, "the next task's reply");
   const run = await running;
   const state = job.state as { done: { task: string }[]; end: { kind: string } };
   const end = await job.end();
@@ -67,7 +60,6 @@ test("after a normal end the run listens, agent:working off and no working comme
   );
   assert.equal(state.end.kind, "done");
   assert.match(readFileSync(prompts, "utf8").split("You're grilling")[2] ?? "", /make it red/);
-  assert.ok(working.length > 0, "the next task had a working comment");
   assert.ok(
     subject.labelHistory.filter((c) => c.action === "labeled" && c.label === "agent:working").length >= 2,
     "agent:working went back on for the next task",
@@ -75,7 +67,6 @@ test("after a normal end the run listens, agent:working off and no working comme
   assert.ok(world.gh.reactions.some((r) => r.id === asked.id && r.content === "eyes"));
   // Answered in this job: its end starts no run for it.
   assert.deepEqual(started(), []);
-  assert.deepEqual(world.gh.working(7), []);
   assert.ok(!subject.labels.includes("agent:working"));
   // The window, reset by the input, ran out three seconds after the last task.
   assert.ok(Date.now() - started_ < 20_000);

@@ -17,7 +17,6 @@ import {
   endTask,
   fallbackReply,
   READ_MARGIN_MS,
-  showWorking,
   takeHandOffs,
   taskTag,
   triedRun,
@@ -70,7 +69,7 @@ import { headOf, setAgentToken } from "./workspace.ts";
 export async function runTasks(started: RunnerContext): Promise<RunState["end"]> {
   const state = await readState(started.stateFile);
   if (!state) return undefined;
-  // A run that took a working comment over does its pending try (lib/base.ts triedRun).
+  // A run does the pending try its marks ask for (lib/base.ts triedRun).
   const ctx = { ...started, run: triedRun(started.run, state) };
   const ears: Ears = { listener: new Listener(pollSteps(ctx)), queue: [], notes: [] };
   await shareRunFiles(ctx);
@@ -123,8 +122,6 @@ async function doTasks(
     }
     if (result !== "success" || !outcome) {
       const ended = `${describeStep(step)} ended as ${result}`;
-      const at = state.checklist.steps[state.checklist.done];
-      if (at) at.end = "failed";
       // What the task was to get, and what plans beside it left for after it, wait for the next
       // try, in the checklist its working comment keeps.
       const left = [
@@ -227,7 +224,7 @@ async function doTask(
   const { run, files } = ctx;
   const own = taskFiles(files, index);
   mkdirSync(own.dir, { recursive: true });
-  await beginTask(ctx, run, state, step);
+  await beginTask(ctx, step);
   const tracker = ctx.trackers.of(step.subject);
   const view = await tracker.read(step.subject);
   const startedAt = new Date(Date.parse(view.readAt) - READ_MARGIN_MS).toISOString();
@@ -273,7 +270,6 @@ async function doTask(
     apiUrl: ctx.apiUrl,
     serverUrl: ctx.serverUrl,
     replyTag: tag,
-    ...(state.workingComment === undefined ? {} : { workingComment: { id: state.workingComment } }),
     branch: state.branch,
     app: ctx.appLogin,
     ...(pull ? { head: pull.headOid } : {}),
@@ -379,7 +375,7 @@ async function doTask(
   if (!replied && !prLine)
     await tracker.comment(step.subject, `${fallbackReply(step.task, "success", 1)}\n\n${tag}`);
 
-  await endTask(ctx, run, state, step);
+  await endTask(ctx, state, step);
   // The task's replies are posted: the poll schedule's clock starts again (Q288).
   ears.listener.restart();
   if (afterCloseOf(step.task)) await deleteWip(ctx, step.subject);
@@ -390,7 +386,6 @@ async function doTask(
   });
   state.retroTickets += journal.filter((d) => d.tool === "file_retro_ticket").length;
   const handOff = handOn(run, state, step, own.journal);
-  await showWorking(ctx, run, state, "Thinking…");
   return {
     result: "success",
     outcome: {

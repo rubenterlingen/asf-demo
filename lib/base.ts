@@ -1,70 +1,32 @@
-// The base around a run: its start (the routing step, the working comment, agent:working), the
+// The base around a run: its start (the routing step, agent:working), the
 // begin and end of each task (labels, the checklist, the fallback reply), and its settle; the
 // run's end, the retry and the stop for a human, is lib/run-end.ts. The runner (lib/runner.ts) sequences the tasks in between, and
 // delivers each (lib/deliver.ts); the runs a run starts on other subjects go through their queues
 // (lib/queue.ts). State passes from step to step of the job through a file on the runner
 // (lib/state.ts); across runs, everything comes from the ticket tracker and the git host.
-import { commentsOn } from "./comments.ts";
 import type { Trigger } from "./trigger.ts";
 import { NEEDS_HUMAN, WORKING } from "./labels.ts";
-import {
-  checklistLines,
-  handOffBody,
-  pauseTag,
-  readTag,
-  replyTag,
-  workingBody,
-  workingComments,
-  type ChecklistStep,
-  type Mark,
-} from "./reply.ts";
+import { handOffBody, pauseTag, readTag, replyTag, type Mark } from "./reply.ts";
 import { route } from "./router.ts";
-import { marksOn, type PendingMark } from "./pending.ts";
+import { marksOn, type ChecklistStep, type PendingMark } from "./pending.ts";
 import { handMarksOn, marksOf, startRuns, type Host } from "./queue.ts";
-import { stepName, type Step } from "./runs.ts";
+import type { Step } from "./runs.ts";
 import { runName, writeState, type BaseContext, type Result, type Run, type RunState } from "./state.ts";
 import { describeSubject, type SubjectRef } from "./subject.ts";
 import type { SubjectView, TicketTracker } from "./tracker.ts";
-import { isTask, labelOf, TASK_LABELS, tryAgainOf, workingText, workOf } from "./tasks.ts";
+import { isTask, labelOf, TASK_LABELS, tryAgainOf, workOf } from "./tasks.ts";
 
 /** A checklist step's subject, in the run's repo. */
 const subjectOf = (run: Run, step: ChecklistStep): SubjectRef => ({ repo: run.subject.repo, key: step.key });
 
-/** How the checklist names a step: by its task, and its subject when that isn't the run's. */
-const nameFor =
-  (run: Run) =>
-  (step: ChecklistStep): string =>
-    isTask(step.task) ? stepName({ task: step.task, subject: subjectOf(run, step) }, run.subject) : step.task;
-
-/** The run as the state says it is: the try it does, when it took over a working comment's. */
+/** The run as the state says it is: the try it does, when its marks ask for a later one. */
 export const triedRun = (run: Run, state: Pick<RunState, "tries">): Run =>
   state.tries === undefined ? run : { ...run, try: state.tries };
 
-/** The working comment's body for the run's state, with `line` on top. */
-export const workingNow = (run: Run, state: RunState, line: string): string =>
-  workingBody(line, String(run.runId), {
-    task: state.current?.task ?? state.checklist.steps.at(-1)?.task ?? "",
-    checklist: state.checklist,
-    name: nameFor(run),
-    tries: state.tries ?? run.try,
-  });
-
-/** Rewrites the run's working comment; a comment that's gone stays gone. */
-export async function showWorking(ctx: BaseContext, run: Run, state: RunState, line: string): Promise<void> {
-  if (state.workingComment === undefined) return;
-  const tracker = ctx.trackers.of(run.subject);
-  try {
-    await tracker.updateComment(run.subject, state.workingComment, workingNow(run, state, line));
-  } catch (error) {
-    console.error("Updating the working comment failed:", error);
-  }
-}
-
 /**
  * Starts a run on `trigger`: the routing step, then, when it picked a first step, the workspace
- * (`prepare`, which returns the run's branch), the working comment with its checklist, and
- * agent:working. A run the factory started itself carries on from its earlier try's working
- * comment. Writes the run's state, with `startedAt` as when the run began, and returns the router's
+ * (`prepare`, which returns the run's branch) and agent:working. A run the factory started itself
+ * carries on from its earlier try's checklist, which its pending mark keeps. Writes the run's state, with `startedAt` as when the run began, and returns the router's
  * line; with no first step it writes none, and the run does nothing more.
  */
 export async function beginRun(
@@ -102,12 +64,11 @@ export async function beginRun(
     step.subject.key === run.subject.key ? view : await ctx.trackers.of(step.subject).read(step.subject);
   const branch = await prepare(step, stepView);
 
-  const earlier = routed.resumes?.checklist;
+  const earlier = routed.resumes;
   const before = earlier ? earlier.steps.slice(0, earlier.done) : [];
-  // A run that takes a working comment over does its pending try, not the one it was started as,
-  // or the later try its subject's marks ask for, as the sweep's (F1): tries count per subject (M1).
-  const asked = [routed.resumes?.tries, routed.try].filter((t) => t !== undefined);
-  const tries = asked.length ? Math.max(...asked) : undefined;
+  // A run does the pending try its subject's marks ask for, not the one it was started as, as the
+  // sweep's (F1): tries count per subject (M1).
+  const tries = routed.try;
   const state: RunState = {
     ...(tries !== undefined && tries !== run.try ? { tries } : {}),
     kind: view.kind,
@@ -123,23 +84,6 @@ export async function beginRun(
     ...(ctx.queue ? { queue: ctx.queue } : {}),
     ...(routed.consumes ? { marks: routed.consumes } : {}),
   };
-  // One run at a time works on a subject, so every working comment there but the one this run
-  // carries on from is left over from a run that ended without its end step.
-  const comments = commentsOn(tracker, ctx.gh, run.subject);
-  for (const left of workingComments(view)) {
-    if (left.commentId === routed.resumes?.commentId) continue;
-    await comments.delete(left.commentId, left.thread).catch((error: unknown) => {
-      console.error("Deleting a leftover working comment failed:", error);
-    });
-  }
-  const body = workingNow(run, state, workingText(step.task));
-  try {
-    const resumed =
-      routed.resumes && (await tracker.updateComment(run.subject, routed.resumes.commentId, body));
-    state.workingComment = resumed ? routed.resumes?.commentId : await tracker.comment(run.subject, body);
-  } catch (error) {
-    console.error("The working comment failed:", error);
-  }
   // The notes a run left as it stopped are this step's now: they come off its note, which stays.
   if (routed.paused) {
     const { commentId, text } = routed.paused;
@@ -166,8 +110,8 @@ export const READ_MARGIN_MS = 5000;
 export const taskTag = (run: Run, task: string, startedAt: string, mark: Mark | null): string =>
   replyTag({ run: runName(run), startedAt, mark, task, tries: run.try });
 
-/** Starts `step`: its task label on its subject, the others off, and the checklist shows it at work. */
-export async function beginTask(ctx: BaseContext, run: Run, state: RunState, step: Step): Promise<void> {
+/** Starts `step`: its task label on its subject, the others off. */
+export async function beginTask(ctx: BaseContext, step: Step): Promise<void> {
   const tracker = ctx.trackers.of(step.subject);
   const label = labelOf(step.task);
   const view = await tracker.read(step.subject);
@@ -175,10 +119,6 @@ export async function beginTask(ctx: BaseContext, run: Run, state: RunState, ste
     if (other !== label && view.labels.includes(other)) await tracker.removeLabel(step.subject, other);
   }
   if (!view.labels.includes(label)) await tracker.addLabel(step.subject, label);
-  // A step a failed try left marked starts again.
-  const at = state.checklist.steps[state.checklist.done];
-  if (at?.end === "failed") delete at.end;
-  await showWorking(ctx, run, state, workingText(step.task));
 }
 
 /**
@@ -212,19 +152,18 @@ export function fallbackReply(task: string, result: Result, tries: number): stri
 }
 
 /** A task is over: its label comes off its subject, and the checklist ticks it. */
-export async function endTask(ctx: BaseContext, run: Run, state: RunState, step: Step): Promise<void> {
+export async function endTask(ctx: BaseContext, state: RunState, step: Step): Promise<void> {
   await ctx.trackers.of(step.subject).removeLabel(step.subject, labelOf(step.task));
   state.checklist.done = state.checklist.steps.length;
 }
 
 /**
  * Shows a run that ended well, or at a limit, as ended, before the runner listens (lib/runner.ts)
- * and again in its end, where it changes nothing more. Done: the working comment goes. A limit: the
- * working comment becomes the note of where the run stopped, and the subject gets `needs-human`.
- * Either way, the labels come off. With a `host`, a done run also starts the runs its hand-offs to
- * other subjects asked for (Q267): at settle, not after the warm window; one started comes off
- * `state.starts`, so the end doesn't start it again. Each part runs even when an earlier one
- * fails; the errors are returned.
+ * and again in its end, where it changes nothing more. A limit: a note of where the run stopped,
+ * once, and the subject gets `needs-human`. Either way, agent:working and the task label come off.
+ * With a `host`, a done run also starts the runs its hand-offs to other subjects asked for (Q267):
+ * at settle, not after the warm window; one started comes off `state.starts`, so the end doesn't
+ * start it again. Each part runs even when an earlier one fails; the errors are returned.
  */
 export async function settleRun(
   ctx: BaseContext,
@@ -244,19 +183,12 @@ export async function settleRun(
   const tracker = ctx.trackers.of(run.subject);
   if (state.end?.kind === "limit") {
     // What the run left for its next step stays with the note, for the plan that carries on.
-    const body = pauseBody(run, state, state.end.why, state.checklist.notes);
-    const kept =
-      state.workingComment !== undefined &&
-      (await attempt(() => tracker.updateComment(run.subject, state.workingComment ?? 0, body)));
-    if (!kept) state.workingComment = await attempt(() => tracker.comment(run.subject, body));
+    const { why } = state.end;
+    if (state.pauseNote === undefined)
+      state.pauseNote = await attempt(() =>
+        tracker.comment(run.subject, pauseBody(why, state.checklist.notes)),
+      );
     await attempt(() => tracker.addLabel(run.subject, NEEDS_HUMAN));
-  } else if (state.workingComment !== undefined) {
-    const id = state.workingComment;
-    const deleted = await attempt(async () => {
-      await commentsOn(tracker, ctx.gh, run.subject).delete(id);
-      return true;
-    });
-    if (deleted) delete state.workingComment;
   }
   await attempt(() => tracker.removeLabel(run.subject, WORKING));
   const step = state.current ?? state.done.at(-1);
@@ -266,15 +198,15 @@ export async function settleRun(
 }
 
 /** The note of where a run stopped at a limit (`why`), as settleRun writes it, with `notes` in its tag. */
-const pauseBody = (run: Run, state: RunState, why: string, notes?: string): string =>
-  `I've stopped here: ${why}. Reply to carry on.\n\n${checklistOf(run, state)}\n\n${pauseTag(notes)}`;
+const pauseBody = (why: string, notes?: string): string =>
+  `I've stopped here: ${why}. Reply to carry on.\n\n${pauseTag(notes)}`;
 
 /** The notes a run left at a limit are taken: they come off its pause's note, which stays. */
 export async function notesTaken(ctx: BaseContext, run: Run, state: RunState, why: string): Promise<void> {
-  if (state.workingComment === undefined) return;
+  if (state.pauseNote === undefined) return;
   await ctx.trackers
     .of(run.subject)
-    .updateComment(run.subject, state.workingComment, pauseBody(run, state, why))
+    .updateComment(run.subject, state.pauseNote, pauseBody(why))
     .catch((error: unknown) => {
       console.error("Taking the notes off the stopped run's note failed:", error);
     });
@@ -282,25 +214,12 @@ export async function notesTaken(ctx: BaseContext, run: Run, state: RunState, wh
 
 /**
  * Wakes a settled run for its next step, on new input while it listened: `needs-human` comes off,
- * as the input lifts it (lib/router.ts), and agent:working and a working comment go back on.
+ * as the input lifts it (lib/router.ts), and agent:working goes back on.
  */
 export async function wakeRun(ctx: BaseContext, run: Run, state: RunState): Promise<void> {
   const tracker = ctx.trackers.of(run.subject);
   const view = await tracker.read(run.subject);
   if (view.labels.includes(NEEDS_HUMAN)) await tracker.removeLabel(run.subject, NEEDS_HUMAN);
-  const task = state.current?.task;
-  try {
-    state.workingComment = await tracker.comment(
-      run.subject,
-      workingNow(run, state, task ? workingText(task) : ""),
-    );
-  } catch (error) {
-    console.error("The working comment failed:", error);
-    delete state.workingComment;
-  }
+  delete state.pauseNote;
   await tracker.addLabel(run.subject, WORKING);
 }
-
-/** The run's checklist as Markdown, nothing at work: for the note of where it stopped, and a stop's reply. */
-export const checklistOf = (run: Run, state: RunState): string =>
-  checklistLines(state.checklist, nameFor(run), false);

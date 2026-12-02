@@ -7,7 +7,6 @@ import type { SubjectRef } from "../subject.ts";
 export const READ_TOOLS = ["read_conversation", "find_tickets", "read_checks", "read_run_log"] as const;
 export const WRITE_TOOLS = [
   "reply",
-  "update_working_comment",
   "hand_off",
   "direct_run",
   "set_labels",
@@ -27,7 +26,7 @@ export type ToolName =
  * server with every task's scope. The server keeps none of its own.
  */
 export type RunScope = {
-  /** The run's own subject, where its working comment is. */
+  /** The run's own subject. */
   subject: SubjectRef;
   /** Whether this task is the run's first: plan goes on to implement without a go only then. */
   first: boolean;
@@ -54,8 +53,6 @@ export type ToolScope = {
   serverUrl: string;
   /** The hidden line that ends each of the run's replies (lib/reply.ts). */
   replyTag: string;
-  /** The run's working comment, on the run's own subject, which update_working_comment rewrites. */
-  workingComment?: { id: number };
   /** The run's branch: the head of the PR open_pr stages. One that isn't the factory's (lib/tasks.ts isFactoryBranch): plan only answers there (Q283). */
   branch: string;
   /** The App's login: a PR is the factory's when the App opened it (lib/tasks.ts isFactoryPr). */

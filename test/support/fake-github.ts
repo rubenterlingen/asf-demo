@@ -516,47 +516,15 @@ export class FakeGitHub {
   /** The App's comments on a subject, without their tags: its replies, as people see them. */
   replies(number: number): string[] {
     return this.subject(number)
-      .comments.filter((c) => c.author === BOT_LOGIN && readTag(c.body).kind !== "working")
+      .comments.filter((c) => c.author === BOT_LOGIN)
       .map((c) => readTag(c.body).text);
-  }
-
-  /** The App's working comments on a subject, as `<run> <line>`, without their checklist. */
-  working(number: number): string[] {
-    return this.subject(number).comments.flatMap((c) => {
-      const ending = readTag(c.body);
-      return c.author === BOT_LOGIN && ending.kind === "working"
-        ? [`${ending.run} ${ending.text.split("\n\n")[0] ?? ""}`]
-        : [];
-    });
-  }
-
-  /** The checklists of the App's working comments on a subject, as they read. */
-  checklists(number: number): string[] {
-    return this.subject(number).comments.flatMap((c) => {
-      const ending = readTag(c.body);
-      return c.author === BOT_LOGIN && ending.kind === "working"
-        ? [ending.text.split("\n\n").slice(1).join("\n\n").trim()]
-        : [];
-    });
-  }
-
-  /** The App's working comments in a PR's review threads, as `<thread> <run> <text>`. */
-  threadWorking(number: number): string[] {
-    return this.subject(number).reviews.flatMap((r) =>
-      r.comments.flatMap((c) => {
-        const ending = readTag(c.body);
-        return c.author === BOT_LOGIN && ending.kind === "working"
-          ? [`${String(c.replyTo ?? c.id)} ${ending.run} ${ending.text}`]
-          : [];
-      }),
-    );
   }
 
   /** The App's replies in a PR's review threads, without their tags, as `<thread> <text>`. */
   threadReplies(number: number): string[] {
     return this.subject(number).reviews.flatMap((r) =>
       r.comments.flatMap((c) =>
-        c.author === BOT_LOGIN && c.replyTo !== undefined && readTag(c.body).kind !== "working"
+        c.author === BOT_LOGIN && c.replyTo !== undefined
           ? [`${String(c.replyTo)} ${readTag(c.body).text}`]
           : [],
       ),

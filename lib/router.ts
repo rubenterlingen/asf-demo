@@ -8,19 +8,12 @@
 // trigger is accepted, rejected or requeued, so what the cancelled run was for is done.
 import { isInputTrigger, type Trigger } from "./trigger.ts";
 import { admit, withAsked, withMarks, type Asks } from "./admit.ts";
-import type { PendingMark } from "./pending.ts";
+import type { Checklist, PendingMark } from "./pending.ts";
 import type { GitHub } from "./github.ts";
 import { changesSince } from "./input.ts";
 import { NEEDS_HUMAN, RETRO_TICKET } from "./labels.ts";
 import { isFactorySubject, isPush, rejection } from "./rejection.ts";
-import {
-  handledBefore,
-  hasDone,
-  pausedNote,
-  workingComments,
-  type PausedNote,
-  type WorkingComment,
-} from "./reply.ts";
+import { handledBefore, hasDone, pausedNote, type PausedNote } from "./reply.ts";
 import type { Step } from "./runs.ts";
 import { describeSubject, ticketOfBranch, type SubjectRef } from "./subject.ts";
 import {
@@ -59,14 +52,14 @@ export type RouterContext = {
 /**
  * What routing decided, as a line for the log: the run's first step, or none, and the subject the
  * run is on, whose state asked for the step: the trigger's, or another in its queue. A resume also
- * says which working comment of an earlier try it carries on from. `requeue` names the subject's
+ * carries the checklist of the earlier try's mark it carries on from. `requeue` names the subject's
  * own queue, when the run waited in another: a run there does the work instead.
  */
 export type Routed = {
   line: string;
   step?: Step;
   subject?: SubjectRef;
-  resumes?: WorkingComment;
+  resumes?: Checklist;
   /** The note of a run that stopped at a limit, whose notes the step takes: the run takes them off it. */
   paused?: PausedNote;
   requeue?: string;
@@ -209,7 +202,15 @@ async function pickWork(
         (!isFactorySubject(member.view, router.appLogin) && !ask?.handOff))
     )
       continue;
-    const found = await fromState(member.subject, member.view, router, own && theTrigger, ask?.handOff);
+    const found = await fromState(
+      member.subject,
+      member.view,
+      router,
+      own && theTrigger,
+      ask?.handOff,
+      ask?.resume,
+      members.map((m) => m.subject.key),
+    );
     if (found.step && picked) pending.push(member.subject);
     else if (found.step) picked = { ...found, subject: member.subject };
     else if (theTrigger) triggers = found;
@@ -257,8 +258,8 @@ async function queueMembers(
 }
 
 /**
- * What the subject's state asks for, in this order: a failed try's checklist, from its first step
- * not done; the task its label shows; on a closed PR, its retro, once and only when something went
+ * What the subject's state asks for, in this order: a failed try's checklist, which its retry
+ * mark keeps, from its first step not done, on a subject in the queue; the task its label shows; on a closed PR, its retro, once and only when something went
  * wrong there; its unanswered input; on a PR, a review when its head moved since the factory's
  * last review, or it has none; on a ticket with `agent` the factory never answered, its plan.
  */
@@ -268,17 +269,17 @@ async function fromState(
   router: RouterContext,
   own: boolean,
   handOff?: Step,
+  resume?: Checklist,
+  queueKeys: string[] = [],
 ): Promise<Routed> {
   const where = describeSubject(subject);
-  const comment = workingComments(view)
-    .filter((c) => c.checklist && c.checklist.done < c.checklist.steps.length)
-    .at(-1);
-  const next = comment?.checklist?.steps[comment.checklist.done];
-  if (comment && next && isTask(next.task)) {
+  // A mark is a pointer, not authority (F2): its checklist only resumes a task on the queue's subjects.
+  const next = resume?.steps[resume.done];
+  if (resume && next && isTask(next.task) && queueKeys.includes(next.key)) {
     return {
       line: `Resuming ${next.task} on ${where}, from its checklist.`,
       step: { task: next.task, subject: { repo: subject.repo, key: next.key } },
-      resumes: comment,
+      resumes: resume,
     };
   }
   // A hand-off's mark names its task, and its instruction (M4), whether its label is on or not.

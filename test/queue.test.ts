@@ -512,7 +512,6 @@ test("F1: a run that stops before its tasks every time, as an install that fails
   assert.deepEqual(started(), ["#7 agent/7", "#7 agent/7"]);
   assert.ok(world.gh.subject(7).labels.includes("needs-human"));
   assert.match(world.gh.replies(7).at(-1) ?? "", /couldn't finish .* after 3 tries/);
-  assert.deepEqual(world.gh.working(7), []);
 });
 
 /** The sweep, as its scheduled job runs it. */
@@ -575,7 +574,6 @@ test("F1: a job killed again and again counts a try each time the sweep picks it
   assert.ok(labels.includes("needs-human"), labels.join());
   assert.ok(!labels.includes("agent:working"), labels.join());
   assert.match(world.gh.replies(7).at(-1) ?? "", /couldn't finish .* after 3 tries/);
-  assert.deepEqual(world.gh.working(7), []);
 });
 
 test("the sweep leaves fresh marks, and a queue with an active run, alone", async () => {
@@ -726,22 +724,20 @@ test("L3: a plan woken at a limit gets the pause's notes, and they come off the 
   world.gh.addSubject(7, "ticket").labels.push("agent");
   factoryPr();
   // Try 2 of a run that had its review-fix round: implement is what's left.
-  world.gh.comment(
-    7,
-    BOT_LOGIN,
-    workingBody("Something went wrong: I'm trying again…", "8001", {
-      task: "implement",
-      checklist: {
-        steps: [
-          { task: "review", key: "8" },
-          { task: "review", key: "8" },
-          { task: "implement", key: "7", end: "failed" },
-        ],
-        done: 2,
-      },
-      tries: 2,
-    }),
-  );
+  world.gh.forgeMark("agent_2F7", {
+    queue: "agent/7",
+    repo: REPO,
+    key: "7",
+    try: 2,
+    checklist: {
+      steps: [
+        { task: "review", key: "8" },
+        { task: "review", key: "8" },
+        { task: "implement", key: "7" },
+      ],
+      done: 2,
+    },
+  });
   const paused = join(world.dir, "paused");
   const release = join(world.dir, "release");
   const planPrompt = join(world.dir, "plan-prompt");
@@ -782,7 +778,7 @@ test("L3: a plan woken at a limit gets the pause's notes, and they come off the 
   assert.doesNotMatch(pause(), /notes=/, "the notes are taken");
 });
 
-test("a retry that GitHub won't start waits in its mark, for the sweep: its working comment says it tries again", async () => {
+test("a retry that GitHub won't start waits in its mark, for the sweep, and posts no comment", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   world.gh.failStart = () => true;
 
@@ -791,6 +787,6 @@ test("a retry that GitHub won't start waits in its mark, for the sweep: its work
     .all();
 
   assert.deepEqual(marks(), ["agent/7 #7 try 2"]);
-  assert.deepEqual(world.gh.working(7).length, 1);
+  assert.deepEqual(world.gh.replies(7), [], "a retry posts no comment");
   assert.equal(world.gh.subject(7).labels.includes("needs-human"), false);
 });

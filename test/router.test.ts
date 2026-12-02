@@ -3,7 +3,7 @@
 // run's begin routes.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import { workingBody } from "../lib/reply.ts";
+import type { Checklist, PendingMark } from "../lib/pending.ts";
 import { BOT_LOGIN } from "./support/fake-github.ts";
 import { World } from "./support/world.ts";
 
@@ -23,6 +23,16 @@ const first = async (payload: Parameters<World["route"]>[0], queue?: string) => 
   const step = exit.routed?.step;
   return step ? `${step.task} #${step.subject.key}` : exit.output.trim();
 };
+
+/** A pending mark of queue `agent/7` on ticket #7, carrying `checklist`. */
+const mark = (checklist: Checklist, tries = 1): PendingMark => ({
+  id: "8001-1",
+  queue: "agent/7",
+  subject: { repo: { owner: "rubenterlingen", name: "portfolio" }, key: "7" },
+  try: tries,
+  createdAt: new Date().toISOString(),
+  checklist,
+});
 
 /** Factory PR #8, from `agent/7`, with `labels`. */
 const pr = (...labels: string[]) => {
@@ -171,32 +181,27 @@ test("a run that waited in another queue than its subject's starts a run in that
 test("a run routes for its whole queue: a ticket's failed checklist comes before the PR push whose run replaced its retry", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent", "agent:working");
   pr("agent");
-  const trying = world.gh.comment(
-    7,
-    BOT_LOGIN,
-    workingBody("Something went wrong: I'm trying again…", "8001", {
-      task: "implement",
-      checklist: {
-        steps: [
-          { task: "plan", key: "7" },
-          { task: "implement", key: "7", end: "failed" },
-        ],
-        done: 1,
-      },
-    }),
-  );
+  const trying = mark({
+    steps: [
+      { task: "plan", key: "7" },
+      { task: "implement", key: "7" },
+    ],
+    done: 1,
+  });
 
   // Try 2 waited in agent/7, and a person's push to #8 took its place.
-  const exit = await world.route({ number: 8, event: "pull_request", action: "synchronize" }, "agent/7");
+  const exit = await world.route({ number: 8, event: "pull_request", action: "synchronize" }, "agent/7", [
+    trying,
+  ]);
 
   assert.deepEqual(
     [
       exit.routed?.subject?.key,
       exit.routed?.step?.task,
       exit.routed?.step?.subject.key,
-      exit.routed?.resumes?.commentId,
+      exit.routed?.resumes?.done,
     ],
-    ["7", "implement", "7", trying.id],
+    ["7", "implement", "7", 1],
   );
 });
 
@@ -314,30 +319,21 @@ test("a deleted comment isn't input", async () => {
 
 test("a resume starts at the first step of its earlier try's checklist that isn't done, on that step's subject", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent", "agent:review");
-  const comment = world.gh.comment(
-    7,
-    BOT_LOGIN,
-    workingBody("Trying again…", "8001", {
-      task: "review",
-      checklist: {
-        steps: [
-          { task: "plan", key: "7" },
-          { task: "implement", key: "7" },
-          { task: "review", key: "8" },
-        ],
-        done: 2,
-      },
-    }),
-  );
+  pr("agent");
+  const waiting = mark({
+    steps: [
+      { task: "plan", key: "7" },
+      { task: "implement", key: "7" },
+      { task: "review", key: "8" },
+    ],
+    done: 2,
+  });
 
-  const exit = await world.route({ number: 7, event: "resume", action: null });
+  const exit = await world.route({ number: 7, event: "resume", action: null }, "agent/7", [waiting]);
 
   assert.deepEqual(
-    [exit.routed?.step, exit.routed?.resumes?.commentId],
-    [
-      { task: "review", subject: { repo: { owner: "rubenterlingen", name: "portfolio" }, key: "8" } },
-      comment.id,
-    ],
+    [exit.routed?.step, exit.routed?.resumes?.done],
+    [{ task: "review", subject: { repo: { owner: "rubenterlingen", name: "portfolio" }, key: "8" } }, 2],
   );
 });
 
@@ -360,22 +356,17 @@ test("a malformed trigger fails the routing step, naming what's wrong", async ()
   assert.match(exit.output, /kind must be ticket or pr, not 'issue'/);
 });
 
-/** Ticket #7's try 2, waiting in agent/7: its working comment, with implement failed. */
+/** Ticket #7's try 2, waiting in agent/7: its mark, with implement left. */
 const tryTwo = () =>
-  world.gh.comment(
-    7,
-    BOT_LOGIN,
-    workingBody("Something went wrong: I'm trying again…", "8001", {
-      task: "implement",
-      checklist: {
-        steps: [
-          { task: "plan", key: "7" },
-          { task: "implement", key: "7", end: "failed" },
-        ],
-        done: 1,
-      },
-      tries: 2,
-    }),
+  mark(
+    {
+      steps: [
+        { task: "plan", key: "7" },
+        { task: "implement", key: "7" },
+      ],
+      done: 1,
+    },
+    2,
   );
 
 test("a rejected trigger that replaced a waiting try still routes its queue: a visitor's comment doesn't lose try 2", async () => {
@@ -385,14 +376,16 @@ test("a rejected trigger that replaced a waiting try still routes its queue: a v
   const comment = world.gh.comment(7, "visitor", "Is this done yet?");
 
   // Try 2 waited in agent/7, and the visitor's comment took its place.
-  const exit = await world.route({ number: 7, actor: "visitor", comment_id: comment.id }, "agent/7");
+  const exit = await world.route({ number: 7, actor: "visitor", comment_id: comment.id }, "agent/7", [
+    trying,
+  ]);
 
   assert.match(exit.output, /Ignored: visitor doesn't direct the factory/);
   assert.deepEqual(
-    [exit.routed?.step?.task, exit.routed?.step?.subject.key, exit.routed?.resumes?.commentId],
-    ["implement", "7", trying.id],
+    [exit.routed?.step?.task, exit.routed?.step?.subject.key, exit.routed?.resumes?.done],
+    ["implement", "7", 1],
   );
-  assert.equal(exit.routed?.resumes?.tries, 2);
+  assert.equal(exit.routed?.try, 2);
 });
 
 test("a rejected trigger that replaced a waiting hand-off still routes its queue: the hand-off's task runs", async () => {
@@ -414,14 +407,18 @@ test("a rejected trigger that replaced a waiting hand-off still routes its queue
 
 test("a person's PR from agent/<key> that replaced a waiting try leaves the try its queue's work, rejected or requeued", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent", "agent:working");
-  tryTwo();
+  const trying = tryTwo();
   const theirs = world.gh.addSubject(9, "pr", "agent/7");
   theirs.author = "ruben";
 
   // Without agent the PR is rejected; with it, it's requeued to its own queue, pr-9.
-  const rejected = await world.route({ number: 9, event: "pull_request", action: "opened" }, "agent/7");
+  const rejected = await world.route({ number: 9, event: "pull_request", action: "opened" }, "agent/7", [
+    trying,
+  ]);
   theirs.labels.push("agent");
-  const requeued = await world.route({ number: 9, event: "pull_request", action: "opened" }, "agent/7");
+  const requeued = await world.route({ number: 9, event: "pull_request", action: "opened" }, "agent/7", [
+    trying,
+  ]);
 
   assert.match(rejected.output, /isn't a factory ticket or PR/);
   assert.deepEqual([rejected.routed?.subject?.key, rejected.routed?.step?.task], ["7", "implement"]);

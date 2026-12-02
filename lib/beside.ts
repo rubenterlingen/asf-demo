@@ -9,7 +9,7 @@ import { join, resolve } from "node:path";
 import type { TaskOutcome } from "./agent.ts";
 import { runTask } from "./agent.ts";
 import { asAgent, asAgentUser, runAsAgent, seenBy, shareWithAgentUser, stopAgentUser } from "./agent-user.ts";
-import { READ_MARGIN_MS, showWorking, taskTag } from "./base.ts";
+import { READ_MARGIN_MS, taskTag } from "./base.ts";
 import { renderConversation } from "./conversation.ts";
 import type { Listener, Watched } from "./listen.ts";
 import {
@@ -24,7 +24,7 @@ import { sameSubject, stepName, type Step } from "./runs.ts";
 import { runName, type RunState } from "./state.ts";
 import { entryName, GRACE_MS } from "./stop.ts";
 import { repoPath, subjectName } from "./subject.ts";
-import { BESIDE, limitsOf, promptOf, workingText } from "./tasks.ts";
+import { BESIDE, limitsOf, promptOf } from "./tasks.ts";
 import { TOOLS_TOKEN, writeMcpConfig } from "./tools/config.ts";
 import { taskTools, type ToolHost } from "./tools/server.ts";
 import { directionOf, readJournal, type Direction } from "./tools/journal.ts";
@@ -192,8 +192,7 @@ async function planBeside(
 }
 
 /**
- * Takes a plan's decision on `taken`, the entries it answered while `step` worked: the checklist's
- * line for it (Q276); a note for the next task; or a redirect or a stop, which stops the task. None
+ * Takes a plan's decision on `taken`, the entries it answered while `step` worked: a note for the next task; or a redirect or a stop, which stops the task. None
  * is carry_on. A stop wins over a redirect.
  */
 async function decide(
@@ -219,8 +218,6 @@ async function decide(
         ? "stopped"
         : "redirected implement";
   console.log(`The plan beside ${step.task}: ${what}.`);
-  (state.checklist.heard ??= []).push(`${taken.map((e) => entryName(e.entry)).join(", ")}: ${what}`);
-  await showWorking(ctx, ctx.run, state, workingText(step.task));
   if (direction.directed === "carry_on") {
     if (direction.note) ears.notes.push({ on: last.on, note: direction.note });
     return;
