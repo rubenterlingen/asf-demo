@@ -86,11 +86,14 @@ async function planBeside(
   const mcpConfig = join(dir, "factory-mcp.json");
   try {
     if (user) {
+      // Shared once, when made: its default ACL lets both users into what a plan adds later, which
+      // the runner can't share again, as the plan's user owns it.
       if (!existsSync(home)) {
         await mkdir(home, { recursive: true });
         await writeAgentHome(home, ctx.factoryRoot, seenBy(user, ctx.factoryRoot));
+        await shareWithAgentUser(user, [home]);
       }
-      await shareWithAgentUser(user, [home, dir]);
+      await shareWithAgentUser(user, [dir]);
     }
     await snapshotCheckout(
       { repo: files.repo, serverUrl: ctx.serverUrl, token: from.token },
@@ -183,9 +186,11 @@ async function planBeside(
     signal.removeEventListener("abort", stopNow);
     await stop();
     // Nothing it wrote is kept (Q286): its copy, its user's, goes as its user; the rest as the runner.
-    await runAsAgent(as, "rm", ["-rf", checkout], dir).catch((error: unknown) => {
-      console.error("Deleting the plan's copy failed:", error);
-    });
+    // None when it failed before its copy was made.
+    if (existsSync(checkout))
+      await runAsAgent(as, "rm", ["-rf", checkout], dir).catch((error: unknown) => {
+        console.error("Deleting the plan's copy failed:", error);
+      });
     await rm(dir, { recursive: true, force: true });
     await rm(own, { recursive: true, force: true });
   }

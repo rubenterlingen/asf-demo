@@ -87,7 +87,8 @@ export const TASKS = {
     working: "Building…",
     pr: { reply: true },
     mustReview: true,
-    minutes: 27,
+    // A full test suite can take minutes: a change that touches many tests runs it more than once.
+    minutes: 45,
     iterations: 5,
   },
   review: {

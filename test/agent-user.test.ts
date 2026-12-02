@@ -319,6 +319,41 @@ test("a plan beside a task runs as factory-plan, in its own folder and home, fro
   );
 });
 
+test("a plan beside answers when an earlier plan left files of its user's in its home, which the runner can't share again", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const hung = join(world.dir, "hung");
+  const job = world.job({
+    number: 7,
+    task: "implement",
+    agent: "copilot",
+    pollMs: 200,
+    agentMinutes: 0.5,
+    agentUser: true,
+    claude: {
+      tasks: {
+        implement: { hangAfter: hung },
+        "plan-beside": { reply: "Going well.", direct: { stop: true } },
+      },
+    },
+  });
+  // What the plan before it left: a cache its own user owns.
+  mkdirSync(join(job.planDir, "home", ".cache"), { recursive: true });
+  writeFileSync(join(job.planDir, "home", ".cache", ".not-the-runners"), "");
+
+  await job.begin();
+  const running = job.run();
+  await until(() => existsSync(hung), "implement to start");
+  world.gh.comment(7, "ruben", "How is it going?");
+  const run = await running;
+
+  assert.equal(run.code, 0, run.output);
+  assert.doesNotMatch(run.output, /The plan beside the task failed/);
+  assert.ok(
+    world.gh.replies(7).some((r) => r.includes("Going well.")),
+    run.output,
+  );
+});
+
 test("a plan beside whose time is up is killed at once with pkill -u factory-plan, while the task works on", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
   // Its time takes in making its copy and starting its agent, however slow the machine: what's
