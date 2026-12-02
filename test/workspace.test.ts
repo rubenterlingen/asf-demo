@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { randomBytes } from "node:crypto";
 import { asAgent, type AsAgent } from "../lib/agent-user.ts";
-import { pushBranch, type Push } from "../lib/workspace.ts";
+import { pushBranch, type Push } from "../lib/deliver.ts";
 
 let dir: string;
 beforeEach(() => {

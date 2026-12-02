@@ -7,7 +7,8 @@
 // starts there. Begin routes again, with the same queue, once the heavy steps are done, as the
 // subject may have changed meanwhile.
 import { appendFileSync } from "node:fs";
-import { handMarksOn, runName } from "../../lib/base.ts";
+import { handMarksOn } from "../../lib/queue.ts";
+import { runName } from "../../lib/state.ts";
 import { actionsHost, connectFromEnv, readRun, readTrigger } from "../../lib/env.ts";
 import { refMarks } from "../../lib/pending.ts";
 import { route, type Routed } from "../../lib/router.ts";

@@ -5,8 +5,9 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { useAgentGit } from "../lib/agent-user.ts";
 import { connectTrackers } from "../lib/trackers.ts";
-import { planHome, runTasks } from "../lib/runner.ts";
-import { runName } from "../lib/base.ts";
+import { planHome } from "../lib/beside.ts";
+import { runTasks } from "../lib/runner.ts";
+import { runName } from "../lib/state.ts";
 import {
   agentHome,
   agentUser as agentUserOf,

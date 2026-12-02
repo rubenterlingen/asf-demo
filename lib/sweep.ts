@@ -2,7 +2,7 @@
 // a pending mark older than SWEEP_MINUTES and no active run gets one run, as a killed job leaves its
 // marks; a subject left with agent:working and no active run in its queue gets it off. It reads
 // marks, runs and labels, and checks nothing out: seconds.
-import type { Host } from "./base.ts";
+import type { Host } from "./queue.ts";
 import type { GitHub } from "./github.ts";
 import { WORKING } from "./labels.ts";
 import { olderThan, type PendingMarks } from "./pending.ts";

@@ -5,7 +5,7 @@ import { appendFileSync } from "node:fs";
 import { connectFromEnv, readRun, readTrigger, required } from "../../lib/env.ts";
 import { intake } from "../../lib/intake.ts";
 import { refMarks } from "../../lib/pending.ts";
-import { runName } from "../../lib/base.ts";
+import { runName } from "../../lib/state.ts";
 import { connectTrackers } from "../../lib/trackers.ts";
 
 const run = readRun();

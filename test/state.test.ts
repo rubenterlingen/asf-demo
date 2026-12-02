@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { writeState, type RunState } from "../lib/base.ts";
+import { writeState, type RunState } from "../lib/state.ts";
 
 test("writeState replaces the file whole: a read between two writes always parses, and no temp file stays", async () => {
   const dir = await mkdtemp(join(tmpdir(), "state-"));

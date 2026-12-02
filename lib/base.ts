@@ -1,13 +1,11 @@
 // The base around a run: its start (the routing step, the working comment, agent:working), the
-// begin and end of each task (labels, the checklist, the push and the PR, the fallback reply), and
-// the run's end (the retry, the stop for a human, the runs it starts on other subjects). The runner
-// (lib/runner.ts) sequences the tasks in between. State passes from step to step of the job through
-// a file on the runner; across runs, everything comes from the ticket tracker and the git host.
-import { existsSync } from "node:fs";
-import { readFile, rename, writeFile } from "node:fs/promises";
+// begin and end of each task (labels, the checklist, the fallback reply), and the run's end (the
+// retry, the stop for a human). The runner (lib/runner.ts) sequences the tasks in between, and
+// delivers each (lib/deliver.ts); the runs a run starts on other subjects go through their queues
+// (lib/queue.ts). State passes from step to step of the job through a file on the runner
+// (lib/state.ts); across runs, everything comes from the ticket tracker and the git host.
 import { commentsOn } from "./comments.ts";
 import type { Trigger } from "./trigger.ts";
-import type { GitHub } from "./github.ts";
 import { NEEDS_HUMAN, WORKING } from "./labels.ts";
 import { changesSince } from "./input.ts";
 import {
@@ -17,167 +15,26 @@ import {
   replyTag,
   workingBody,
   workingComments,
-  type Checklist,
   type ChecklistStep,
   type Mark,
 } from "./reply.ts";
-import { route, type Routed, type RouterContext } from "./router.ts";
-import { marksOn, refMarks, type NewMark, type PendingMark, type PendingMarks } from "./pending.ts";
-import { attemptName, MAX_TRIES, stepName, type DoneStep, type Step } from "./runs.ts";
-import { describeSubject, repoPath, type Kind, type SubjectRef } from "./subject.ts";
-import type { SubjectView } from "./tracker.ts";
-import { namingTicket, trackerConfigOf, type Trackers } from "./trackers.ts";
-import { pushBranch, type Push } from "./workspace.ts";
+import { route, type RouterContext } from "./router.ts";
+import { marksOn } from "./pending.ts";
+import { handMarksOn, marksDone, marksOf, queueFor, startRuns, type Host, type Queues } from "./queue.ts";
+import { MAX_TRIES, stepName, type Step } from "./runs.ts";
 import {
-  isFactoryPr,
-  isTask,
-  labelOf,
-  prOf,
-  queueOf,
-  TASK_LABELS,
-  tryAgainOf,
-  type TaskName,
-  workingText,
-  workOf,
-} from "./tasks.ts";
-
-export type Run = {
-  /** The subject the run is on: where its working comment is, and its concurrency. */
-  subject: SubjectRef;
-  /** The run on its host, and which attempt of it this is: a re-run is a run of its own. */
-  runId: number;
-  attempt: number;
-  /** Which try this run is: 1, or more when a failed try started it. */
-  try: number;
-};
-
-/** The run attempt's name, as its tags carry it. */
-export const runName = (run: Run): string => attemptName({ id: run.runId, attempt: run.attempt });
-
-/** How a task's agent ended: `timeout` when it ran out of its own time, `cancelled` when the job was. */
-export type Result = "success" | "failed" | "timeout" | "cancelled";
-
-/** How the run ended, for its end step; none while it works, or when it stopped without saying. */
-export type RunEnd =
-  | { kind: "done" }
-  | { kind: "stopped" }
-  | { kind: "limit"; why: string }
-  | { kind: "failed"; result: Result; why?: string };
-
-/** What the run's steps hand each other, through a file on the runner. */
-export type RunState = {
-  kind: Kind;
-  /** The branch of the run's checkout: the only one the run pushes. */
-  branch: string;
-  /** When the run began, in ms: its time limit counts from here. */
-  startedAt: number;
-  /**
-   * Which try the run is, when that isn't the one it was started as: a run that takes over a
-   * working comment does that comment's pending try (`WorkingComment.tries`).
-   */
-  tries?: number;
-  /** The run's working comment on its subject; none when posting it failed. */
-  workingComment?: number;
-  /** The steps done, the one at work last when the run isn't over. */
-  checklist: Checklist;
-  /** What the steps done did, beside the checklist. */
-  done: DoneStep[];
-  /** The step at work, or the next one; none once the run is over. */
-  current?: Step;
-  /** Whether the target's `factory:setup` ran. */
-  setupRan?: boolean;
-  /** The retro tickets the run filed so far. */
-  retroTickets: number;
-  /**
-   * The other subjects whose runs this run starts: a hand-off to a task there, with its
-   * instruction, or work the routing step found in the queue beside the run's first step. Each
-   * gets a pending mark, and its queue a run, at settle (Q267) or at the end; one comes off once
-   * its mark is written.
-   */
-  starts: Start[];
-  /** The queue the run waited in; none where its caller named none. */
-  queue?: string;
-  /** The pending marks whose work the run does (lib/router.ts): deleted once it's done or handed on. */
-  marks?: PendingMark[];
-  /** Where in `done` new input last woke the run as it listened: its repeat limits count from there. */
-  woke?: number;
-  end?: RunEnd;
-};
-
-export async function readState(stateFile: string): Promise<RunState | undefined> {
-  return existsSync(stateFile) ? (JSON.parse(await readFile(stateFile, "utf8")) as RunState) : undefined;
-}
-
-/** Writes the state whole or not at all: a reader never sees a file half written. */
-export async function writeState(stateFile: string, state: RunState): Promise<void> {
-  const temp = `${stateFile}.tmp`;
-  await writeFile(temp, JSON.stringify(state));
-  await rename(temp, stateFile);
-}
-
-/** The queues a run starts runs in, each with the subject and try its dispatch names. */
-type Queues = Map<string, { subject: SubjectRef; try: number }>;
-
-/** A run that a run starts on another subject: a hand-off's task and instruction there, or none. */
-export type Start = SubjectRef & { task?: TaskName; note?: string };
-
-/**
- * What the base works with: the router's clients, and where the run's state goes. With
- * `markWriter`, the run's name, the run keeps pending marks (lib/pending.ts) in its subject's repo.
- */
-export type BaseContext = RouterContext & { stateFile: string; markWriter?: string };
-
-/** The target repo's pending marks, as the context's client writes them; none without a writer. */
-export const marksOf = (ctx: BaseContext, subject: SubjectRef): PendingMarks | undefined =>
-  ctx.markWriter === undefined ? undefined : refMarks(ctx.gh, subject.repo, ctx.markWriter);
-
-/** A mark as a new one, in `queue`. */
-const anew = (mark: PendingMark, queue = mark.queue): NewMark => ({
-  queue,
-  subject: mark.subject,
-  try: mark.try,
-  ...(mark.trigger ? { trigger: mark.trigger } : {}),
-  ...(mark.task ? { task: mark.task } : {}),
-  ...(mark.note ? { note: mark.note } : {}),
-});
-
-/**
- * Does what routing decided for the marks right away: a mark whose subject waits in another queue
- * moves there (written there, then deleted here), as does the trigger of a run `requeued`, and a
- * spent mark is deleted. The queues marks moved to get a run each. Returns the errors.
- */
-export async function handMarksOn(
-  marks: PendingMarks,
-  routed: Routed,
-  host: Host,
-  requeued?: NewMark,
-): Promise<unknown[]> {
-  const errors: unknown[] = [];
-  const queues = new Map<string, SubjectRef>();
-  for (const { mark, queue } of routed.moves ?? []) {
-    try {
-      await marks.write(anew(mark, queue));
-      queues.set(queue, mark.subject);
-      await marks.remove(mark);
-      console.log(`Moved the mark on ${describeSubject(mark.subject)} to ${queue}.`);
-    } catch (error) {
-      errors.push(error);
-    }
-  }
-  if (requeued && !queues.has(requeued.queue)) {
-    try {
-      await marks.write(requeued);
-      queues.set(requeued.queue, requeued.subject);
-    } catch (error) {
-      errors.push(error);
-    }
-  }
-  for (const mark of routed.spent ?? [])
-    await marks.remove(mark).catch((error: unknown) => errors.push(error));
-  for (const [queue, subject] of queues)
-    await host.startRun(subject, 1, queue).catch((error: unknown) => errors.push(error));
-  return errors;
-}
+  readState,
+  runName,
+  writeState,
+  type BaseContext,
+  type Result,
+  type Run,
+  type RunEnd,
+  type RunState,
+} from "./state.ts";
+import { describeSubject, type SubjectRef } from "./subject.ts";
+import type { SubjectView } from "./tracker.ts";
+import { isFactoryPr, isTask, labelOf, TASK_LABELS, tryAgainOf, workingText, workOf } from "./tasks.ts";
 
 /** A checklist step's subject, in the run's repo. */
 const subjectOf = (run: Run, step: ChecklistStep): SubjectRef => ({ repo: run.subject.repo, key: step.key });
@@ -332,65 +189,6 @@ export async function beginTask(ctx: BaseContext, run: Run, state: RunState, ste
   await showWorking(ctx, run, state, workingText(step.task));
 }
 
-/** Where the run's PR delivery goes: the git host, and how to push from the checkout. */
-export type Delivery = {
-  gh: GitHub;
-  trackers: Trackers;
-  /** The App's login: a PR from the run's branch is the factory's only when the App opened it. */
-  appLogin: string;
-  workspace: Omit<Push, "subject" | "branch">;
-};
-
-/**
- * The PR as its ticket's tracker shows it: `#9` on GitHub, which links it there; on Jira, where
- * `#9` is plain text, a link to the PR.
- */
-function prReference(subject: SubjectRef, serverUrl: string, number: number): string {
-  if (trackerConfigOf(subject).kind !== "jira") return `#${String(number)}`;
-  const path = `${repoPath(subject.repo)}#${String(number)}`;
-  return `[${path}](${serverUrl}/${repoPath(subject.repo)}/pull/${String(number)})`;
-}
-
-/**
- * Delivers a task's work, which the agent committed but can't push: pushes the run's branch when
- * it has new commits, then, for a task with a PR, opens the PR it staged with `open_pr` or edits
- * the open one's body, and with the task's reply says which. Returns whether it pushed, and the PR.
- */
-export async function deliver(
-  step: Step,
-  state: RunState,
-  delivery: Delivery,
-  tag: string,
-  file: { title: string; body: string } | undefined,
-): Promise<{ pushed: boolean; pr?: SubjectRef }> {
-  const { gh } = delivery;
-  const { repo } = step.subject;
-  const pushed = await pushBranch({ ...delivery.workspace, subject: step.subject, branch: state.branch });
-  const pr = prOf(step.task);
-  if (!pushed || !pr) return { pushed };
-  // A person's PR from the branch is theirs: the factory never writes over it (lib/tasks.ts isFactoryPr).
-  const open = (await gh.pullsFrom(repo, state.branch)).find(
-    (p) => p.open && isFactoryPr(p, delivery.appLogin),
-  );
-  let reply: string;
-  let number: number;
-  const serverUrl = delivery.workspace.serverUrl;
-  if (open) {
-    number = open.number;
-    if (file) await gh.editPullBody({ repo, number }, file.body);
-    reply = `I updated ${prReference(step.subject, serverUrl, number)}.`;
-  } else {
-    if (!file) throw new Error(`${step.task} pushed ${state.branch}, but left no PR for it.`);
-    // A ticket's PR names it as its tracker links them: a Jira ticket's key starts the title.
-    const pull = state.kind === "ticket" ? namingTicket(file, step.subject) : file;
-    number = await gh.openPull(repo, { ...pull, head: state.branch, base: await gh.defaultBranch(repo) });
-    await gh.addLabel({ repo, number }, "agent");
-    reply = `I opened ${prReference(step.subject, serverUrl, number)}.`;
-  }
-  if (pr.reply) await delivery.trackers.of(step.subject).comment(step.subject, `${reply}\n\n${tag}`);
-  return { pushed, pr: { repo, key: String(number) } };
-}
-
 /** The fallback reply of a task that ended without its own: it finished, or it couldn't. */
 export function fallbackReply(task: string, result: Result, tries: number): string {
   if (result === "success") return `I've finished ${workOf(task)}.`;
@@ -403,16 +201,6 @@ export async function endTask(ctx: BaseContext, run: Run, state: RunState, step:
   await ctx.trackers.of(step.subject).removeLabel(step.subject, labelOf(step.task));
   state.checklist.done = state.checklist.steps.length;
 }
-
-/** The host the factory's runs run on, as the core reaches it: how to start one. */
-export type Host = {
-  /**
-   * Starts a run of the factory on `subject`, as try `tryNumber`, in the subject's `queue`
-   * (lib/tasks.ts queueOf): a resume, as the router reads it, unless `trigger` gives the trigger
-   * it starts on, as JSON (lib/trigger.ts triggerJson), as for a run requeued from another queue.
-   */
-  startRun: (subject: SubjectRef, tryNumber: number, queue: string, trigger?: string) => Promise<void>;
-};
 
 /**
  * Shows a run that ended well, or at a limit, as ended, before the runner listens (lib/runner.ts)
@@ -460,85 +248,6 @@ export async function settleRun(
   if (step) await attempt(() => ctx.trackers.of(step.subject).removeLabel(step.subject, labelOf(step.task)));
   if (host && state.end?.kind === "done") errors.push(...(await startRuns(ctx, state, host)));
   return errors;
-}
-
-/**
- * Hands on `state.starts`: each gets a pending mark in its subject's queue, with a hand-off's task
- * and instruction (M4), unless a plain mark is there already, and comes off; then each of those
- * queues, and the queues in `also`, gets a run, as try 1, one per queue: GitHub keeps one run
- * waiting per queue, and that run routes for every subject and mark in it. Whenever a hand-off
- * comes, its queue gets a run (L1). One whose mark failed stays for the end to try again; a run
- * that fails to start leaves its mark for the sweep.
- */
-async function startRuns(
-  ctx: BaseContext,
-  state: RunState,
-  host: Host,
-  also: Queues = new Map(),
-): Promise<unknown[]> {
-  const errors: unknown[] = [];
-  const queues: Queues = new Map(also);
-  const left: Start[] = [];
-  const listed = new Map<string, PendingMark[]>();
-  for (const start of state.starts) {
-    try {
-      const queue = await queueFor(ctx, start);
-      const subject = { repo: start.repo, key: start.key };
-      const marks = marksOf(ctx, subject);
-      if (marks) {
-        const there = listed.get(queue) ?? (await marks.list(queue));
-        listed.set(queue, there);
-        if (start.task || !marksOn(there, subject).length) {
-          const mark = await marks.write({
-            queue,
-            subject,
-            try: 1,
-            ...(start.task ? { task: start.task } : {}),
-            ...(start.note ? { note: start.note } : {}),
-          });
-          there.push(mark);
-        }
-      }
-      if (!queues.has(queue)) queues.set(queue, { subject, try: 1 });
-    } catch (error) {
-      errors.push(error);
-      left.push(start);
-    }
-  }
-  state.starts = left;
-  for (const [queue, { subject, try: tryNumber }] of queues) {
-    try {
-      await host.startRun(subject, tryNumber, queue);
-      console.log(`Started a run on ${describeSubject(subject)}, in ${queue}.`);
-    } catch (error) {
-      errors.push(error);
-    }
-  }
-  return errors;
-}
-
-/**
- * The run's work is done, or handed on as a new mark: the marks it did the work of go. Then the
- * queue it waited in gets a run when marks are left there, as ones that came while it worked.
- */
-async function marksDone(ctx: BaseContext, run: Run, state: RunState): Promise<Queues> {
-  const marks = marksOf(ctx, run.subject);
-  const queues: Queues = new Map();
-  if (!marks) return queues;
-  for (const mark of state.marks ?? []) await marks.remove(mark);
-  delete state.marks;
-  // Only a run that read its queue's marks took its share of them: one without a queue leaves
-  // them to the run that routes them.
-  if (state.queue === undefined) return queues;
-  const [left] = await marks.list(state.queue);
-  if (left) queues.set(state.queue, { subject: left.subject, try: 1 });
-  return queues;
-}
-
-/** The queue `subject`'s runs wait in, as its tracker shows the subject. */
-async function queueFor(ctx: BaseContext, subject: SubjectRef): Promise<string> {
-  const view = await ctx.trackers.of(subject).read(subject);
-  return queueOf(subject, view, ctx.appLogin);
 }
 
 /** The note of where a run stopped at a limit (`why`), as settleRun writes it, with `notes` in its tag. */

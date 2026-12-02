@@ -3,11 +3,15 @@
 // The agent gets no secret from it. Apart from lib/tasks.ts, as the router has no use for it.
 import { issueRef, type FactoryRepo, type GitHub } from "./github.ts";
 import { prepareRetro } from "./retro-inputs.ts";
-import type { SubjectRef } from "./subject.ts";
+import { renderConversation } from "./conversation.ts";
+import { changesSince, renderChanges } from "./input.ts";
+import { handledBefore } from "./reply.ts";
+import type { Step } from "./runs.ts";
+import { repoPath, subjectName, type SubjectRef } from "./subject.ts";
 import type { SubjectView } from "./tracker.ts";
-import { ticketsOfPr, type Trackers } from "./trackers.ts";
+import { prNamingText, ticketsOfPr, type Trackers } from "./trackers.ts";
 import { element, escapeText, inline } from "./xml.ts";
-import { isTask, type TaskName } from "./tasks.ts";
+import { isTask, showsConversation, type TaskName } from "./tasks.ts";
 
 export type PrepareContext = {
   /** The git host. */
@@ -60,4 +64,36 @@ const PREPARATIONS: Partial<Record<TaskName, Preparation>> = {
 export async function prepareTask(task: string, context: PrepareContext): Promise<Record<string, string>> {
   const preparation = isTask(task) ? PREPARATIONS[task] : undefined;
   return preparation ? (await preparation(context)).promptArgs : {};
+}
+
+/**
+ * Everything `step`'s prompt is told, on the run's `branch`: its subject, what changed on it since
+ * a reply last handled it, the step's note, its conversation where its task shows one, and its
+ * task's own preparation's, which `context` collects for (prepareTask).
+ */
+export async function promptArgsOf(
+  step: Step,
+  branch: string,
+  context: PrepareContext,
+): Promise<Record<string, string>> {
+  const { view } = context;
+  return {
+    REPO: repoPath(step.subject.repo),
+    NUMBER: step.subject.key,
+    SUBJECT: subjectName(step.subject.key),
+    KIND: view.kind,
+    BRANCH: branch,
+    // How the PR names the ticket, as its tracker links them (lib/trackers.ts prNaming).
+    PR_NAMING:
+      view.kind === "ticket"
+        ? prNamingText(step.subject)
+        : "Keep the PR's title, and how its body names its ticket, as they are",
+    CHANGES: renderChanges(changesSince(handledBefore(view), view.snapshot)),
+    INTERRUPTED: step.interrupted ?? "None.",
+    NOTE: step.note ?? "None.",
+    ...(showsConversation(step.task)
+      ? { CONVERSATION: renderConversation(view.conversation, view.kind, step.subject.key) }
+      : {}),
+    ...(await prepareTask(step.task, context)),
+  };
 }

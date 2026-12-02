@@ -4,7 +4,8 @@
 // expired by now.
 import { stopAgentUser } from "../../lib/agent-user.ts";
 import { logArtifact, uploadLog } from "../../lib/artifacts.ts";
-import { endRun, runName } from "../../lib/base.ts";
+import { endRun } from "../../lib/base.ts";
+import { runName } from "../../lib/state.ts";
 import {
   actionsHost,
   agentUser as agentUserOf,

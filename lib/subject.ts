@@ -51,5 +51,5 @@ export const ticketOfBranch = (branch: string | undefined): string | undefined =
   return key !== undefined && isKey(key) ? key : undefined;
 };
 
-/** A branch where a stopped task's work goes (lib/workspace.ts wipBranch): never a PR's own. */
+/** A branch where a stopped task's work goes (lib/deliver.ts wipBranch): never a PR's own. */
 export const isWipBranch = (branch: string | undefined): boolean => /^agent\/.+-wip$/.test(branch ?? "");

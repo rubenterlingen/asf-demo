@@ -7,7 +7,8 @@ import { join, resolve } from "node:path";
 import type { AgentName, Effort } from "./agent.ts";
 import { agentUserFrom } from "./agent-user.ts";
 import { connect, connectAsApp, type FactoryRepo, type Permissions } from "./github.ts";
-import type { Host, Run } from "./base.ts";
+import type { Host } from "./queue.ts";
+import type { Run } from "./state.ts";
 import { parseTrigger, resume, triggerFromWebhook, type Trigger, type Webhook } from "./trigger.ts";
 import { parseKey, parseRepo, repoPath, type SubjectRef } from "./subject.ts";
 
