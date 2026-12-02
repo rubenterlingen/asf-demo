@@ -459,6 +459,46 @@ test("a direct_run a plan beside made before its time ran out counts: its note g
   assert.match(readFileSync(planPrompt, "utf8"), /Make it red\./);
 });
 
+test("a carry_on note outlives a failed task: the next try's task gets it, from the working comment", async () => {
+  const retryPrompt = join(world.dir, "retry-prompt");
+  const paused = join(world.dir, "paused");
+  const release = join(world.dir, "release");
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const job = world.job({
+    number: 7,
+    task: "implement",
+    pollMs: 200,
+    claude: {
+      tasks: {
+        implement: { pauseUntil: { started: paused, release }, complete: false },
+        "plan-beside": { reply: "After this build.", direct: { carry_on: "Make it red." } },
+      },
+    },
+  });
+  await job.begin();
+  const running = job.run();
+  await until(() => existsSync(paused), "implement to start");
+  world.gh.comment(7, "ruben", "Also make it red.");
+  const working: string[] = [];
+  const decided = await until(seenWorking(7, "after this implement", working), "the plan's line").catch(
+    (error: unknown) => error,
+  );
+  writeFileSync(release, "");
+  const run = await running;
+  await job.end();
+  const retry = world.job({
+    number: 7,
+    task: null,
+    try: 2,
+    claude: { tasks: { implement: { promptLog: retryPrompt, reply: "Red it is." } } },
+  });
+  await retry.all();
+
+  assert.equal(decided, undefined, run.output);
+  assert.match(readFileSync(retryPrompt, "utf8"), /Make it red\./);
+  assert.deepEqual(world.gh.replies(7), ["After this build.", "Red it is."]);
+});
+
 test("input queued as implement ends reaches plan, before the review that follows, which then runs", async () => {
   const heard = join(world.dir, "heard");
   const besideStarted = join(world.dir, "beside-started");

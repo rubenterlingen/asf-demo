@@ -55,11 +55,11 @@ The minutes a run keeps listening after a normal end, a stop or a limit's `needs
 _Avoid_: grace period, idle time
 
 **Agent user**:
-The OS user a run's agent runs as on a runner, `factory-agent`: no sudo, and none of the runner's tokens. It works in the agent's folder, outside the runner's home and RUNNER_TEMP, which only the runner can read; the runner shares the checkout and the agent's files there with it, and after each task ends every process it has.
+The OS user a run's agent runs as on a runner, `factory-agent`: no sudo, and none of the runner's tokens. It works in the agent's folder, outside the runner's home and RUNNER_TEMP, which only the runner can read; the runner shares the checkout and the agent's files there with it, and after each task ends every process it has. A plan beside a working task runs as another, `factory-plan`, in a folder of its own.
 _Avoid_: running git in the agent's checkout as the runner.
 
 **Setup**:
-The target repo's own `factory:setup` script, run as the runner at most once per job: before implement's agent, and when plan or a retro calls `prepare_checkout`, as it will change code. Review and a plan beside a task never get it.
+The target repo's own `factory:setup` script, run as the agent user, `factory-agent`, at most once per job: before implement's agent, and when plan or a retro calls `prepare_checkout`, as it will change code. Review and a plan beside a task never get it.
 _Avoid_: install step
 
 **Runner's clone**:

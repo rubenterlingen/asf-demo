@@ -1,17 +1,27 @@
 // The router: the routing step at the start of each run, the first step of its job. The trigger
-// only names the subject to look at, and who caused it: the router reads the subject as it stands
-// and picks the run's first task from its state, or says why the run does nothing. Runs on one
-// subject never overlap: one run per queue (lib/subject.ts queueOf) is at work at a time, and the
-// next waits for it, so the router needs no lock. As the decision comes from the subject's state,
-// a waiting run that a newer one takes the place of in the queue loses nothing.
+// only names the subject to look at, and who caused it: the router checks the trigger, then reads
+// every subject in the trigger's queue (lib/tasks.ts queueOf) as it stands, and picks the run's
+// first task from their state, or says why the run does nothing. One run per queue is at work at a
+// time, and the next waits for it, so the router needs no lock. GitHub keeps one run waiting per
+// queue, the newest; as that run routes for the whole queue, from its subjects' state, a waiting
+// run it takes the place of loses nothing, whichever subject that run was for.
 import { isInputTrigger, type Trigger } from "./trigger.ts";
 import type { GitHub } from "./github.ts";
 import { changesSince } from "./input.ts";
 import { NEEDS_HUMAN, RETRO_TICKET } from "./labels.ts";
 import { handledBefore, hasDone, workingComments, type WorkingComment } from "./reply.ts";
 import type { Step } from "./runs.ts";
-import { describeSubject, isKey, queueOf, repoPath, type SubjectRef } from "./subject.ts";
-import { afterCloseOf, isTask, labelOf, ownerOfBranch, TASKS, type TaskName } from "./tasks.ts";
+import { describeSubject, isWipBranch, repoPath, ticketOfBranch, type SubjectRef } from "./subject.ts";
+import {
+  afterCloseOf,
+  isFactoryPr,
+  isTask,
+  labelOf,
+  ownerOfBranch,
+  queueOf,
+  TASKS,
+  type TaskName,
+} from "./tasks.ts";
 import type { SubjectView, TicketTracker } from "./tracker.ts";
 import type { Trackers } from "./trackers.ts";
 
@@ -29,11 +39,20 @@ export type RouterContext = {
 };
 
 /**
- * What routing decided, as a line for the log: the run's first step, or none. A resume also says
- * which working comment of an earlier try it carries on from. `requeue` names the subject's own
- * queue, when the run waited in another: a run there does the work instead.
+ * What routing decided, as a line for the log: the run's first step, or none, and the subject the
+ * run is on, whose state asked for the step: the trigger's, or another in its queue. A resume also
+ * says which working comment of an earlier try it carries on from. `requeue` names the subject's
+ * own queue, when the run waited in another: a run there does the work instead.
  */
-export type Routed = { line: string; step?: Step; resumes?: WorkingComment; requeue?: string };
+export type Routed = {
+  line: string;
+  step?: Step;
+  subject?: SubjectRef;
+  resumes?: WorkingComment;
+  requeue?: string;
+  /** The other subjects in the queue whose state asks for work too: the queue's next run does it. */
+  pending?: SubjectRef[];
+};
 
 const ended = (line: string): Routed => ({ line });
 
@@ -46,7 +65,7 @@ const INPUT_TASK: TaskName = "plan";
 /** The task that looks back on a closed PR. */
 const AFTER_CLOSE = (Object.keys(TASKS) as TaskName[]).find((task) => afterCloseOf(task));
 
-/** Picks the run's first step for `trigger`, from its subject's state. */
+/** Picks the run's first step for `trigger`, from the state of the subjects in its subject's queue. */
 export async function route(trigger: Trigger, router: RouterContext): Promise<Routed> {
   const { subject } = trigger;
   const tracker = router.trackers.of(subject);
@@ -61,19 +80,70 @@ export async function route(trigger: Trigger, router: RouterContext): Promise<Ro
       await tracker.removeLabel(subject, NEEDS_HUMAN);
     }
   }
-  const queue = queueOf(subject, view.kind, view.headRef);
+  const queue = queueOf(subject, view, router.appLogin);
   if (router.queue && router.queue !== queue) {
     return {
       line: `Requeued: ${describeSubject(subject)} waits in ${queue}, not ${router.queue}.`,
       requeue: queue,
     };
   }
-  const routed = await fromState(subject, view, router, own);
+  // The first subject whose state asks for work is the run's; the others that do wait for the
+  // queue's next run, which this run starts as it ends.
+  let routed: Routed | undefined;
+  let picked: Routed | undefined;
+  const pending: SubjectRef[] = [];
+  for (const member of await queueMembers(queue, subject, view, router)) {
+    const theTrigger = member.subject.key === subject.key;
+    // Another subject in the queue that waits for a human, or isn't the factory's, asks nothing.
+    if (
+      !theTrigger &&
+      (member.view.labels.includes(NEEDS_HUMAN) || !isFactorySubject(member.view, router.appLogin))
+    )
+      continue;
+    const found = await fromState(member.subject, member.view, router, own && theTrigger);
+    if (found.step && picked) pending.push(member.subject);
+    else if (found.step) picked = { ...found, subject: member.subject };
+    else if (theTrigger) routed = found;
+  }
+  if (picked) return pending.length ? { ...picked, pending } : picked;
+  routed ??= ended(`Ignored: nothing to do on ${describeSubject(subject)}.`);
   // A trigger for input that an earlier run answered, as at a task boundary, says so.
   if (!routed.step && !own && isInputTrigger(trigger) && view.open && !unhandled(view).length) {
     return ended(`Ignored: the input on ${describeSubject(subject)} is answered already.`);
   }
   return routed;
+}
+
+/**
+ * The subjects in `queue`, in the order their work comes: for a ticket's queue, `agent/<key>`, the
+ * ticket, then its open factory PRs, as the ticket's run reads their input at each task boundary;
+ * for any other queue, the trigger's subject alone. The trigger's subject is read once, as `view`.
+ */
+async function queueMembers(
+  queue: string,
+  subject: SubjectRef,
+  view: SubjectView,
+  router: RouterContext,
+): Promise<{ subject: SubjectRef; view: SubjectView }[]> {
+  const key = ticketOfBranch(queue);
+  if (key === undefined) return [{ subject, view }];
+  const read = async (ref: SubjectRef) =>
+    ref.key === subject.key ? view : await router.trackers.of(ref).read(ref);
+  const ticket = { repo: subject.repo, key };
+  // A branch's key may name no ticket, as when the ticket is gone: its PRs are the queue then.
+  const ticketView = await read(ticket).catch((error: unknown) => {
+    console.error(`Reading ${describeSubject(ticket)} failed:`, error);
+    return undefined;
+  });
+  const members = ticketView?.kind === "ticket" ? [{ subject: ticket, view: ticketView }] : [];
+  for (const pull of await router.gh.pullsFrom(subject.repo, queue)) {
+    if (!pull.open || !isFactoryPr(pull, router.appLogin)) continue;
+    const pr = { repo: subject.repo, key: String(pull.number) };
+    members.push({ subject: pr, view: await read(pr) });
+  }
+  // The trigger's subject, when the reads above missed it, as a PR the App's not opened yet.
+  if (!members.some((m) => m.subject.key === subject.key)) members.push({ subject, view });
+  return members;
 }
 
 /**
@@ -103,8 +173,11 @@ async function fromState(
   // A task's label comes off when the task ends: one still on asks for its task. One the factory
   // put on itself, as a hand-off does, is taken as it is, on a closed subject too; a person's
   // after-close task label on an open PR asks for that task once the PR closes.
+  // An after-close task's label asks for nothing while the PR is open, whoever put it on: its
+  // gate below needs the PR closed.
   const labelled = (Object.keys(TASKS) as TaskName[]).find(
-    (task) => (own || (view.open && !afterCloseOf(task))) && view.labels.includes(labelOf(task)),
+    (task) =>
+      view.labels.includes(labelOf(task)) && (afterCloseOf(task) ? own && !view.open : own || view.open),
   );
   if (labelled) return start({ task: labelled, subject }, ", by its label");
   if (!view.open) {
@@ -112,7 +185,7 @@ async function fromState(
     return afterClose(AFTER_CLOSE, subject, view, router);
   }
   if (unhandled(view).length) return start({ task: INPUT_TASK, subject }, ", for its unanswered input");
-  if (view.kind === "pr" && isFactorySubject(view)) {
+  if (view.kind === "pr" && isFactorySubject(view, router.appLogin)) {
     const reviewed = view.conversation
       .filter((e) => e.kind === "review" && e.byApp && e.commit)
       .at(-1)?.commit;
@@ -168,6 +241,8 @@ async function rejection(
 ): Promise<string | undefined> {
   const where = describeSubject(trigger.subject);
   if (view.fromFork) return `Ignored: ${where} is a PR from a fork.`;
+  // A stopped task's work, set aside: it is its ticket's run's to pick up, never a PR's own work.
+  if (view.kind === "pr" && isWipBranch(view.headRef)) return `Ignored: ${where} is from a -wip branch.`;
   const fromApp = trigger.actor === appLogin;
   // Any closed PR, factory PR or not, whoever closed it; a label on it is a director's.
   if (!view.open) {
@@ -179,7 +254,10 @@ async function rejection(
   }
   const input = isInputTrigger(trigger);
   // A person's PR without `agent` gets nothing, unless its input mentions the factory.
-  if (!isFactorySubject(view) && !(input && !fromApp && view.kind === "pr" && mentions(view, appLogin))) {
+  if (
+    !isFactorySubject(view, appLogin) &&
+    !(input && !fromApp && view.kind === "pr" && mentions(view, appLogin))
+  ) {
     return `Ignored: ${where} isn't a factory ticket or PR.`;
   }
   if (input && fromApp) return `Ignored: the App's own ${trigger.event} on ${where}.`;
@@ -200,16 +278,11 @@ async function rejection(
   return undefined;
 }
 
-/**
- * A ticket with an `agent` or `agent:` label; a PR with `agent`, or from an `agent/<key>` branch
- * or a task's own.
- */
-const isFactorySubject = (view: SubjectView): boolean =>
+/** A ticket with an `agent` or `agent:` label; a PR with `agent`, or the factory's own (lib/tasks.ts isFactoryPr). */
+const isFactorySubject = (view: SubjectView, appLogin: string): boolean =>
   view.kind === "ticket"
     ? view.labels.some((label) => label === "agent" || label.startsWith("agent:"))
-    : view.labels.includes("agent") ||
-      isKey(/^agent\/(.+)$/.exec(view.headRef ?? "")?.[1] ?? "") ||
-      ownerOfBranch(view.headRef) !== undefined;
+    : view.labels.includes("agent") || isFactoryPr(view, appLogin);
 
 /**
  * Whether human input no reply has handled yet mentions the factory, as `@<the App's slug>`: on a

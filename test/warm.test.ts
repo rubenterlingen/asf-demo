@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { BOT_LOGIN } from "./support/fake-github.ts";
 import { World } from "./support/world.ts";
 
 let world: World;
@@ -83,6 +84,8 @@ test("after a normal end the run listens, agent:working off and no working comme
 test("a hand-off to another subject starts its run when the run settles, before the warm window ends", async () => {
   world.branch("agent/7");
   world.gh.addSubject(7, "ticket").labels.push("agent");
+  // The ticket's plan answered it: the queue's first work is the PR's.
+  world.gh.comment(7, BOT_LOGIN, `Planned.\n\n<!-- factory-reply 8001-1 ${world.gh.now()} task=plan -->`);
   const pr = world.gh.addSubject(8, "pr", "agent/7");
   pr.labels.push("agent");
   pr.closes.push(7);

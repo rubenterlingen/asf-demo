@@ -45,8 +45,10 @@ export type ChecklistStep = { task: string; key: string; end?: "stopped" | "fail
  * A run's checklist: its steps so far, of which the first `done` are over. The step at `done`, when
  * there is one, is the one at work, or the one a retry starts at. `heard` has a line per entry a
  * person wrote while a task worked, with what the run made of it; the tag doesn't keep them.
+ * `notes` is what a failed try leaves for the step at `done`: its own note, what plans beside it
+ * left for after it (carry_on), and an instruction a redirect gave; the retry hands them to it.
  */
-export type Checklist = { steps: ChecklistStep[]; done: number; heard?: string[] };
+export type Checklist = { steps: ChecklistStep[]; done: number; heard?: string[]; notes?: string };
 
 /**
  * The hidden line that ends a working comment, naming the run that owns it (its ID), the task at
@@ -57,7 +59,8 @@ export const workingTag = (run: string, task?: string, checklist?: Checklist): s
   const steps = checklist?.steps
     .map((step) => `${step.task}@${step.key}${step.end ? `!${step.end}` : ""}`)
     .join(",");
-  return `<!-- factory-working ${run}${task ? ` task=${task}` : ""}${steps ? ` steps=${steps} done=${String(checklist?.done ?? 0)}` : ""} -->`;
+  const notes = steps && checklist?.notes ? ` notes=${encodeURIComponent(checklist.notes)}` : "";
+  return `<!-- factory-working ${run}${task ? ` task=${task}` : ""}${steps ? ` steps=${steps} done=${String(checklist?.done ?? 0)}` : ""}${notes} -->`;
 };
 
 /**
@@ -94,7 +97,7 @@ export const workingBody = (
 
 /** Only the line at the very end of a body is its tag: one quoted or pasted above it isn't. */
 const TAIL = new RegExp(
-  String.raw`\s*<!-- factory-(?:reply (\S+) (\S+)(?: (${MARKS.join("|")}))?(?: task=(\S+))?(?: tries=(\d+))?|(paused)|working (\S+)(?: task=(\S+))?(?: steps=(\S+) done=(\d+))?) -->\s*$`,
+  String.raw`\s*<!-- factory-(?:reply (\S+) (\S+)(?: (${MARKS.join("|")}))?(?: task=(\S+))?(?: tries=(\d+))?|(paused)|working (\S+)(?: task=(\S+))?(?: steps=(\S+) done=(\d+)(?: notes=(\S+))?)?) -->\s*$`,
 );
 
 /** What ends a body, and `text`, the rest of it. */
@@ -106,8 +109,9 @@ export type Ending = { text: string } & (
 );
 
 /** A checklist as a working comment's tag writes it. */
-function parseChecklist(steps: string, done: string): Checklist {
+function parseChecklist(steps: string, done: string, notes: string | undefined): Checklist {
   return {
+    ...(notes ? { notes: decodeURIComponent(notes) } : {}),
     steps: steps.split(",").map((step) => {
       const [task = "", at = ""] = step.split("@");
       const [key = "", end] = at.split("!");
@@ -121,7 +125,8 @@ function parseChecklist(steps: string, done: string): Checklist {
 export function readTag(body: string): Ending {
   const match = TAIL.exec(body);
   if (!match) return { text: body, kind: "none" };
-  const [all, run = "", startedAt = "", mark, task, tries, pause, working, workingTask, steps, done] = match;
+  const [all, run = "", startedAt = "", mark, task, tries, pause, working, workingTask, steps, done, notes] =
+    match;
   const text = body.slice(0, body.length - all.length);
   if (pause) return { text, kind: "pause" };
   if (working) {
@@ -130,7 +135,7 @@ export function readTag(body: string): Ending {
       kind: "working",
       run: working,
       task: workingTask ?? null,
-      ...(steps && done ? { checklist: parseChecklist(steps, done) } : {}),
+      ...(steps && done ? { checklist: parseChecklist(steps, done, notes) } : {}),
     };
   }
   const tag = {

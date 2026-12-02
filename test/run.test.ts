@@ -199,6 +199,8 @@ test("a run that reaches a limit stops at the next task boundary, notes where in
 test("a hand-off to implement on the PR's ticket ends the PR's run, and its end starts the ticket's run, at the task's label", async () => {
   world.branch("agent/7");
   world.gh.addSubject(7, "ticket").labels.push("agent");
+  // The ticket's plan answered it: the queue's first work is the PR's.
+  world.gh.comment(7, BOT_LOGIN, `Planned.\n\n<!-- factory-reply 8001-1 ${world.gh.now()} task=plan -->`);
   const pr = world.gh.addSubject(8, "pr", "agent/7");
   pr.labels.push("agent");
   pr.closes.push(7);
@@ -229,9 +231,13 @@ test("a hand-off to implement on the PR's ticket ends the PR's run, and its end 
   });
   await ticketRun.all();
 
-  assert.deepEqual(started(), ["#7 try 1"]);
+  assert.deepEqual(started(), ["#7 try 1", "#8 try 1"], "then the PR's review, which it has none of");
   assert.equal(run.workflow, "factory-events.yml", "the workflow this run runs from");
-  assert.deepEqual(world.gh.replies(7), ["A question."], "the ticket's run starts at implement, its label");
+  assert.deepEqual(
+    world.gh.replies(7),
+    ["Planned.", "A question."],
+    "the ticket's run starts at implement, its label",
+  );
   assert.deepEqual(world.gh.subject(7).labels, ["agent"]);
 });
 
@@ -249,6 +255,26 @@ test("input on the PR after a ticket run's last task boundary starts the PR's ow
   await job.end();
 
   assert.deepEqual(started(), ["#8 try 1"]);
+});
+
+test("the runs a run's end starts are one per queue: a ticket and its PR, both with input, get one run, which routes for both", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  world.gh.addSubject(8, "pr", "agent/7").labels.push("agent");
+  const job = world.job({ number: 7, task: "plan", claude: { reply: "A question." } });
+
+  await job.begin();
+  await job.run();
+  // Input after the run's last task boundary, on its PR and on the ticket itself.
+  world.gh.comment(8, "ruben", "Why fetchAll?");
+  world.gh.comment(7, "ruben", "And blue.");
+  await job.end();
+
+  assert.deepEqual(
+    world.gh.workflowRuns.map((run) => `#${run.inputs.number ?? ""} ${run.inputs.queue ?? ""}`),
+    ["#8 agent/7"],
+    "the second would replace the first, waiting behind this run's end",
+  );
 });
 
 test("a failed task's next try carries on from the checklist: the tasks done stay done", async () => {
@@ -281,6 +307,54 @@ test("a failed task's next try carries on from the checklist: the tasks done sta
     "I wrote the plan, and I'm starting without a go: it was clear.",
     "It's in place already.",
   ]);
+});
+
+test("a ticket's try 2 that a push to its PR replaced in the queue isn't lost: the PR's run resumes the ticket, then starts the queue's run for the push", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  await world
+    .job({ number: 7, task: "plan", claude: { tasks: { plan: clearPlan, implement: { complete: false } } } })
+    .all();
+  // The ticket's PR, from an earlier run, which a person pushes to.
+  world.branch("agent/7");
+  const pr = world.gh.addSubject(8, "pr", "agent/7");
+  pr.closes.push(7);
+  const push = { number: pr.number, event: "pull_request", action: "synchronize" };
+  const outputs = join(world.dir, "outputs");
+  // Try 2 waited in agent/7, and the push's run took its place.
+  const routed = await runBin(
+    "route.ts",
+    {
+      GITHUB_API_URL: world.gh.url,
+      GITHUB_OUTPUT: outputs,
+      GITHUB_EVENT_NAME: "workflow_dispatch",
+      GITHUB_REPOSITORY: "rubenterlingen/asf-demo",
+      GITHUB_WORKFLOW_REF: WORKFLOW_REF,
+      GITHUB_RUN_ID: "1",
+      GITHUB_RUN_ATTEMPT: "1",
+      FACTORY_REPO: REPO,
+      FACTORY_NUMBER: String(pr.number),
+      FACTORY_QUEUE: "agent/7",
+      FACTORY_TRIGGER: JSON.stringify(world.payload(push)),
+      ...world.appEnv,
+    },
+    join(world.dir, "summary.md"),
+  );
+  const survivor = world.job({
+    number: 7,
+    event: push,
+    claude: { tasks: { implement: { reply: "It's in place already." }, review: review() } },
+  });
+  await survivor.all();
+
+  assert.equal(readFileSync(outputs, "utf8"), `repo=${REPO}\nnumber=7\ntask=implement\n`, routed.output);
+  assert.deepEqual(world.gh.working(7), [], 'the ticket\'s retry is done: no "trying again" left');
+  assert.equal(world.gh.replies(7).at(-1), "It's in place already.");
+  assert.deepEqual(
+    started(),
+    ["#7 try 2", `#${String(pr.number)} try 1`],
+    "the push's review waits in the queue",
+  );
+  assert.equal(world.gh.workflowRuns.at(-1)?.inputs.queue, "agent/7");
 });
 
 test("a team repo's workflow passes its GitHub event on: the run reads it from Actions' event file", async () => {

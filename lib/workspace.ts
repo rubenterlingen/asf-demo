@@ -14,7 +14,7 @@ import { runAsAgent, runnerPath, type AsAgent, type Command } from "./agent-user
 import type { Kind, SubjectRef } from "./subject.ts";
 import { repoPath } from "./subject.ts";
 import { findSecret, masked } from "./secrets.ts";
-import { afterCloseOf } from "./tasks.ts";
+import { afterCloseOf, isFactoryBranch } from "./tasks.ts";
 
 const exec = promisify(execFile);
 
@@ -495,7 +495,7 @@ export async function headOf(as: AsAgent, checkout: string): Promise<string> {
  * whose branch isn't the factory's, `agent/<PR number>-wip`.
  */
 export const wipBranch = (branch: string, key: string): string =>
-  branch.startsWith("agent/") ? `${branch}-wip` : `agent/${key}-wip`;
+  isFactoryBranch(branch) ? `${branch}-wip` : `agent/${key}-wip`;
 
 /** Where a stopped task's work went: its branch, or why it isn't on one. */
 export type SetAside = { branch: string } | { why: string };

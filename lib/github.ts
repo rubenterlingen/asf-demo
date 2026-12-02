@@ -52,9 +52,6 @@ const TIMEOUT_MS = 10_000;
 /** An artifact's zip, which a retro downloads on its runner, may take longer. */
 const DOWNLOAD_TIMEOUT_MS = 120_000;
 
-/** The statuses of an Actions run not yet done: at work, or waiting its turn. */
-const ACTIVE_STATUSES = ["in_progress", "queued", "pending", "waiting", "requested"] as const;
-
 function api(apiUrl: string, credential: string) {
   /** One call's response, which failed with a GitHubError unless GitHub answered ok. */
   async function send(
@@ -409,6 +406,9 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
         open: subject.state === "OPEN",
         labels: subject.labels.nodes.map((label) => label.name),
         headRef: subject.headRefName,
+        ...(subject.__typename === "PullRequest" && subject.author
+          ? { author: loginOf(subject.author) }
+          : {}),
         ...(subject.headRefOid ? { headOid: subject.headRefOid } : {}),
         fromFork: subject.isCrossRepository ?? false,
         snapshot: {
@@ -476,6 +476,7 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
         createdAt: pr.createdAt,
         author: pr.author?.login ?? "ghost",
         association: pr.authorAssociation,
+        byApp: pr.viewerDidAuthor,
         headRef: pr.headRefName,
         labels: pr.labels.nodes.map((label) => label.name),
         comments: await allComments(pr),
@@ -944,35 +945,6 @@ export function connect({ apiUrl, token }: { apiUrl: string; token: string }) {
       await call("DELETE", "/installation/token");
     },
 
-    /** The runs of `repo`'s workflows at work now, newest first, up to 100: each its ID and its name. */
-    /**
-     * `repo`'s runs not yet done, each status's first 100: in progress, and waiting their turn,
-     * queued, pending, waiting or requested.
-     */
-    async activeRuns(repo: string): Promise<{ id: number; name: string }[]> {
-      type Runs = { workflow_runs: { id: number; display_title: string }[] };
-      const lists = await Promise.all(
-        ACTIVE_STATUSES.map((status) =>
-          call<Runs>("GET", `/repos/${repo}/actions/runs?status=${status}&per_page=100`),
-        ),
-      );
-      const seen = new Set<number>();
-      return lists
-        .flatMap(({ workflow_runs }) => workflow_runs)
-        .filter((run) => !seen.has(run.id) && seen.add(run.id))
-        .map((run) => ({ id: run.id, name: run.display_title }));
-    },
-
-    /** The names and statuses of run `runId`'s jobs in `repo`, its first 100. */
-    async runJobs(repo: string, runId: number): Promise<{ name: string; status: string }[]> {
-      type Jobs = { jobs: { name: string; status: string }[] };
-      const { jobs } = await call<Jobs>(
-        "GET",
-        `/repos/${repo}/actions/runs/${String(runId)}/jobs?per_page=100`,
-      );
-      return jobs.map(({ name, status }) => ({ name, status }));
-    },
-
     /**
      * Starts `.github/workflows/<file>` in `repo` on `ref`: the new run's ID, which API version
      * 2026-03-10 returns, or none when GitHub answers without it; and GitHub's clock then.
@@ -1020,6 +992,8 @@ export function githubIssues(gh: GitHub): TicketTracker {
     read: async (ticket) => gh.readSubject(issue(ticket)),
     mayDirect: async (ticket, login) => gh.mayDirect(issue(ticket).repo, login),
     changed: async (ticket, ask) => gh.changedSince(issue(ticket), ask),
+    conditional: true,
+    retryAfter: (error) => (error instanceof GitHubError ? error.retryAfterMs : undefined),
     // GitHub has no reactions on a review: its 👀 is the next reply.
     seen: async (ticket, entry) => {
       const { repo } = issue(ticket);
@@ -1079,9 +1053,18 @@ export type Ticket = CommentEntry & { number: number; url: string; open: boolean
 /** A label added to (`labeled`) or taken off (`unlabeled`) a subject, by `actor`. */
 export type LabelEvent = { action: "labeled" | "unlabeled"; label: string; actor: string; createdAt: string };
 
+/**
+ * An author's login as the REST API and the App's own login write it: GraphQL drops a bot's
+ * `[bot]`, which this puts back.
+ */
+const loginOf = (author: { __typename?: string; login: string }): string =>
+  author.__typename === "Bot" ? `${author.login}[bot]` : author.login;
+
 /** A PR as the REST API shows it. `closedAt` is null while it's open. */
 export type Pull = {
   number: number;
+  /** Who opened it: a bot's login ends in `[bot]`, as the App's does. */
+  author: string;
   url: string;
   open: boolean;
   merged: boolean;
@@ -1096,6 +1079,7 @@ export type Pull = {
 };
 type RestPull = {
   number: number;
+  user: { login: string } | null;
   html_url: string;
   state: string;
   merged_at: string | null;
@@ -1107,6 +1091,7 @@ type RestPull = {
 };
 const restPull = (p: RestPull): Pull => ({
   number: p.number,
+  author: p.user?.login ?? "ghost",
   url: p.html_url,
   open: p.state === "open",
   merged: p.merged_at !== null,
@@ -1170,7 +1155,7 @@ type SubjectNode = {
   title: string;
   body: string;
   createdAt: string;
-  author: { login: string } | null;
+  author: { __typename?: string; login: string } | null;
   viewerDidAuthor: boolean;
   lastEditedAt: string | null;
   editor: { login: string } | null;
@@ -1218,6 +1203,7 @@ type RetroNode = {
   createdAt: string;
   author: { login: string } | null;
   authorAssociation: string;
+  viewerDidAuthor: boolean;
   headRefName: string;
   labels: { nodes: { name: string }[] };
   comments: Page<EntryNode>;
@@ -1260,7 +1246,7 @@ const COMMENTS = `${PAGE} nodes { ${INPUT} }`;
 const REVIEW_COMMENT = `${INPUT} replyTo { databaseId } path line originalLine`;
 const REVIEWS = `${PAGE} nodes { ${INPUT} state commit { oid } comments(first: 100) { ${PAGE} nodes { ${REVIEW_COMMENT} } } }`;
 const SUBJECT =
-  "id url state title body createdAt author { login } viewerDidAuthor labels(first: 100) { nodes { name } } lastEditedAt editor { login }";
+  "id url state title body createdAt author { __typename login } viewerDidAuthor labels(first: 100) { nodes { name } } lastEditedAt editor { login }";
 
 const SUBJECT_QUERY = `query FactorySubject($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -1296,7 +1282,7 @@ const LABEL_CHANGE = "createdAt actor { login } label { name }";
 const RETRO_QUERY = `query FactoryRetroSources($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      id number title body url state createdAt headRefName author { login } authorAssociation
+      id number title body url state createdAt headRefName author { login } authorAssociation viewerDidAuthor
       labels(first: 100) { nodes { name } }
       comments(first: 100) { ${PAGE} nodes { ${ENTRY} } }
       reviews(first: 100) { ${HAS_MORE} nodes { ${ENTRY} state commit { oid } comments { totalCount } } }

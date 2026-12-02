@@ -23,11 +23,21 @@ import {
 } from "./reply.ts";
 import { route, type RouterContext } from "./router.ts";
 import { attemptName, MAX_TRIES, stepName, type DoneStep, type Step } from "./runs.ts";
-import { describeSubject, queueOf, repoPath, type Kind, type SubjectRef } from "./subject.ts";
+import { describeSubject, repoPath, type Kind, type SubjectRef } from "./subject.ts";
 import type { SubjectView } from "./tracker.ts";
 import { namingTicket, trackerConfigOf, type Trackers } from "./trackers.ts";
 import { pushBranch, type Push } from "./workspace.ts";
-import { isTask, labelOf, prOf, TASK_LABELS, tryAgainOf, workingText, workOf } from "./tasks.ts";
+import {
+  isFactoryPr,
+  isTask,
+  labelOf,
+  prOf,
+  queueOf,
+  TASK_LABELS,
+  tryAgainOf,
+  workingText,
+  workOf,
+} from "./tasks.ts";
 
 export type Run = {
   /** The subject the run is on: where its working comment is, and its concurrency. */
@@ -71,9 +81,15 @@ export type RunState = {
   setupRan?: boolean;
   /** The retro tickets the run filed so far. */
   retroTickets: number;
-  /** The other subjects whose runs this run starts as it ends: a hand-off to a task there. */
+  /**
+   * The other subjects whose runs this run starts as it ends: a hand-off to a task there, or work
+   * the routing step found in the queue beside the run's first step.
+   */
   starts: SubjectRef[];
-  /** The keys of `starts` whose runs are started already: at settle (Q267), never again at the end. */
+  /**
+   * The queues (lib/tasks.ts queueOf) a run of `starts` is started in already: at settle (Q267),
+   * never again at the end. One run per queue is enough, as it routes for every subject there.
+   */
   started: string[];
   /** Where in `done` new input last woke the run as it listened: its repeat limits count from there. */
   woke?: number;
@@ -139,6 +155,11 @@ export async function beginRun(
   const routed = await route(trigger, ctx);
   const { step } = routed;
   if (!step) return routed.line;
+  // The routing step made the subject whose state asked for work the run's (runner/bin/route.ts).
+  // State that changed since came with a trigger, whose run waits in the queue: it does the work.
+  if (routed.subject && routed.subject.key !== run.subject.key) {
+    return `${routed.line} The routing step picked ${describeSubject(run.subject)}: the queue's next run does this.`;
+  }
   const tracker = ctx.trackers.of(run.subject);
   const view = await tracker.read(run.subject);
   const stepView =
@@ -153,9 +174,11 @@ export async function beginRun(
     startedAt,
     checklist: { steps: [...before, { task: step.task, key: step.subject.key }], done: before.length },
     done: before.flatMap((s) => (isTask(s.task) ? [{ task: s.task, subject: subjectOf(run, s) }] : [])),
-    current: step,
+    // What a failed try left for the step it failed at (lib/runner.ts doTasks).
+    current: earlier?.notes ? { ...step, note: earlier.notes } : step,
     retroTickets: 0,
-    starts: [],
+    // The queue's other work: the run waiting in the queue when this one ends does it.
+    starts: [...(routed.pending ?? [])],
     started: [],
   };
   // One run at a time works on a subject, so every working comment there but the one this run
@@ -274,13 +297,11 @@ export async function endTask(ctx: BaseContext, run: Run, state: RunState, step:
   state.checklist.done = state.checklist.steps.length;
 }
 
-/** The host the factory's runs run on, as the core reaches it: whether a run is at work, how to start one. */
+/** The host the factory's runs run on, as the core reaches it: how to start one. */
 export type Host = {
-  /** Whether a run of the factory is at work on `subject` now, other than this one (Q225). */
-  activeRun: (subject: SubjectRef) => Promise<boolean>;
   /**
    * Starts a run of the factory on `subject`, as try `tryNumber`, in the subject's `queue`
-   * (lib/subject.ts queueOf): a resume, as the router reads it.
+   * (lib/tasks.ts queueOf): a resume, as the router reads it.
    */
   startRun: (subject: SubjectRef, tryNumber: number, queue: string) => Promise<void>;
 };
@@ -333,15 +354,20 @@ export async function settleRun(
   return errors;
 }
 
-/** Starts the runs `state.starts` names that aren't started yet, as try 1; one that fails is tried again by the end. */
+/**
+ * Starts a run, as try 1, for the subjects `state.starts` names, at most one per queue: GitHub keeps
+ * one run waiting per queue, and that run routes for every subject in it. A queue with a run started
+ * already gets none; one that fails to start is tried again by the end.
+ */
 async function startRuns(ctx: BaseContext, state: RunState, host: Host): Promise<unknown[]> {
   const errors: unknown[] = [];
   for (const subject of state.starts) {
-    if (state.started.includes(subject.key)) continue;
     try {
-      await host.startRun(subject, 1, await queueFor(ctx, subject));
-      state.started.push(subject.key);
-      console.log(`Started a run on ${describeSubject(subject)}.`);
+      const queue = await queueFor(ctx, subject);
+      if (state.started.includes(queue)) continue;
+      await host.startRun(subject, 1, queue);
+      state.started.push(queue);
+      console.log(`Started a run on ${describeSubject(subject)}, in ${queue}.`);
     } catch (error) {
       errors.push(error);
     }
@@ -352,7 +378,7 @@ async function startRuns(ctx: BaseContext, state: RunState, host: Host): Promise
 /** The queue `subject`'s runs wait in, as its tracker shows the subject. */
 async function queueFor(ctx: BaseContext, subject: SubjectRef): Promise<string> {
   const view = await ctx.trackers.of(subject).read(subject);
-  return queueOf(subject, view.kind, view.headRef);
+  return queueOf(subject, view, ctx.appLogin);
 }
 
 /**
@@ -478,7 +504,7 @@ export async function prInput(
   branch: string,
 ): Promise<{ unhandled?: SubjectRef; moved?: SubjectRef }> {
   const { repo } = run.subject;
-  const open = (await ctx.gh.pullsFrom(repo, branch)).find((p) => p.open);
+  const open = (await ctx.gh.pullsFrom(repo, branch)).find((p) => p.open && isFactoryPr(p, ctx.appLogin));
   if (!open) return {};
   const pr = { repo, key: String(open.number) };
   const view = await ctx.trackers.of(pr).read(pr);

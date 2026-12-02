@@ -1,8 +1,8 @@
 // Listening while a task works (Q215): the runner, not the agent, reads the run's subject, and on a
 // ticket its PRs too, with conditional requests where the tracker takes them, on a schedule of
 // steps (Q287): every 5 s for 5 minutes, then 10 s for 5, then 30 s, with a clock that starts again
-// at the run's start, at each input heard, and at each reply the factory posts. A Jira subject,
-// which takes no conditional reads, every 30 s; and every subject at 30 s while GitHub's rate limit
+// at the run's start, at each input heard, and at each reply the factory posts. A subject whose
+// tracker takes no conditional reads, as Jira, every 30 s; and every subject at 30 s while the rate limit
 // runs low, or after it said to wait, until a probe shows it recovered; not at all while it says to
 // wait (Q289). Only
 // the entries of people who may direct the factory count: the snapshot holds nothing else (not
@@ -10,9 +10,8 @@
 // Each new entry gets 👀 once, through its tracker, and goes to `hear`, which hands it to a plan
 // (lib/runner.ts). Host-agnostic: the trackers do the reads and the reactions.
 import type { ConversationEntry } from "./conversation.ts";
-import { GitHubError } from "./github.ts";
 import { items, type Item } from "./input.ts";
-import { describeSubject, GITHUB_KEY, type Kind, type SubjectRef } from "./subject.ts";
+import { describeSubject, type Kind, type SubjectRef } from "./subject.ts";
 import type { PollTags, SubjectView, TicketTracker } from "./tracker.ts";
 import type { Trackers } from "./trackers.ts";
 
@@ -93,7 +92,7 @@ export class Listener {
   private clock: number;
   /** When each subject is next due, by its id. */
   private readonly due = new Map<string, number>();
-  /** Until when GitHub said to wait, after a rate limit. */
+  /** Until when a tracker said to wait, after a rate limit. */
   private heldUntil = 0;
   /** Whether the rate limit's last share was low. */
   private low = false;
@@ -109,10 +108,10 @@ export class Listener {
     this.due.clear();
   }
 
-  /** How long until `subject` is polled again: `fixedMs` when given, as a test's. */
-  private intervalOf(subject: Watched, fixedMs?: number): number {
+  /** How long until a subject of `tracker` is polled again: `fixedMs` when given, as a test's. */
+  private intervalOf(tracker: TicketTracker, fixedMs?: number): number {
     if (fixedMs) return fixedMs;
-    if (!GITHUB_KEY.test(subject.ref.key) || this.low) return SLOW_MS;
+    if (!tracker.conditional || this.low) return SLOW_MS;
     return intervalAt(this.steps, Date.now() - this.clock);
   }
 
@@ -167,7 +166,7 @@ export class Listener {
         const now = Date.now();
         if (now < this.heldUntil || now < (this.due.get(id) ?? 0)) continue;
         // Due again after its interval, whatever this poll comes to.
-        this.due.set(id, now + this.intervalOf(subject, intervalMs));
+        this.due.set(id, now + this.intervalOf(tracker, intervalMs));
         try {
           const probe = await tracker.changed(subject.ref, {
             kind: subject.kind,
@@ -177,9 +176,7 @@ export class Listener {
           if (probe.share !== undefined) {
             const low = probe.share < LOW_SHARE;
             if (low !== this.low)
-              console.log(
-                low ? "GitHub's rate limit runs low: polling every 30 s." : "GitHub's rate limit recovered.",
-              );
+              console.log(low ? "The rate limit runs low: polling every 30 s." : "The rate limit recovered.");
             this.low = low;
           }
           if (!probe.changed) {
@@ -203,13 +200,13 @@ export class Listener {
           // Only now the conditional requests move on: after a failed poll, the same entries are still new.
           this.tags.set(id, probe.tags);
         } catch (error) {
-          const wait = error instanceof GitHubError ? error.retryAfterMs : undefined;
+          const wait = tracker.retryAfter(error);
           if (wait !== undefined) {
             this.heldUntil = Date.now() + wait;
             // Slow after the wait too, until a probe shows the limit recovered.
             this.low = true;
             console.log(
-              `GitHub's rate limit: polling waits ${String(Math.ceil(wait / 1000))} s, as it said.`,
+              `The tracker's rate limit: polling waits ${String(Math.ceil(wait / 1000))} s, as it said.`,
             );
           } else {
             console.error(`Polling ${id} failed:`, error);

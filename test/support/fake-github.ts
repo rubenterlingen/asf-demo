@@ -138,8 +138,6 @@ export type WorkflowRun = {
   status: "queued" | "pending" | "in_progress" | "completed";
   /** When the run was created, by the fake's clock. */
   createdAt: string;
-  /** Its job's name, as Actions lists it: `route` when none is set. */
-  jobName?: string;
   conclusion: "cancelled" | null;
   /** When its job started, by the fake's clock; none while it waits. */
   startedAt?: string;
@@ -278,7 +276,8 @@ export class FakeGitHub {
       nodeId: `S_${String(number)}`,
       title: `${kind === "pr" ? "PR" : "Ticket"} ${String(number)}`,
       body: "",
-      author: "ruben",
+      // The factory opens its PRs from agent/ branches: a person's PR from one sets its author.
+      author: kind === "pr" && headRef?.startsWith("agent/") ? BOT_LOGIN : "ruben",
       createdAt: this.now(),
       headRef,
       ...(kind === "pr" ? { headOid: `head${String(number)}` } : {}),
@@ -862,6 +861,7 @@ export class FakeGitHub {
     });
     const pull = (s: Subject) => ({
       number: s.number,
+      user: { login: s.author },
       html_url: s.url,
       state: s.state === "OPEN" ? "open" : "closed",
       merged_at: s.state === "MERGED" ? (s.closedAt ?? null) : null,
@@ -1100,13 +1100,6 @@ export class FakeGitHub {
           run_started_at: run.startedAt ?? run.createdAt,
         },
       };
-    }
-    if (method === "GET" && (match = /^\/runs\/(\d+)\/jobs$/.exec(path))) {
-      const run = this.workflowRuns.find((r) => r.id === Number(match?.[1]));
-      if (!run) return { status: 404, body: { message: "Not Found" } };
-      // One job per run, with the run's ID.
-      const job = { id: run.id, name: run.jobName ?? "run", status: run.status };
-      return { status: 200, body: { total_count: 1, jobs: [job] } };
     }
     if (method === "GET" && (match = /^\/jobs\/(\d+)\/logs$/.exec(path))) {
       const run = this.workflowRuns.find((r) => r.id === Number(match?.[1]));
@@ -1410,8 +1403,9 @@ class GraphView {
       state: pr.state,
       createdAt: pr.createdAt,
       headRefName: pr.headRef,
-      author: { login: pr.author },
+      author: { login: pr.author.replace(/\[bot\]$/, "") },
       authorAssociation: this.associations.get(pr.author) ?? "NONE",
+      viewerDidAuthor: pr.author === this.viewer,
       labels: nodes(pr.labels.map((name) => ({ name }))),
       comments: this.page(pr.comments, undefined, this.entry),
       reviews: nodes(
@@ -1492,7 +1486,10 @@ class GraphView {
       title: subject.title,
       body: subject.body,
       createdAt: subject.createdAt,
-      author: { login: subject.author.replace(/\[bot\]$/, "") },
+      author: {
+        __typename: subject.author.endsWith("[bot]") ? "Bot" : "User",
+        login: subject.author.replace(/\[bot\]$/, ""),
+      },
       viewerDidAuthor: subject.author === this.viewer,
       labels: { nodes: subject.labels.map((name) => ({ name })) },
       lastEditedAt: subject.lastEditedAt,

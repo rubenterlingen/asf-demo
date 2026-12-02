@@ -7,7 +7,7 @@ import type { GitHub } from "./github.ts";
 import { RETRO } from "./labels.ts";
 import type { Mark } from "./reply.ts";
 import { RETRO_BRANCH, retroGate, type Gate } from "./retro.ts";
-import type { SubjectRef } from "./subject.ts";
+import { isWipBranch, ticketOfBranch, ticketQueue, type Kind, type SubjectRef } from "./subject.ts";
 import type { Trackers } from "./trackers.ts";
 
 export type TaskInfo = {
@@ -175,6 +175,40 @@ export const ownerOfBranch = (branch: string | undefined): TaskName | undefined 
     const prefix = afterCloseOf(task)?.branchPrefix;
     return prefix !== undefined && branch?.startsWith(prefix) === true;
   });
+
+/**
+ * A branch the factory makes for its work: `agent/<key>` for a ticket's, or a task's own, as a
+ * retro's; never a `-wip` one.
+ */
+export const isFactoryBranch = (branch: string | undefined): boolean =>
+  !isWipBranch(branch) && (ticketOfBranch(branch) !== undefined || ownerOfBranch(branch) !== undefined);
+
+/**
+ * Whether a PR is the factory's own (Q283), which its runs push to: the App opened it, from a
+ * factory branch. The App opens PRs only from the branch of a run on a ticket it works on, so a
+ * person's PR is never the factory's, whatever its branch, as `agent/fix-typo` or `agent/7`.
+ */
+export const isFactoryPr = (pr: { author?: string; headRef?: string }, appLogin: string): boolean =>
+  pr.author === appLogin && isFactoryBranch(pr.headRef);
+
+/**
+ * The queue a subject's runs wait in, one at work at a time (Q304): a ticket's, `agent/<key>`,
+ * which its factory PRs share, as their head is `agent/<key>`; a retro's PR, from
+ * `agent/retro-<number>`, its own head, as no ticket's key is `retro-<number>`; any other PR
+ * `pr-<number>`. A run for the queue routes for each subject in it (lib/router.ts). The callers'
+ * workflows build the same key from the trigger (.github/workflows/factory-events.yml), which a
+ * run in the wrong one corrects.
+ */
+export const queueOf = (
+  subject: SubjectRef,
+  view: { kind: Kind; author?: string; headRef?: string | undefined },
+  appLogin: string,
+): string =>
+  view.kind === "ticket"
+    ? ticketQueue(subject.key)
+    : isFactoryPr(view, appLogin) && view.headRef
+      ? view.headRef
+      : `pr-${subject.key}`;
 
 /** How the runner delivers a task's PR, for a task whose commits go in one. */
 export const prOf = (task: string): TaskInfo["pr"] => info(task).pr;

@@ -4,10 +4,10 @@
 // does from the ticket's state. GitHub's events reach the factory through each team repo's own workflow instead.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { connectAsApp } from "./github.ts";
-import { jiraEvents, type JiraWebhook } from "./jira-webhook.ts";
+import { jiraTriggers, type JiraWebhook } from "./jira-webhook.ts";
 import { connectTrackers, repoOfJiraProject, trackerConfigOf } from "./trackers.ts";
 import type { JiraConfig } from "./jira.ts";
-import { describeSubject, parseRepo, queueOf, repoPath } from "./subject.ts";
+import { describeSubject, parseRepo, repoPath, ticketQueue } from "./subject.ts";
 
 /** The factory's workflow a Jira event starts: it takes the subject, the trigger and its queue as inputs. */
 export const FACTORY_WORKFLOW = "factory.yml";
@@ -77,7 +77,7 @@ export async function receiveJira(request: Request, config: ReceiverConfig): Pro
     return { response: reply(401, "Refused: the signature doesn't match.") };
   }
   const webhook = JSON.parse(body) as JiraWebhook;
-  const found = jiraEvents(webhook);
+  const found = jiraTriggers(webhook);
   const name = webhook.webhookEvent ?? "";
   if (!found) return { response: reply(200, `Ignored: ${name} isn't about a ticket.`) };
   const repo = repoOfJiraProject(found.project, found.site);
@@ -86,19 +86,19 @@ export async function receiveJira(request: Request, config: ReceiverConfig): Pro
       response: reply(200, `Ignored: The factory has no target repo for Jira project ${found.project}.`),
     };
   const what = `${name} on ${describeSubject({ repo, key: found.key })}`;
-  if (!found.events.length)
+  if (!found.triggers.length)
     return { response: reply(200, `Ignored: ${what} changes nothing the factory reads.`) };
-  const events = found.events.map((event) => ({ ...event, repo: repoPath(repo) }));
-  return { response: reply(202, `Accepted: ${what}.`), routing: startRuns(events, what, config) };
+  const triggers = found.triggers.map((trigger) => ({ ...trigger, repo: repoPath(repo) }));
+  return { response: reply(202, `Accepted: ${what}.`), routing: startRuns(triggers, what, config) };
 }
 
 /**
- * Starts a run of the factory's workflow for each event, one after the other, and logs what that
- * did in one line. An event by the service account is the factory's own: it starts nothing, as
+ * Starts a run of the factory's workflow for each trigger, one after the other, and logs what that
+ * did in one line. A trigger by the service account is the factory's own: it starts nothing, as
  * the App's own events on GitHub start nothing.
  */
 async function startRuns(
-  events: (Record<string, unknown> & { repo: string; number: string; actor: string })[],
+  triggers: (Record<string, unknown> & { repo: string; number: string; actor: string })[],
   what: string,
   config: ReceiverConfig,
 ): Promise<string> {
@@ -107,25 +107,26 @@ async function startRuns(
   const factory = connectAsApp({ ...credentials, repo: parseRepo(config.factoryRepo) });
   try {
     const { gh } = await factory;
-    const [first] = events;
+    const [first] = triggers;
     const subject = { repo: parseRepo(first?.repo ?? ""), key: first?.number ?? "" };
     const own = await connectTrackers(gh, config.env)
       .jira(trackerConfigOf(subject) as JiraConfig)
       .accountId();
     const lines: string[] = [];
-    for (const event of events) {
-      if (event.actor === own) {
-        lines.push(`Ignored: the service account's own ${String(event.event)} on ${what}.`);
+    for (const trigger of triggers) {
+      if (trigger.actor === own) {
+        lines.push(`Ignored: the service account's own ${String(trigger.event)} on ${what}.`);
         continue;
       }
       await gh.startWorkflow(config.factoryRepo, FACTORY_WORKFLOW, config.ref, {
-        repo: event.repo,
-        number: event.number,
-        trigger: JSON.stringify(event),
-        // A Jira ticket's queue: its PRs, from `agent/<key>`, share it.
-        queue: queueOf({ repo: parseRepo(event.repo), key: event.number }, "ticket", undefined),
+        repo: trigger.repo,
+        number: trigger.number,
+        trigger: JSON.stringify(trigger),
+        // A Jira ticket's queue, here in the factory's repo: its PR's runs wait in the team repo's, a
+        // queue of their own until #124.
+        queue: ticketQueue(trigger.number),
       });
-      lines.push(`Started a run for ${String(event.event)} ${String(event.action)} on ${what}.`);
+      lines.push(`Started a run for ${String(trigger.event)} ${String(trigger.action)} on ${what}.`);
     }
     line = lines.join("\n");
   } catch (error) {

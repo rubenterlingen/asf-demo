@@ -98,8 +98,6 @@ runs:
         FACTORY_APP_PRIVATE_KEY: ${{ inputs.app-private-key }}
         JIRA_EMAIL: ${{ inputs.jira-email }}
         JIRA_API_TOKEN: ${{ inputs.jira-api-token }}
-        # The runs in progress, whose names say whether a PR's ticket has a run at work.
-        FACTORY_ACTIONS_TOKEN: ${{ github.token }}
       run: node "$GITHUB_WORKSPACE/runner/bin/begin.ts"
 
     # node_modules per lockfile, agent and this file's install recipe: most runs restore it and skip npm ci.

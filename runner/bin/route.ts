@@ -1,6 +1,7 @@
-// The routing step, the run job's first: whether the subject's state asks for work at all, before
-// the job sets up the agents' users, installs their CLI and mints their token. Its outputs name the
-// subject, and the first task, empty for none, which ends the job at once. A run that waited in
+// The routing step, the run job's first: whether the state of the subjects in the trigger's queue
+// asks for work at all, before the job sets up the agents' users, installs their CLI and mints their
+// token. Its outputs name the run's subject, the one whose state asked for the work, which may be
+// another than the trigger's, and the first task, empty for none, which ends the job at once. A run that waited in
 // another queue than its subject's starts a run in that one instead. Begin routes again once the
 // heavy steps are done, as the subject may have changed meanwhile.
 import { appendFileSync } from "node:fs";
@@ -24,9 +25,10 @@ try {
     : { line: `Ignored: ${process.env.GITHUB_EVENT_NAME ?? "the trigger"} isn't about a ticket or PR.` };
   console.log(routed.line);
   if (routed.requeue) await actionsHost().startRun(run.subject, run.try, routed.requeue);
+  const subject = routed.subject ?? run.subject;
   const outputs = {
-    repo: repoPath(run.subject.repo),
-    number: run.subject.key,
+    repo: repoPath(subject.repo),
+    number: subject.key,
     task: routed.step?.task ?? "",
   };
   const file = process.env.GITHUB_OUTPUT;

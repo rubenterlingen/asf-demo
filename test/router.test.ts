@@ -147,6 +147,7 @@ test("any trigger starts the input task for unanswered input, as when a newer ru
 
 test("a run that waited in another queue than its subject's starts a run in that one, and nothing else", async () => {
   world.gh.addSubject(7, "ticket").labels.push("agent");
+  world.gh.comment(7, BOT_LOGIN, `Noted.\n\n<!-- factory-reply 8001-1 ${world.gh.now()} task=plan -->`);
   pr("agent");
   world.gh.addSubject(9, "pr", "feature").labels.push("agent");
   const comment = world.gh.comment(8, "ruben", "Why fetchAll?");
@@ -160,7 +161,100 @@ test("a run that waited in another queue than its subject's starts a run in that
   assert.deepEqual(world.gh.writes.slice(writes), [], "no comment, no label");
   assert.equal(await first({ number: 8, comment_id: comment.id }, "agent/7"), "plan #8");
   assert.equal(await first({ number: 9, event: "pull_request", action: "opened" }, "pr-9"), "review #9");
-  assert.equal(await first({ number: 7, event: "issues", action: "labeled" }, "agent/7"), "plan #7");
+  assert.equal(
+    await first({ number: 7, event: "issues", action: "labeled" }, "agent/7"),
+    "plan #8",
+    "the ticket's run does its PR's work",
+  );
+});
+
+test("a run routes for its whole queue: a ticket's failed checklist comes before the PR push whose run replaced its retry", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent", "agent:working");
+  pr("agent");
+  const trying = world.gh.comment(
+    7,
+    BOT_LOGIN,
+    workingBody("Something went wrong: I'm trying again…", "8001", {
+      task: "implement",
+      checklist: {
+        steps: [
+          { task: "plan", key: "7" },
+          { task: "implement", key: "7", end: "failed" },
+        ],
+        done: 1,
+      },
+    }),
+  );
+
+  // Try 2 waited in agent/7, and a person's push to #8 took its place.
+  const exit = await world.route({ number: 8, event: "pull_request", action: "synchronize" }, "agent/7");
+
+  assert.deepEqual(
+    [
+      exit.routed?.subject?.key,
+      exit.routed?.step?.task,
+      exit.routed?.step?.subject.key,
+      exit.routed?.resumes?.commentId,
+    ],
+    ["7", "implement", "7", trying.id],
+  );
+});
+
+test("after the ticket's own work, a queue's run picks its PRs' work: a push to the PR gets its review", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  world.gh.comment(7, BOT_LOGIN, `Noted.\n\n<!-- factory-reply 8001-1 ${world.gh.now()} task=plan -->`);
+  pr("agent");
+  world.gh.comment(7, "ruben", "Blue, please.");
+
+  const ticketFirst = await world.route(
+    { number: 8, event: "pull_request", action: "synchronize" },
+    "agent/7",
+  );
+  world.gh.comment(7, BOT_LOGIN, `Blue.\n\n<!-- factory-reply 8002-1 ${world.gh.now()} task=plan -->`);
+  const thenPr = await world.route({ number: 7, event: "issues", action: "edited" }, "agent/7");
+
+  assert.deepEqual([ticketFirst.routed?.subject?.key, ticketFirst.routed?.step?.task], ["7", "plan"]);
+  assert.deepEqual(
+    [thenPr.routed?.subject?.key, thenPr.routed?.step?.task, thenPr.routed?.step?.subject.key],
+    ["8", "review", "8"],
+  );
+});
+
+test("a PR is the factory's when the App opened it from agent/<key>: a person's PR from agent/fix-typo is theirs, and one from a -wip branch gets no run", async () => {
+  const typo = world.gh.addSubject(8, "pr", "agent/fix-typo");
+  typo.author = "ruben";
+  const theirs = world.gh.addSubject(9, "pr", "agent/7");
+  theirs.author = "ruben";
+  theirs.labels.push("agent");
+  world.gh.addSubject(10, "pr", "agent/7-wip").author = "ruben";
+  const slug = BOT_LOGIN.replace("[bot]", "");
+
+  const typoRun = await world.route(
+    { number: 8, comment_id: world.gh.comment(8, "ruben", `@${slug} please fix the test`).id },
+    "pr-8",
+  );
+  const theirsQueue = await world.route({ number: 9, event: "pull_request", action: "opened" }, "agent/7");
+  const wip = await first(
+    { number: 10, comment_id: world.gh.comment(10, "ruben", `@${slug} look`).id },
+    "pr-10",
+  );
+
+  assert.equal(typoRun.routed?.step?.task, "plan", "a mention asks the factory in, to answer");
+  assert.equal(theirsQueue.routed?.requeue, "pr-9", "a person's PR from agent/7 isn't in the ticket's queue");
+  assert.match(wip, /Ignored: .*#10 is from a -wip branch/);
+});
+
+test("a requeued run never starts a retro on an open PR: a director's agent:retro waits for the close", async () => {
+  pr("agent", "agent:retro");
+  world.gh.review(8, BOT_LOGIN, "Looks right.").commit = world.gh.subject(8).headOid;
+  const comment = world.gh.comment(8, "ruben", "Thanks.");
+
+  const requeued = await world.route({ number: 8, comment_id: comment.id }, "pr-8");
+  // The run requeue started carries no trigger: the factory's own resume.
+  const resumed = await first({ number: 8, event: "resume", action: null, actor: BOT_LOGIN }, "agent/7");
+
+  assert.equal(requeued.routed?.requeue, "agent/7");
+  assert.equal(resumed, "plan #8", "the comment's plan, not the retro");
 });
 
 test("needs-human holds back the App's events; a human's input or push lifts it", async () => {

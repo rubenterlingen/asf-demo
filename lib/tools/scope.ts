@@ -56,8 +56,10 @@ export type ToolScope = {
   replyTag: string;
   /** The run's working comment, on the run's own subject, which update_working_comment rewrites. */
   workingComment?: { id: number };
-  /** The run's branch: the head of the PR open_pr stages. One not under `agent/` isn't the factory's: plan only answers there (Q283). */
+  /** The run's branch: the head of the PR open_pr stages. One that isn't the factory's (lib/tasks.ts isFactoryBranch): plan only answers there (Q283). */
   branch: string;
+  /** The App's login: a PR is the factory's when the App opened it (lib/tasks.ts isFactoryPr). */
+  app: string;
   /** A PR's head commit as the run began: the commit its review covers. */
   head?: string;
   /** The run log, where each call gets a line (lib/run-log.ts). */

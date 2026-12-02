@@ -15,6 +15,8 @@ import { GITHUB_KEY, isKey, type SubjectRef, type TargetRepo } from "../subject.
 import {
   afterCloseOf,
   handsOffToOf,
+  isFactoryBranch,
+  isFactoryPr,
   isTask,
   labelOf,
   mustReview,
@@ -157,13 +159,13 @@ const skipsGate = (view: SubjectView, scope: ToolScope, done: Done[]): boolean =
   });
 
 /**
- * Whether the branch the task's work goes to is the factory's own (Q283): a PR's own head, whatever
- * the run's branch is; a ticket's, the run's; a task after a PR's close, a branch of its own. On a
- * PR whose head isn't, plan only answers.
+ * Whether the branch the task's work goes to is the factory's own (Q283): on a PR, whether the PR
+ * is the factory's, whatever the run's branch is; on a ticket, the run's; a task after a PR's
+ * close, a branch of its own. On a PR that isn't the factory's, plan only answers.
  */
 const factoryBranch = (view: SubjectView, scope: ToolScope): boolean =>
   afterCloseOf(scope.task) !== undefined ||
-  (view.kind === "pr" ? (view.headRef ?? "") : scope.branch).startsWith("agent/");
+  (view.kind === "pr" ? isFactoryPr(view, scope.app) : isFactoryBranch(scope.branch));
 
 const NOT_OURS =
   "This PR's branch isn't the factory's: plan only answers there, and never changes its code. Say so in your reply.";

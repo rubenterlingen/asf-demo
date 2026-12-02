@@ -289,6 +289,33 @@ test("plan on a PR whose branch the factory didn't make only answers: what it co
   assert.deepEqual(world.gh.replies(8), ["Its author renames it."]);
 });
 
+test("after plan on a PR whose branch the factory didn't make, the next task's checkout holds none of plan's commits or files", async () => {
+  world.branch("feature");
+  world.gh.addSubject(8, "pr", "feature").labels.push("agent");
+  world.gh.comment(8, "ruben", "Rename this.");
+  const files = join(world.dir, "review-files");
+  const job = world.job({
+    number: 8,
+    task: "plan",
+    claude: {
+      tasks: {
+        "plan-pr": {
+          commit: { file: "fix.md", content: "A fix" },
+          leave: { file: "stray.md", content: "Half done" },
+          reply: "Its author renames it.",
+          tools: { calls: [{ name: "hand_off", args: { task: "review" } }] },
+        },
+        review: { listFiles: files, review: { body: "No findings.", comments: [] } },
+      },
+    },
+  });
+
+  const { run } = await job.all();
+
+  assert.equal(run.code, 0, run.output);
+  assert.deepEqual(readFileSync(files, "utf8").trim().split("\n").sort(), ["README.md", "branch.txt"]);
+});
+
 test("a PR run works on the PR's own branch", async () => {
   factoryPr();
   const job = world.job({
@@ -1503,7 +1530,7 @@ test("a PR's conversation groups review comments per thread with their file and 
     conversationIn(readFileSync(log, "utf8")),
     [
       '<conversation kind="pr" number="8">',
-      `<body author="ruben" url="${base}" created="<time>">`,
+      `<body author="asf-demo" factory="true" url="${base}" created="<time>">`,
       "<title>PR 8</title>",
       "</body>",
       `<review_thread id="${String(first.id)}" path="src/fetch.ts" line="12">`,
@@ -1546,7 +1573,6 @@ test("every prompt that shows the conversation has its placeholder, and retro's 
 });
 
 test("each task's agent reads the repo with git, and gets no gh token: its tool server holds the run's", async () => {
-  world.branch("agent/7");
   const tasks = [
     ["review", "pr"],
     ["plan", "ticket"],
@@ -1559,7 +1585,11 @@ test("each task's agent reads the repo with git, and gets no gh token: its tool 
     [...world.gh.tokenPermissions.values()].filter((p) => JSON.stringify(p) === '{"issues":"write"}').length;
   for (const [i, [task, kind]] of tasks.entries()) {
     const number = 20 + i;
-    world.gh.addSubject(number, kind, "agent/7");
+    // Each PR on a branch of its own: the factory's PRs from one branch share a queue.
+    world.branch(`agent/${String(number)}`);
+    const subject = world.gh.addSubject(number, kind, `agent/${String(number)}`);
+    // A retro looks back on a closed PR.
+    if (task === "retro") subject.state = "MERGED";
     const before = factoryTokens();
     const scenario = kind === "pr" && task === "plan" ? "plan-pr" : task;
     const job = world.job({ number, task, claude: { tasks: { [scenario]: { reply: "Done." } } } });

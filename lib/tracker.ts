@@ -16,6 +16,8 @@ export type SubjectView = {
   labels: string[];
   /** A PR's head branch. */
   headRef: string | undefined;
+  /** Who opened a PR, as the App's own login writes it: a bot's ends in `[bot]`. */
+  author?: string;
   /** A PR's head commit; none where the tracker doesn't say. */
   headOid?: string;
   /** A PR whose head branch is in a fork. */
@@ -94,6 +96,13 @@ export type TicketTracker = {
    * `changed` every time, and the runner reads it all.
    */
   changed(ticket: TicketRef, ask: PollAsk): Promise<{ changed: boolean; tags: PollTags; share?: number }>;
+  /**
+   * Whether `changed` takes conditional requests: polling follows its schedule then (lib/listen.ts);
+   * a tracker without them is read every 30 s.
+   */
+  readonly conditional: boolean;
+  /** How long a failed call's `error` says to wait, in ms, as a rate limit does; undefined for any other error. */
+  retryAfter(error: unknown): number | undefined;
   /** Shows a person that the run saw their entry, with 👀, where the tracker has reactions; once is enough. */
   seen(ticket: TicketRef, entry: SeenEntry): Promise<void>;
   /** Posts a comment, as a working comment or a reply; returns its ID. */

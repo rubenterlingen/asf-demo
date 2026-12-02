@@ -70,6 +70,8 @@ export type RetroSources = {
   createdAt: string;
   author: string;
   association: string;
+  /** Whether the App opened the PR, as it does from a ticket's run: a retro sees its words. */
+  byApp: boolean;
   headRef: string;
   labels: string[];
   comments: Entry[];
@@ -122,7 +124,13 @@ async function sift(
     return kept;
   };
   /** The title and body, or nothing of them when they're another's. */
-  const text = async (item: { author: string; association: string; title: string; body: string }) =>
+  const text = async (item: {
+    author: string;
+    association: string;
+    byApp?: boolean;
+    title: string;
+    body: string;
+  }) =>
     (await seen(item))
       ? { title: item.title, body: item.body, textLeftOut: false }
       : { title: "", body: "", textLeftOut: true };

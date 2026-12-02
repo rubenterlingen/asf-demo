@@ -72,6 +72,7 @@ import { repoPath, subjectName, type SubjectRef } from "./subject.ts";
 import {
   afterCloseOf,
   BESIDE,
+  isFactoryPr,
   limitsOf,
   mustReply,
   preparesCheckout,
@@ -290,6 +291,15 @@ async function doTasks(
       const ended = `${describeStep(step)} ended as ${result}`;
       const at = state.checklist.steps[state.checklist.done];
       if (at) at.end = "failed";
+      // What the task was to get, and what plans beside it left for after it, wait for the next
+      // try, in the checklist its working comment keeps.
+      const left = [
+        step.note,
+        ...ears.notes.splice(0).map((n) => n.note),
+        (ears.heard as Heard | undefined)?.instruction,
+      ];
+      const notes = left.filter(Boolean).join("\n\n");
+      if (notes) state.checklist.notes = notes;
       state.end = { kind: "failed", result, why: why ? `${ended}: ${why}` : ended };
       await save();
       return state.end;
@@ -546,9 +556,9 @@ async function doTask(
   const runLogs = join(own.inputs, "logs");
   const tag = taskTag(run, step.task, startedAt, replyMark(step.task));
   const pull = view.kind === "pr" ? await ctx.gh.pull(issueRef(step.subject)) : undefined;
-  // On a PR whose own head isn't the factory's, the runner pushes nothing, on any path (Q283); a
-  // task after the PR's close works on a branch of its own.
-  const foreign = pull !== undefined && !afterCloseOf(step.task) && !pull.headRef.startsWith("agent/");
+  // On a PR that isn't the factory's own, the runner pushes nothing, on any path (Q283); a task
+  // after the PR's close works on a branch of its own.
+  const foreign = pull !== undefined && !afterCloseOf(step.task) && !isFactoryPr(pull, ctx.appLogin);
   const toolScope = {
     task: step.task,
     run: runScope(ctx, state, index === 0 && state.done.length === 0),
@@ -559,6 +569,7 @@ async function doTask(
     replyTag: tag,
     ...(state.workingComment === undefined ? {} : { workingComment: { id: state.workingComment } }),
     branch: state.branch,
+    app: ctx.appLogin,
     ...(pull ? { head: pull.headOid } : {}),
     runLog: files.logFile,
     journal: own.journal,
@@ -673,8 +684,17 @@ async function doTask(
     token,
     secrets,
   };
+  // On a PR that isn't the factory's, plan only answers (Q283): nothing of its goes there, and
+  // its commits and files leave the checkout before the run's next task reads it.
+  const discard = async () => {
+    const agentGit = (...args: string[]) =>
+      runAsAgent(asTheAgent(ctx), "git", ["-C", files.checkout, ...args], files.checkout);
+    await agentGit("reset", "-q", "--hard", head);
+    await agentGit("clean", "-q", "-fd");
+  };
   // The job's own cancel wins: the run doesn't go on to another task under a cancelled job.
   if (result === "cancelled" && interrupt.signal.aborted && ears.heard && !ctx.signal.aborted) {
+    if (foreign) await discard();
     const aside = foreign
       ? undefined
       : await setAsideStoppedWork({ ...workspace, subject: step.subject, branch: state.branch });
@@ -688,15 +708,7 @@ async function doTask(
     return { result: "success", outcome: { pushed: false } };
   }
   if (result !== "success") return { result };
-  // On a PR whose branch isn't the factory's, plan only answers (Q283): nothing of its goes there.
-  if (foreign) {
-    await runAsAgent(
-      asTheAgent(ctx),
-      "git",
-      ["-C", files.checkout, "reset", "-q", "--hard", head],
-      files.checkout,
-    );
-  }
+  if (foreign) await discard();
   const refused = existsSync(own.failed);
   const journal = readJournal(own.journal);
   if (refused) return { result: "failed", why: readFileSync(own.failed, "utf8").trim() };
@@ -940,6 +952,7 @@ async function planBeside(
       serverUrl: ctx.serverUrl,
       replyTag: taskTag(run, "plan", startedAt, null),
       branch: state.branch,
+      app: ctx.appLogin,
       runLog: files.logFile,
       journal,
       failFile: join(own, "factory-tools-failed"),

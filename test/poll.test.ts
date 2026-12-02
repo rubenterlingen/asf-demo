@@ -26,8 +26,14 @@ function fakeTracker() {
     },
     read: () => Promise.resolve(view),
     seen: () => Promise.resolve(),
+    conditional: true,
+    retryAfter: (error: unknown) => (error instanceof GitHubError ? error.retryAfterMs : undefined),
   } as unknown as TicketTracker;
-  const trackers = { of: () => tracker } as unknown as Trackers;
+  // Jira takes no conditional reads.
+  const jiraTracker = { ...tracker, conditional: false };
+  const trackers = {
+    of: (ref: { key: string }) => (ref.key === jira.ref.key ? jiraTracker : tracker),
+  } as unknown as Trackers;
   return {
     polls,
     trackers,

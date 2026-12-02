@@ -42,13 +42,14 @@ export const subjectName = (key: string): string => (GITHUB_KEY.test(key) ? `#${
 /** The subject as run-names and logs name it: `owner/name#42`, `owner/name#POR-1`. */
 export const describeSubject = (subject: SubjectRef): string => `${repoPath(subject.repo)}#${subject.key}`;
 
-/**
- * The queue a subject's runs wait in, one at work at a time (Q304): `agent/<key>` for a ticket, and
- * a PR's head branch when it starts with `agent/`, so a ticket and its PR share one; `pr-<number>`
- * for a PR on any other branch. A retro's PR, from `agent/retro-<number>`, has a queue of its own,
- * as no ticket's key is `retro-<number>`. The callers' workflows build the same key from the
- * trigger (.github/workflows/factory-events.yml), which a run in the wrong one corrects
- * (lib/router.ts).
- */
-export const queueOf = (subject: SubjectRef, kind: Kind, headRef: string | undefined): string =>
-  kind === "ticket" ? `agent/${subject.key}` : headRef?.startsWith("agent/") ? headRef : `pr-${subject.key}`;
+/** The queue a ticket's runs wait in, and its factory PRs' (lib/tasks.ts queueOf): `agent/<key>`. */
+export const ticketQueue = (key: string): string => `agent/${key}`;
+
+/** The ticket's key an `agent/<key>` branch is for; none for any other branch, a `-wip` one too. */
+export const ticketOfBranch = (branch: string | undefined): string | undefined => {
+  const key = /^agent\/(.+)$/.exec(branch ?? "")?.[1];
+  return key !== undefined && isKey(key) ? key : undefined;
+};
+
+/** A branch where a stopped task's work goes (lib/workspace.ts wipBranch): never a PR's own. */
+export const isWipBranch = (branch: string | undefined): boolean => /^agent\/.+-wip$/.test(branch ?? "");

@@ -284,6 +284,8 @@ export function connectJira(config: JiraConfig, credentials: JiraCredentials): J
     mayDirect,
     // Jira takes no conditional reads, and its REST API has no reactions: each poll reads it all.
     changed: (_ticket, { tags }) => Promise.resolve({ changed: true, tags }),
+    conditional: false,
+    retryAfter: () => undefined,
     seen: () => Promise.resolve(),
 
     async read(ticket) {

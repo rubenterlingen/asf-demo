@@ -9,7 +9,7 @@ import { agentUserFrom } from "./agent-user.ts";
 import { connect, connectAsApp, type FactoryRepo, type Permissions } from "./github.ts";
 import type { Host, Run } from "./base.ts";
 import { parseTrigger, resume, triggerFromWebhook, type Trigger, type Webhook } from "./trigger.ts";
-import { describeSubject, parseKey, parseRepo, repoPath, type SubjectRef } from "./subject.ts";
+import { parseKey, parseRepo, repoPath, type SubjectRef } from "./subject.ts";
 
 export function required(name: string): string {
   const value = process.env[name];
@@ -83,34 +83,12 @@ export function connectRuns(): FactoryRepo {
 export const ownRepo = (): string => set("FACTORY_OWN_REPO") ?? required("GITHUB_REPOSITORY");
 
 /**
- * Whether a run of the factory is at work on a subject, as Actions shows it (Q225): a run of
- * `runs.repo` other than this one, in progress or waiting its turn, whose name carries the subject,
- * as the workflows' run-name has it, `factory · owner/name#42 · try 1`; or one of whose jobs not yet
- * done does, as factory.yml names its run job for its trigger's subject, `factory · owner/name#42 ·
- * run` (`factory / …` when a caller's workflow runs it). The separator after the subject keeps #4
- * from matching #42.
- */
-export const actionsActiveRun =
-  (runs: FactoryRepo, self = process.env.GITHUB_RUN_ID) =>
-  async (subject: SubjectRef): Promise<boolean> => {
-    const name = `factory · ${describeSubject(subject)} · `;
-    for (const run of await runs.gh.activeRuns(runs.repo)) {
-      if (String(run.id) === self) continue;
-      if (run.name.startsWith(name)) return true;
-      const jobs = await runs.gh.runJobs(runs.repo, run.id);
-      if (jobs.some((job) => job.status !== "completed" && job.name.includes(name))) return true;
-    }
-    return false;
-  };
-
-/**
  * Starting a run on Actions: a dispatch of the workflow this run runs from, in the repo it runs
  * in, with the App's token, and the subject's queue, which the workflow's concurrency group takes.
  * GITHUB_WORKFLOW_REF names the workflow: a team repo's caller, or factory.yml itself.
  */
 export function actionsHost(): Host {
   return {
-    activeRun: (subject) => actionsActiveRun(connectRuns())(subject),
     startRun: async (subject, tryNumber, queue) => {
       const runsIn = required("GITHUB_REPOSITORY");
       const [path = "", ref = ""] = required("GITHUB_WORKFLOW_REF").split("@");

@@ -9,7 +9,7 @@ import { TOOLS_TOKEN } from "../../lib/tools/config.ts";
 import type { ToolServer } from "../../lib/tools/mcp.ts";
 import type { ToolScope } from "../../lib/tools/scope.ts";
 import { startToolServer, taskTools, type ToolHost } from "../../lib/tools/server.ts";
-import { APP_KEYS, CLIENT_ID } from "./fake-github.ts";
+import { APP_KEYS, BOT_LOGIN, CLIENT_ID } from "./fake-github.ts";
 import { REPO, type World } from "./world.ts";
 
 /** The run's reply tag in the scope the tests start the server with. */
@@ -68,6 +68,7 @@ export class Tools {
       serverUrl: "https://github.com",
       replyTag: REPLY_TAG,
       branch: `agent/${key}`,
+      app: BOT_LOGIN,
       runLog: join(world.dir, "run.log"),
       journal: join(world.dir, "tools-journal.jsonl"),
       failFile: join(world.dir, "tools-failed"),

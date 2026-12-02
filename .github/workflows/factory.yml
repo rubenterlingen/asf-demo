@@ -28,9 +28,9 @@ on:
         default: ""
       queue:
         description: >-
-          The subject's queue, which the caller builds from the trigger (lib/subject.ts queueOf):
+          The subject's queue, which the caller guesses from the trigger (lib/tasks.ts queueOf):
           agent/<number> for an issue; for a PR, its head branch when that starts with agent/, else
-          pr-<number>.
+          pr-<number>. A run in the wrong queue starts one in the right queue instead.
         type: string
         required: true
       factory-repo:
@@ -58,7 +58,7 @@ on:
         required: false
         default: ""
       queue:
-        description: The subject's queue (lib/subject.ts queueOf), as agent/POR-1.
+        description: The subject's queue (lib/tasks.ts queueOf), as agent/POR-1.
         required: true
 
 permissions:
@@ -66,13 +66,11 @@ permissions:
   contents: read
 
 jobs:
-  # The run: one at a time per queue, which a ticket and its PRs share. A run that waits keeps
-  # waiting: a newer one waiting takes its place, and as each routes from the subject's state, the
-  # one replaced loses nothing.
+  # The run: one at a time per queue, which a ticket and its factory PRs share. GitHub keeps one
+  # run waiting per queue, the newest, and cancels the one it takes the place of: as each run
+  # routes for every subject in its queue, from their state (lib/router.ts), the one replaced
+  # loses nothing.
   run:
-    # The trigger's subject: whether a subject has a run at work is read from this name too
-    # (lib/env.ts actionsActiveRun).
-    name: factory · ${{ inputs.repo || github.repository }}#${{ inputs.number || github.event.issue.number || github.event.pull_request.number }} · run
     runs-on: ubuntu-latest
     concurrency:
       group: factory-${{ inputs.repo || github.repository }}-${{ inputs.queue }}

@@ -34,7 +34,7 @@ const SAYS = {
 
 /**
  * How soon a working comment follows the event that started its run, in s by GitHub's clock: the
- * routing job, the run's job and its begin come first.
+ * run job's routing step, its set-up and its begin come first.
  */
 const WORKING_WITHIN_S = 90;
 /**

@@ -189,19 +189,20 @@ factory keeps no state of its own between runs: the task labels, the working com
 `agent/<key>` and its PR, and the tags on its replies say where a subject stands.
 
 One run at a time works on a subject, and on a ticket and its PRs together: the run's job has a
-concurrency group per queue (`lib/subject.ts` `queueOf`), with `cancel-in-progress: false`. A
-ticket's queue is `agent/<key>`, which its PR from `agent/<key>` shares; a PR on another branch has
-`pr-<number>`, and a retro's PR, from `agent/retro-<number>`, its own. The caller builds the queue
-from the trigger; a comment on a PR doesn't say the PR's head, so it waits in `pr-<number>`, and a
-run there for a PR from `agent/` starts a run in the right queue instead. A run waits for the one
-at work, and a newer waiting run takes an older one's place, which loses nothing, as each routes
-from the subject's state. Input that comes while a run works is heard by that run's polling; the
-run waiting behind it then finds nothing open and stops. The end still starts a run for input
-left unanswered. Whether a run is at work is read from the host, never from a label:
-`activeRun(subject)` behind the host adapter (`lib/base.ts` `Host`) lists the Actions runs in
-progress or waiting their turn, whose names carry their subject (`factory · owner/name#42 · try
-1`), and their jobs, as the run job carries its trigger's subject (`factory · owner/name#42 ·
-run`), so a run listening after its tasks counts too.
+concurrency group per queue (`lib/tasks.ts` `queueOf`), with `cancel-in-progress: false`. A
+ticket's queue is `agent/<key>`, which its factory PRs share: those the App opened from
+`agent/<key>`. A retro's PR, from `agent/retro-<number>`, has its own, and any other PR
+`pr-<number>`, a person's from an `agent/` branch too; a PR from an `agent/<key>-wip` branch, where
+a stopped task's work goes, gets no run. The caller builds the queue from the trigger; it can't
+tell who opened a PR, and a comment on a PR doesn't say the PR's head, so it waits in
+`pr-<number>`, and a run in the wrong queue starts a run in the right one instead. A run waits for
+the one at work, and GitHub keeps one run waiting per queue, the newest, which takes an older
+one's place. That loses nothing: the routing step reads every subject in the queue and picks the
+first work there, in this order: an unfinished checklist, a task label or other work on the
+ticket, then on its PRs (`lib/router.ts`). The run is on the subject whose work it does, and the
+queue's other work gets a run of its own when this one ends. Input that comes while a run works is
+heard by that run's polling; the run waiting behind it then finds nothing open and stops. The end
+still starts a run for input left unanswered, one per queue.
 
 ## Team repos
 
@@ -237,8 +238,8 @@ jobs:
     secrets: inherit
 ```
 
-The `run-name` carries the subject: a called workflow's own isn't used, and the factory reads
-whether a subject has a run at work from the names of the runs not yet done, and of their jobs. The `if:` keeps the
+The `run-name` carries the subject, for people reading the Actions tab: a called workflow's own
+isn't used. The `if:` keeps the
 App's own events out, but for the runs the factory starts itself through
 `workflow_dispatch`, which pass the subject's queue. `queue` is the subject's queue, built from the
 trigger with `format()` and `startsWith()`, as expressions can't cut strings: `agent/<number>` for
@@ -258,6 +259,7 @@ files that follows no other, as a retro's ticket about the repo, goes in the def
 PRs stay on GitHub: a PR names its GitHub ticket with `Closes #42` in its body, and its Jira ticket
 with the key at its title's start, `POR-1 Add a page`, as Jira's GitHub integration links them.
 Implement's end puts the key there; review and retro read every ticket a PR names.
+Until #124, a Jira ticket's runs, in asf-demo, and its PR's, in the team repo, don't share a queue.
 
 On Jira the factory sets the same labels, and never a ticket's status. The runner shows the agent Jira's
 rich text as Markdown, a mention as `@Display Name`, and the tool server posts the agent's Markdown
