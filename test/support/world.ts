@@ -77,6 +77,8 @@ export type JobOptions = {
   uninstalled?: boolean;
   /** Which try of the run this is, as a retry's dispatch says (default 1). */
   try?: number;
+  /** The queue the run waited in, as its dispatch or caller says (FACTORY_QUEUE): none by default. */
+  queue?: string;
   /** Every task's own time limit, in minutes: a fraction for a test. */
   agentMinutes?: number;
   /** When the job started, in ms, as its first step records it; by default when Begin starts. */
@@ -489,6 +491,7 @@ export class Job {
       FACTORY_NUMBER: this.options.webhook ? "" : String(number),
       FACTORY_TRY: this.options.try === undefined ? "" : String(this.options.try),
       FACTORY_TRIGGER: event ? JSON.stringify(this.world.payload({ number, ...event })) : "",
+      FACTORY_QUEUE: this.options.queue ?? "",
       FACTORY_APP_CLIENT_ID: CLIENT_ID,
       FACTORY_APP_PRIVATE_KEY: APP_KEYS.privateKey,
       FACTORY_MODEL: "claude-opus-5-5",

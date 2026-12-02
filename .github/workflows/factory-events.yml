@@ -33,6 +33,10 @@ on:
       queue:
         description: The subject's queue (lib/tasks.ts queueOf), as agent/3.
         required: true
+      trigger:
+        description: The trigger as JSON (lib/trigger.ts), for a run requeued from another queue; empty for a resume.
+        required: false
+        default: ""
 
 permissions:
   actions: read
@@ -46,6 +50,7 @@ jobs:
       repo: ${{ inputs.repo }}
       number: ${{ inputs.number }}
       try: ${{ inputs.try }}
+      trigger: ${{ inputs.trigger }}
       # The queue the run waits in, one run at work at a time (lib/tasks.ts queueOf): a ticket's
       # and its factory PR's are one, agent/<number>, as the PR's head is agent/<number>; any other
       # PR has pr-<number>. The event can't say whether the App opened the PR, nor a comment on a

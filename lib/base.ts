@@ -13,7 +13,7 @@ import { changesSince } from "./input.ts";
 import {
   checklistLines,
   handledBefore,
-  PAUSE_TAG,
+  pauseTag,
   replyTag,
   workingBody,
   workingComments,
@@ -210,6 +210,15 @@ export async function beginRun(
   } catch (error) {
     console.error("The working comment failed:", error);
   }
+  // The notes a run left as it stopped are this step's now: they come off its note, which stays.
+  if (routed.paused) {
+    const { commentId, text } = routed.paused;
+    await tracker
+      .updateComment(run.subject, commentId, `${text}\n\n${pauseTag()}`)
+      .catch((error: unknown) => {
+        console.error("Taking the notes off the stopped run's note failed:", error);
+      });
+  }
   await tracker.addLabel(run.subject, WORKING);
   // A ticket a person started with a task label stays the factory's once that label comes off.
   if (view.kind === "ticket" && !view.labels.includes("agent")) await tracker.addLabel(run.subject, "agent");
@@ -246,6 +255,8 @@ export async function beginTask(ctx: BaseContext, run: Run, state: RunState, ste
 export type Delivery = {
   gh: GitHub;
   trackers: Trackers;
+  /** The App's login: a PR from the run's branch is the factory's only when the App opened it. */
+  appLogin: string;
   workspace: Omit<Push, "subject" | "branch">;
 };
 
@@ -276,7 +287,10 @@ export async function deliver(
   const pushed = await pushBranch({ ...delivery.workspace, subject: step.subject, branch: state.branch });
   const pr = prOf(step.task);
   if (!pushed || !pr) return { pushed };
-  const open = (await gh.pullsFrom(repo, state.branch)).find((p) => p.open);
+  // A person's PR from the branch is theirs: the factory never writes over it (lib/tasks.ts isFactoryPr).
+  const open = (await gh.pullsFrom(repo, state.branch)).find(
+    (p) => p.open && isFactoryPr(p, delivery.appLogin),
+  );
   let reply: string;
   let number: number;
   const serverUrl = delivery.workspace.serverUrl;
@@ -313,9 +327,10 @@ export async function endTask(ctx: BaseContext, run: Run, state: RunState, step:
 export type Host = {
   /**
    * Starts a run of the factory on `subject`, as try `tryNumber`, in the subject's `queue`
-   * (lib/tasks.ts queueOf): a resume, as the router reads it.
+   * (lib/tasks.ts queueOf): a resume, as the router reads it, unless `trigger` gives the trigger
+   * it starts on, as JSON (lib/trigger.ts triggerJson), as for a run requeued from another queue.
    */
-  startRun: (subject: SubjectRef, tryNumber: number, queue: string) => Promise<void>;
+  startRun: (subject: SubjectRef, tryNumber: number, queue: string, trigger?: string) => Promise<void>;
 };
 
 /**
@@ -345,7 +360,8 @@ export async function settleRun(
   const tracker = ctx.trackers.of(run.subject);
   if (state.end?.kind === "limit") {
     const note = `I've stopped here: ${state.end.why}. Reply to carry on.`;
-    const body = `${note}\n\n${checklistOf(run, state)}\n\n${PAUSE_TAG}`;
+    // What the run left for its next step stays with the note, for the plan that carries on.
+    const body = `${note}\n\n${checklistOf(run, state)}\n\n${pauseTag(state.checklist.notes)}`;
     const kept =
       state.workingComment !== undefined &&
       (await attempt(() => tracker.updateComment(run.subject, state.workingComment ?? 0, body)));
@@ -420,10 +436,14 @@ export async function wakeRun(ctx: BaseContext, run: Run, state: RunState): Prom
  *
  * - Done: settled (settleRun), and the other subjects a task handed off to get their runs.
  * - A limit: settled.
+ * - Stopped by a person: the working comment and the labels go.
  * - A failure that isn't the last try: the working comment and the labels stay for the next try,
  *   which this end starts, and which carries on from the checklist's first step not done.
  * - The last try's failure, a cancellation, or a retry that can't be started: the working comment
  *   becomes the fallback reply, which leaves the input unanswered; after a failure, `needs-human`.
+ *
+ * However it ends, `state.starts` get their runs, one per queue (startRuns): the hand-offs, and the
+ * queue's work the routing step found beside the run's first step, which no run would do else.
  */
 export async function endRun(ctx: BaseContext, started: Run, host: Host): Promise<unknown[]> {
   const errors: unknown[] = [];
@@ -454,15 +474,18 @@ export async function endRun(ctx: BaseContext, started: Run, host: Host): Promis
       await attempt(() => ctx.trackers.of(step.subject).removeLabel(step.subject, labelOf(step.task)));
   };
 
-  // A person stopped the run, and its reply said what it did: nothing else starts.
+  // A person stopped the run, and its reply said what it did: nothing more starts on its subject,
+  // but the queue's other work, and the hand-offs, still get their runs.
   if (end.kind === "stopped") {
     if (state.workingComment !== undefined) await attempt(() => comments.delete(state.workingComment ?? 0));
     await labelsOff();
+    errors.push(...(await startRuns(ctx, state, host)));
     return errors;
   }
 
   if (end.kind === "limit") {
     errors.push(...(await settleRun(ctx, run, state)));
+    errors.push(...(await startRuns(ctx, state, host)));
     return errors;
   }
 
@@ -488,11 +511,15 @@ export async function endRun(ctx: BaseContext, started: Run, host: Host): Promis
       // The retry's own try is on the comment, for a run that takes it over first.
       state.tries = run.try + 1;
       await showWorking(ctx, run, state, "Something went wrong: I'm trying again…");
-      await host.startRun(run.subject, run.try + 1, await queueFor(ctx, run.subject));
+      const queue = await queueFor(ctx, run.subject);
+      await host.startRun(run.subject, run.try + 1, queue);
+      // The retry routes for its whole queue: the queue's other work is its too.
+      state.started.push(queue);
       return true;
     });
     if (retried) {
       console.log(`Started try ${String(run.try + 1)} on ${describeSubject(run.subject)}.`);
+      errors.push(...(await startRuns(ctx, state, host)));
       return errors;
     }
   }
@@ -505,6 +532,8 @@ export async function endRun(ctx: BaseContext, started: Run, host: Host): Promis
   );
   if (end.result !== "cancelled") await attempt(() => tracker.addLabel(run.subject, NEEDS_HUMAN));
   await labelsOff();
+  // The run's own subject waits for a human; the queue's other work, and the hand-offs, don't.
+  errors.push(...(await startRuns(ctx, state, host)));
   return errors;
 }
 

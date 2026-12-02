@@ -269,6 +269,9 @@ async function doTasks(
     if (!step) break;
     // The job's time is the end's too: past it, no task starts.
     if (Date.now() >= jobEndsAt(state)) {
+      // What the step was to get, and what plans beside the last task left, wait in the pause.
+      const left = [step.note, ...ears.notes.splice(0).map((n) => n.note)].filter(Boolean).join("\n\n");
+      if (left) state.checklist.notes = left;
       delete state.current;
       state.end = { kind: "limit", why: `the job reached its ${String(JOB_MINUTES)} minutes` };
       await save();
@@ -365,6 +368,8 @@ async function doTasks(
     } else {
       delete state.current;
       state.end = "limit" in next ? { kind: "limit", why: next.limit } : { kind: "done" };
+      // At a limit, what plans beside the task left waits in the pause, for the plan that carries on.
+      if ("limit" in next && note) state.checklist.notes = note;
     }
     await save();
   }
@@ -726,7 +731,7 @@ async function doTask(
     : await deliver(
         step,
         state,
-        { gh: ctx.gh, trackers: ctx.trackers, workspace },
+        { gh: ctx.gh, trackers: ctx.trackers, appLogin: ctx.appLogin, workspace },
         tag,
         stagedPr(own.journal),
       );

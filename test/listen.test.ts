@@ -499,6 +499,53 @@ test("a carry_on note outlives a failed task: the next try's task gets it, from 
   assert.deepEqual(world.gh.replies(7), ["After this build.", "Red it is."]);
 });
 
+test("a carry_on note outlives a limit: the pause keeps it, and the plan that carries on gets it", async () => {
+  const planPrompt = join(world.dir, "plan-prompt");
+  const paused = join(world.dir, "paused");
+  const release = join(world.dir, "release");
+  world.gh.addSubject(7, "ticket").labels.push("agent");
+  const job = world.job({
+    number: 7,
+    task: "implement",
+    pollMs: 200,
+    // Past the run's 60 minutes once implement ends: the run stops at that boundary.
+    jobStartedAt: Date.now() - 61 * 60_000,
+    claude: {
+      tasks: {
+        implement: { pauseUntil: { started: paused, release }, reply: "It's built." },
+        "plan-beside": { reply: "After this build.", direct: { carry_on: "Make it red." } },
+      },
+    },
+  });
+  await job.begin();
+  const running = job.run();
+  await until(() => existsSync(paused), "implement to start");
+  world.gh.comment(7, "ruben", "Also make it red.");
+  const working: string[] = [];
+  const decided = await until(seenWorking(7, "after this implement", working), "the plan's line").catch(
+    (error: unknown) => error,
+  );
+  writeFileSync(release, "");
+  const run = await running;
+  await job.end();
+  const pause = world.gh.subject(7).comments.find((c) => c.body.includes("I've stopped here"))?.body;
+  const goOn = world.gh.comment(7, "ruben", "Go on.");
+  const next = world.job({
+    number: 7,
+    task: null,
+    event: { comment_id: goOn.id },
+    claude: { tasks: { plan: { promptLog: planPrompt, reply: "Red it is." } } },
+  });
+  const { begin } = await next.all();
+  const after = await world.route({ number: 7, event: "resume", action: null });
+
+  assert.equal(decided, undefined, run.output);
+  assert.match(pause ?? "", /factory-paused notes=Make%20it%20red/);
+  assert.equal(after.routed?.step, undefined, "the plan answered the notes: they start nothing more");
+  assert.match(begin.output, /Starting plan on .*#7/);
+  assert.match(readFileSync(planPrompt, "utf8"), /Make it red\./);
+});
+
 test("input queued as implement ends reaches plan, before the review that follows, which then runs", async () => {
   const heard = join(world.dir, "heard");
   const besideStarted = join(world.dir, "beside-started");

@@ -30,7 +30,8 @@ on:
         description: >-
           The subject's queue, which the caller guesses from the trigger (lib/tasks.ts queueOf):
           agent/<number> for an issue; for a PR, its head branch when that starts with agent/, else
-          pr-<number>. A run in the wrong queue starts one in the right queue instead.
+          pr-<number>. A run in the wrong queue starts one in the right queue, on the same
+          trigger, and does the work of the queue it waited in.
         type: string
         required: true
       factory-repo:
@@ -68,8 +69,8 @@ permissions:
 jobs:
   # The run: one at a time per queue, which a ticket and its factory PRs share. GitHub keeps one
   # run waiting per queue, the newest, and cancels the one it takes the place of: as each run
-  # routes for every subject in its queue, from their state (lib/router.ts), the one replaced
-  # loses nothing.
+  # routes for every subject in the queue it waited in, from their state, whatever its own trigger
+  # (lib/router.ts), the one replaced loses nothing.
   run:
     runs-on: ubuntu-latest
     concurrency:
@@ -139,6 +140,7 @@ jobs:
           number: ${{ steps.route.outputs.number }}
           try: ${{ inputs.try || '1' }}
           trigger: ${{ inputs.trigger }}
+          queue: ${{ inputs.queue }}
           factory-repo: ${{ inputs.factory-repo || github.repository }}
           app-client-id: ${{ vars.FACTORY_APP_CLIENT_ID || vars.ASF_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY || secrets.ASF_APP_PRIVATE_KEY }}

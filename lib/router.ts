@@ -3,13 +3,21 @@
 // every subject in the trigger's queue (lib/tasks.ts queueOf) as it stands, and picks the run's
 // first task from their state, or says why the run does nothing. One run per queue is at work at a
 // time, and the next waits for it, so the router needs no lock. GitHub keeps one run waiting per
-// queue, the newest; as that run routes for the whole queue, from its subjects' state, a waiting
-// run it takes the place of loses nothing, whichever subject that run was for.
+// queue, the newest; that run routes for the whole queue it waited in, from its subjects' state,
+// whether its trigger is accepted, rejected or requeued, so the waiting run it took the place of
+// loses nothing, whichever subject that run was for.
 import { isInputTrigger, type Trigger } from "./trigger.ts";
 import type { GitHub } from "./github.ts";
 import { changesSince } from "./input.ts";
 import { NEEDS_HUMAN, RETRO_TICKET } from "./labels.ts";
-import { handledBefore, hasDone, workingComments, type WorkingComment } from "./reply.ts";
+import {
+  handledBefore,
+  hasDone,
+  pausedNote,
+  workingComments,
+  type PausedNote,
+  type WorkingComment,
+} from "./reply.ts";
 import type { Step } from "./runs.ts";
 import { describeSubject, isWipBranch, repoPath, ticketOfBranch, type SubjectRef } from "./subject.ts";
 import {
@@ -33,7 +41,8 @@ export type RouterContext = {
   appLogin: string;
   /**
    * The queue the run waited in, as its caller built it from the trigger; none where the run
-   * doesn't check it. A run in another queue than its subject's starts nothing but a run there.
+   * doesn't check it. The run does that queue's work, whatever its trigger; one in another queue
+   * than its subject's also starts a run there.
    */
   queue?: string;
 };
@@ -49,6 +58,8 @@ export type Routed = {
   step?: Step;
   subject?: SubjectRef;
   resumes?: WorkingComment;
+  /** The note of a run that stopped at a limit, whose notes the step takes: the run takes them off it. */
+  paused?: PausedNote;
   requeue?: string;
   /** The other subjects in the queue whose state asks for work too: the queue's next run does it. */
   pending?: SubjectRef[];
@@ -71,42 +82,31 @@ export async function route(trigger: Trigger, router: RouterContext): Promise<Ro
   const tracker = router.trackers.of(subject);
   const view = await tracker.read(subject);
   const own = trigger.event === "resume";
-  if (!own) {
-    const rejected = await rejection(trigger, view, tracker, router.appLogin);
-    if (rejected) return ended(rejected);
-    const fromApp = trigger.actor === router.appLogin;
-    // Human input, or a human's push, lifts needs-human: from here on, the subject no longer waits.
-    if ((isInputTrigger(trigger) || (isPush(trigger) && !fromApp)) && view.labels.includes(NEEDS_HUMAN)) {
-      await tracker.removeLabel(subject, NEEDS_HUMAN);
-    }
+  const rejected = own ? undefined : await rejection(trigger, view, tracker, router.appLogin);
+  const fromApp = trigger.actor === router.appLogin;
+  // Human input, or a human's push, lifts needs-human: from here on, the subject no longer waits.
+  if (
+    !own &&
+    !rejected &&
+    (isInputTrigger(trigger) || (isPush(trigger) && !fromApp)) &&
+    view.labels.includes(NEEDS_HUMAN)
+  ) {
+    await tracker.removeLabel(subject, NEEDS_HUMAN);
   }
   const queue = queueOf(subject, view, router.appLogin);
+  if (rejected) return await waitedIn(router, subject, view, ended(rejected));
   if (router.queue && router.queue !== queue) {
-    return {
+    const requeued = await waitedIn(router, subject, view, {
       line: `Requeued: ${describeSubject(subject)} waits in ${queue}, not ${router.queue}.`,
-      requeue: queue,
-    };
+    });
+    return { ...requeued, requeue: queue };
   }
-  // The first subject whose state asks for work is the run's; the others that do wait for the
-  // queue's next run, which this run starts as it ends.
-  let routed: Routed | undefined;
-  let picked: Routed | undefined;
-  const pending: SubjectRef[] = [];
-  for (const member of await queueMembers(queue, subject, view, router)) {
-    const theTrigger = member.subject.key === subject.key;
-    // Another subject in the queue that waits for a human, or isn't the factory's, asks nothing.
-    if (
-      !theTrigger &&
-      (member.view.labels.includes(NEEDS_HUMAN) || !isFactorySubject(member.view, router.appLogin))
-    )
-      continue;
-    const found = await fromState(member.subject, member.view, router, own && theTrigger);
-    if (found.step && picked) pending.push(member.subject);
-    else if (found.step) picked = { ...found, subject: member.subject };
-    else if (theTrigger) routed = found;
-  }
+  const members = await queueMembers(queue, subject, view, router);
+  // The trigger's subject, when the reads missed it, as a PR the App's not opened yet.
+  if (!members.some((m) => m.subject.key === subject.key)) members.push({ subject, view });
+  const { picked, pending, triggers } = await pickWork(members, router, subject.key, own);
   if (picked) return pending.length ? { ...picked, pending } : picked;
-  routed ??= ended(`Ignored: nothing to do on ${describeSubject(subject)}.`);
+  const routed = triggers ?? ended(`Ignored: nothing to do on ${describeSubject(subject)}.`);
   // A trigger for input that an earlier run answered, as at a task boundary, says so.
   if (!routed.step && !own && isInputTrigger(trigger) && view.open && !unhandled(view).length) {
     return ended(`Ignored: the input on ${describeSubject(subject)} is answered already.`);
@@ -115,9 +115,64 @@ export async function route(trigger: Trigger, router: RouterContext): Promise<Ro
 }
 
 /**
- * The subjects in `queue`, in the order their work comes: for a ticket's queue, `agent/<key>`, the
- * ticket, then its open factory PRs, as the ticket's run reads their input at each task boundary;
- * for any other queue, the trigger's subject alone. The trigger's subject is read once, as `view`.
+ * The work of the queue the run waited in, for a trigger that asks for none there: one rejected,
+ * or one whose subject waits in another queue. Its run took the place of the run waiting in that
+ * queue, so it does the queue's work, from its subjects' state, as that run would have; only the
+ * trigger's own input goes unanswered. `line` says what became of the trigger.
+ */
+async function waitedIn(
+  router: RouterContext,
+  subject: SubjectRef,
+  view: SubjectView,
+  routed: Routed,
+): Promise<Routed> {
+  if (!router.queue) return routed;
+  const queue = router.queue;
+  const members = (await queueMembers(queue, subject, view, router)).filter(
+    (m) => queueOf(m.subject, m.view, router.appLogin) === queue,
+  );
+  const { picked, pending } = await pickWork(members, router);
+  if (!picked) return routed;
+  return { ...picked, line: `${routed.line} ${picked.line}`, ...(pending.length ? { pending } : {}) };
+}
+
+/**
+ * The work the queue's `members` ask for: the first whose state asks for a step is the run's
+ * (`picked`); the others that do wait for the queue's next run, which this run starts as it ends.
+ * `triggers` is what the trigger's subject, `triggerKey`, asks for when it asks for no step; with
+ * `own`, the trigger is the factory's own resume on it.
+ */
+async function pickWork(
+  members: { subject: SubjectRef; view: SubjectView }[],
+  router: RouterContext,
+  triggerKey?: string,
+  own = false,
+): Promise<{ picked?: Routed; pending: SubjectRef[]; triggers?: Routed }> {
+  let picked: Routed | undefined;
+  let triggers: Routed | undefined;
+  const pending: SubjectRef[] = [];
+  for (const member of members) {
+    const theTrigger = member.subject.key === triggerKey;
+    // A subject in the queue that waits for a human, or isn't the factory's, asks nothing, unless
+    // the trigger is about it, as its checks above let through.
+    if (
+      !theTrigger &&
+      (member.view.labels.includes(NEEDS_HUMAN) || !isFactorySubject(member.view, router.appLogin))
+    )
+      continue;
+    const found = await fromState(member.subject, member.view, router, own && theTrigger);
+    if (found.step && picked) pending.push(member.subject);
+    else if (found.step) picked = { ...found, subject: member.subject };
+    else if (theTrigger) triggers = found;
+  }
+  return { ...(picked ? { picked } : {}), pending, ...(triggers ? { triggers } : {}) };
+}
+
+/**
+ * The subjects in `queue`, in the order their work comes: for a ticket's queue, the ticket, then
+ * the open factory PRs from `agent/<key>`, as the ticket's run reads their input at each task
+ * boundary; for another factory branch's queue, its open factory PRs; for `pr-<number>`, that PR.
+ * `subject` is read once, as `view`, and names the repo.
  */
 async function queueMembers(
   queue: string,
@@ -125,24 +180,30 @@ async function queueMembers(
   view: SubjectView,
   router: RouterContext,
 ): Promise<{ subject: SubjectRef; view: SubjectView }[]> {
-  const key = ticketOfBranch(queue);
-  if (key === undefined) return [{ subject, view }];
   const read = async (ref: SubjectRef) =>
     ref.key === subject.key ? view : await router.trackers.of(ref).read(ref);
-  const ticket = { repo: subject.repo, key };
-  // A branch's key may name no ticket, as when the ticket is gone: its PRs are the queue then.
-  const ticketView = await read(ticket).catch((error: unknown) => {
-    console.error(`Reading ${describeSubject(ticket)} failed:`, error);
-    return undefined;
-  });
-  const members = ticketView?.kind === "ticket" ? [{ subject: ticket, view: ticketView }] : [];
-  for (const pull of await router.gh.pullsFrom(subject.repo, queue)) {
-    if (!pull.open || !isFactoryPr(pull, router.appLogin)) continue;
-    const pr = { repo: subject.repo, key: String(pull.number) };
-    members.push({ subject: pr, view: await read(pr) });
+  const { repo } = subject;
+  const pr = /^pr-(\d+)$/.exec(queue)?.[1];
+  if (pr !== undefined) {
+    const ref = { repo, key: pr };
+    return [{ subject: ref, view: await read(ref) }];
   }
-  // The trigger's subject, when the reads above missed it, as a PR the App's not opened yet.
-  if (!members.some((m) => m.subject.key === subject.key)) members.push({ subject, view });
+  const members: { subject: SubjectRef; view: SubjectView }[] = [];
+  const key = ticketOfBranch(queue);
+  if (key !== undefined) {
+    const ticket = { repo, key };
+    // A branch's key may name no ticket, as when the ticket is gone: its PRs are the queue then.
+    const ticketView = await read(ticket).catch((error: unknown) => {
+      console.error(`Reading ${describeSubject(ticket)} failed:`, error);
+      return undefined;
+    });
+    if (ticketView?.kind === "ticket") members.push({ subject: ticket, view: ticketView });
+  }
+  for (const pull of await router.gh.pullsFrom(repo, queue)) {
+    if (!pull.open || !isFactoryPr(pull, router.appLogin)) continue;
+    const ref = { repo, key: String(pull.number) };
+    members.push({ subject: ref, view: await read(ref) });
+  }
   return members;
 }
 
@@ -183,6 +244,12 @@ async function fromState(
   if (!view.open) {
     if (view.kind !== "pr" || !AFTER_CLOSE) return ended(`Ignored: ${where} is closed.`);
     return afterClose(AFTER_CLOSE, subject, view, router);
+  }
+  // What a run that stopped at a limit left for its next step starts plan, which gets it (Q300).
+  const paused = pausedNote(view);
+  if (paused) {
+    const step = { task: INPUT_TASK, subject, note: paused.notes };
+    return { ...start(step, ", for what the run before it left"), paused };
   }
   if (unhandled(view).length) return start({ task: INPUT_TASK, subject }, ", for its unanswered input");
   if (view.kind === "pr" && isFactorySubject(view, router.appLogin)) {

@@ -195,7 +195,10 @@ const TOOLS: Record<ToolName, Tool> = {
     run: async (_, { scope, gh, trackers, subject, read }) => {
       const view = await read();
       if (view.kind === "pr") return { ...conversationOf(view, subject), ...(await prOf(gh, subject)) };
-      const open = (await gh.pullsFrom(subject.repo, scope.branch)).find((pull) => pull.open);
+      // Only the factory's own PR from the run's branch is the ticket's: a person's is theirs.
+      const open = (await gh.pullsFrom(subject.repo, scope.branch)).find(
+        (pull) => pull.open && isFactoryPr(pull, scope.app),
+      );
       if (!open) return conversationOf(view, subject);
       const pr = { repo: subject.repo, key: String(open.number) };
       const prView = await trackers.of(pr).read(pr);

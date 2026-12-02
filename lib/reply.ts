@@ -31,8 +31,14 @@ export type Tag = { run: string; startedAt: string; mark: Mark | null; task: str
 export const replyTag = ({ run, startedAt, mark, task, tries }: Tag): string =>
   `<!-- factory-reply ${run} ${startedAt}${mark ? ` ${mark}` : ""}${task ? ` task=${task}` : ""}${tries > 1 ? ` tries=${String(tries)}` : ""} -->`;
 
-/** The hidden line that ends a run's note that it stopped to wait for a human: it isn't a reply. */
-export const PAUSE_TAG = "<!-- factory-paused -->";
+/**
+ * The hidden line that ends a run's note that it stopped to wait for a human: it isn't a reply.
+ * `notes` is what the run left for its next step, as a failed try's checklist keeps it: what plans
+ * beside its last task left for after it (carry_on). The run that starts plan for them (Q300)
+ * takes them off the note.
+ */
+export const pauseTag = (notes?: string): string =>
+  `<!-- factory-paused${notes ? ` notes=${encodeURIComponent(notes)}` : ""} -->`;
 
 /**
  * A step of a run's checklist, as its working comment's tag keeps it: a task, on a subject by its
@@ -102,13 +108,13 @@ export const workingBody = (
 
 /** Only the line at the very end of a body is its tag: one quoted or pasted above it isn't. */
 const TAIL = new RegExp(
-  String.raw`\s*<!-- factory-(?:reply (\S+) (\S+)(?: (${MARKS.join("|")}))?(?: task=(\S+))?(?: tries=(\d+))?|(paused)|working (\S+)(?: task=(\S+))?(?: steps=(\S+) done=(\d+)(?: notes=(\S+))?)?(?: try=(\d+))?) -->\s*$`,
+  String.raw`\s*<!-- factory-(?:reply (\S+) (\S+)(?: (${MARKS.join("|")}))?(?: task=(\S+))?(?: tries=(\d+))?|(paused)(?: notes=(\S+))?|working (\S+)(?: task=(\S+))?(?: steps=(\S+) done=(\d+)(?: notes=(\S+))?)?(?: try=(\d+))?) -->\s*$`,
 );
 
 /** What ends a body, and `text`, the rest of it. */
 export type Ending = { text: string } & (
   | { kind: "reply"; tag: Tag }
-  | { kind: "pause" }
+  | { kind: "pause"; notes?: string }
   | { kind: "working"; run: string; task: string | null; checklist?: Checklist; tries: number }
   | { kind: "none" }
 );
@@ -138,6 +144,7 @@ export function readTag(body: string): Ending {
     task,
     tries,
     pause,
+    pauseNotes,
     working,
     workingTask,
     steps,
@@ -146,7 +153,7 @@ export function readTag(body: string): Ending {
     workingTry,
   ] = match;
   const text = body.slice(0, body.length - all.length);
-  if (pause) return { text, kind: "pause" };
+  if (pause) return { text, kind: "pause", ...(pauseNotes ? { notes: decodeURIComponent(pauseNotes) } : {}) };
   if (working) {
     return {
       text,
@@ -226,6 +233,23 @@ export const workingComments = ({ replies }: History): WorkingComment[] =>
         ]
       : [];
   });
+
+/** A note a run left as it stopped to wait for a human, with what it left for its next step. */
+export type PausedNote = { commentId: number; text: string; notes: string };
+
+/** The newest note of a run that stopped to wait for a human, while it keeps notes (`pauseTag`). */
+export function pausedNote({ replies }: History): PausedNote | undefined {
+  return replies
+    .flatMap(({ body, commentId, createdAt }) => {
+      const ending = readTag(body);
+      return ending.kind === "pause" && ending.notes && commentId !== undefined
+        ? [{ commentId, text: ending.text, notes: ending.notes, createdAt }]
+        : [];
+    })
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+    .map(({ commentId, text, notes }) => ({ commentId, text, notes }))
+    .at(-1);
+}
 
 /**
  * The cutoff for handled input, in ms: input last changed before it is handled. It is the start of

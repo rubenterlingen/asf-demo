@@ -117,11 +117,11 @@ Whatever starts a run: a GitHub event, a Jira event the webhook receiver passes 
 _Avoid_: event (GitHub's own event is one kind of trigger)
 
 **Queue**:
-Where a subject's runs wait, one at work at a time: a ticket and its PRs share one. A waiting run that a newer one replaces loses nothing.
+Where a subject's runs wait, one at work at a time: a ticket and its PRs share one. GitHub keeps one run waiting per queue, the newest; the run that replaces another does the queue's work, whatever its own trigger, and when a run ends, at a limit, a stop or a failure too, the queue's work it left gets a new run there.
 _Avoid_: concurrency group, lock
 
 **Router**:
-The routing step at the start of each run: it picks the run's first task from the subject's state, or ends the run.
+The routing step at the start of each run: it reads every subject in the queue the run waited in and picks the run's first task, on whichever subject's state asks for one, or ends the run. A rejected trigger only leaves its own input unanswered; a trigger in the wrong queue also starts a run in the right one, on the same trigger.
 _Avoid_: dispatcher
 
 **Retry**:

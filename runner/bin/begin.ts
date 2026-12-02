@@ -27,13 +27,15 @@ const user = agentUser();
 const { gh, token, login } = await connectFromEnv(run);
 const trackers = connectTrackers(gh);
 const trigger = readTrigger(run, login);
+const queue = process.env.FACTORY_QUEUE;
 if (!trigger) {
   console.log(`Ignored: ${process.env.GITHUB_EVENT_NAME ?? "the trigger"} isn't about a ticket or PR.`);
 } else {
   const line = await beginRun(
     run,
     trigger,
-    { gh, trackers, appLogin: login, stateFile },
+    // The queue the run waited in, which the routing step routed too (runner/bin/route.ts).
+    { gh, trackers, appLogin: login, stateFile, ...(queue ? { queue } : {}) },
     async (step, view) => {
       const agentToken = await mintToken(repoPath(step.subject.repo), { contents: "read" });
       mask(agentToken);

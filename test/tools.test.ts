@@ -430,6 +430,18 @@ test("a PR reviewed at a commit reads with the tools' token, as its review's com
   assert.equal(checks.isError, false, checks.text);
 });
 
+test("a ticket's conversation comes with the factory's PR from its branch, never a person's from it", async () => {
+  world.gh.addSubject(7, "ticket");
+  world.gh.addSubject(9, "pr", "agent/7").author = "ruben";
+  tools = await Tools.start(world, { task: "implement", key: "7" });
+  const theirsOnly = JSON.parse((await tools.call("read_conversation")).text) as { pr?: unknown };
+  world.gh.addSubject(10, "pr", "agent/7");
+  const both = JSON.parse((await tools.call("read_conversation")).text) as { pr?: { url: string } };
+
+  assert.equal(theirsOnly.pr, undefined);
+  assert.match(both.pr?.url ?? "", /\/pull\/10$/);
+});
+
 test("a read outside the token's permissions fails as GitHub fails it, in GraphQL and in REST", async () => {
   world.gh.addSubject(7, "ticket");
   world.gh.addSubject(8, "pr", "agent/7");

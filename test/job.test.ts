@@ -195,6 +195,33 @@ test("implement's end edits the open PR's body, and replies that it updated it",
   assert.equal([...world.gh.subjects.values()].filter((s) => s.kind === "pr").length, 1, "no new PR");
 });
 
+test("implement never takes a person's PR from agent/<key> for its own: it opens the factory's, and theirs stays as it is", async () => {
+  world.branch("agent/7");
+  world.gh.addSubject(7, "ticket");
+  const theirs = world.gh.addSubject(9, "pr", "agent/7");
+  theirs.author = "ruben";
+  theirs.body = "My own take.";
+  world.gh.comment(7, "ruben", "Make the page blue.");
+  const job = world.job({
+    number: 7,
+    claude: {
+      tasks: {
+        implement: {
+          commit: { file: "page.md", content: "A blue page" },
+          pr: "Add a page\n\nCloses #7\n\nA blue page.",
+        },
+        review: { review: { body: "No findings.", comments: [] } },
+      },
+    },
+  });
+
+  const { end } = await job.all();
+
+  assert.equal(end.code, 0, end.output);
+  assert.equal(theirs.body, "My own take.");
+  assert.match(world.gh.replies(7)[0] ?? "", /^I opened #(?!9\.)\d+\.$/);
+});
+
 test("implement without new commits pushes nothing and opens no PR: the agent's reply stands alone", async () => {
   world.gh.addSubject(7, "ticket");
   world.gh.comment(7, "ruben", "Please add the README.");

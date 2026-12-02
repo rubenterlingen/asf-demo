@@ -197,10 +197,15 @@ a stopped task's work goes, gets no run. The caller builds the queue from the tr
 tell who opened a PR, and a comment on a PR doesn't say the PR's head, so it waits in
 `pr-<number>`, and a run in the wrong queue starts a run in the right one instead. A run waits for
 the one at work, and GitHub keeps one run waiting per queue, the newest, which takes an older
-one's place. That loses nothing: the routing step reads every subject in the queue and picks the
-first work there, in this order: an unfinished checklist, a task label or other work on the
-ticket, then on its PRs (`lib/router.ts`). The run is on the subject whose work it does, and the
-queue's other work gets a run of its own when this one ends. Input that comes while a run works is
+one's place. Nothing pending is dropped: whatever the newer run's trigger, accepted, rejected (as a
+visitor's comment) or requeued, the routing step reads every subject in the queue the run waited
+in and picks the first work there, in this order: an unfinished checklist, a task label or other
+work on the ticket, then on its PRs (`lib/router.ts`). A rejected trigger only leaves its own input
+unanswered; a requeued one also starts a run in the right queue, on the same trigger and actor. The
+run is on the subject whose work it does, and the queue's other work gets a run of its own when
+this one ends, however it ends: done, at a limit, stopped, or at its last try's failure. A run that
+stops at a limit keeps what plans beside it left for its next step in its note; the plan that
+carries on gets it. Input that comes while a run works is
 heard by that run's polling; the run waiting behind it then finds nothing open and stops. The end
 still starts a run for input left unanswered, one per queue.
 
@@ -219,7 +224,11 @@ on:
   pull_request_review_comment: { types: [created, edited] }
   workflow_dispatch:
     inputs:
-      { repo: { required: true }, number: { required: true }, try: { default: "1" }, queue: { required: true } }
+      repo: { required: true }
+      number: { required: true }
+      try: { default: "1" }
+      queue: { required: true }
+      trigger: { default: "" }
 permissions: { actions: read, contents: read }
 jobs:
   factory:
@@ -229,6 +238,7 @@ jobs:
       repo: ${{ inputs.repo }}
       number: ${{ inputs.number }}
       try: ${{ inputs.try }}
+      trigger: ${{ inputs.trigger }}
       queue: >-
         ${{ inputs.queue
         || (github.event.pull_request && (startsWith(github.event.pull_request.head.ref, 'agent/')

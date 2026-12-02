@@ -21,6 +21,11 @@ inputs:
   trigger:
     description: The trigger as JSON (lib/trigger.ts), when it isn't the workflow's own event; empty for none.
     default: ""
+  queue:
+    description: >-
+      The queue the run waited in (lib/tasks.ts queueOf): Begin routes it again as the routing step
+      did, so a rejected or requeued trigger still does that queue's work. Empty for none.
+    default: ""
   factory-repo:
     description: The factory's own repo, owner/name, where a retro files the factory's tickets.
     required: true
@@ -94,6 +99,7 @@ runs:
         FACTORY_NUMBER: ${{ inputs.number }}
         FACTORY_TRY: ${{ inputs.try }}
         FACTORY_TRIGGER: ${{ inputs.trigger }}
+        FACTORY_QUEUE: ${{ inputs.queue }}
         FACTORY_APP_CLIENT_ID: ${{ inputs.app-client-id }}
         FACTORY_APP_PRIVATE_KEY: ${{ inputs.app-private-key }}
         JIRA_EMAIL: ${{ inputs.jira-email }}

@@ -89,7 +89,7 @@ export const ownRepo = (): string => set("FACTORY_OWN_REPO") ?? required("GITHUB
  */
 export function actionsHost(): Host {
   return {
-    startRun: async (subject, tryNumber, queue) => {
+    startRun: async (subject, tryNumber, queue, trigger) => {
       const runsIn = required("GITHUB_REPOSITORY");
       const [path = "", ref = ""] = required("GITHUB_WORKFLOW_REF").split("@");
       const file = path.split("/").at(-1) ?? "";
@@ -106,6 +106,7 @@ export function actionsHost(): Host {
           number: subject.key,
           try: String(tryNumber),
           queue,
+          ...(trigger ? { trigger } : {}),
         });
       } finally {
         await gh.revokeToken();

@@ -250,11 +250,33 @@ test("a requeued run never starts a retro on an open PR: a director's agent:retr
   const comment = world.gh.comment(8, "ruben", "Thanks.");
 
   const requeued = await world.route({ number: 8, comment_id: comment.id }, "pr-8");
-  // The run requeue started carries no trigger: the factory's own resume.
-  const resumed = await first({ number: 8, event: "resume", action: null, actor: BOT_LOGIN }, "agent/7");
+  // The run requeue started carries the comment's trigger on.
+  const rerouted = await first({ number: 8, comment_id: comment.id }, "agent/7");
 
   assert.equal(requeued.routed?.requeue, "agent/7");
-  assert.equal(resumed, "plan #8", "the comment's plan, not the retro");
+  assert.equal(rerouted, "plan #8", "the comment's plan, not the retro");
+});
+
+test("a requeued run keeps its trigger: a comment on a closed PR whose agent:retro stayed on gets no second retro", async () => {
+  const closed = pr("agent", "agent:retro");
+  closed.state = "MERGED";
+  world.gh.comment(
+    8,
+    BOT_LOGIN,
+    `Looked back.\n\n<!-- factory-reply 8001-1 ${world.gh.now()} task=retro -->`,
+  );
+  // A director's comment on the closed PR waits in pr-8.
+  const comment = world.gh.comment(8, "ruben", "Merged, thanks.");
+
+  const requeued = await world.route({ number: 8, comment_id: comment.id }, "pr-8");
+  const rerouted = await first({ number: 8, comment_id: comment.id }, "agent/7");
+
+  assert.equal(requeued.routed?.requeue, "agent/7");
+  assert.match(
+    rerouted,
+    /Ignored: .*#8 has had its retro/,
+    "a resume would take the label as the factory's own",
+  );
 });
 
 test("needs-human holds back the App's events; a human's input or push lifts it", async () => {
@@ -336,4 +358,73 @@ test("a malformed trigger fails the routing step, naming what's wrong", async ()
 
   assert.equal(exit.code, 1);
   assert.match(exit.output, /kind must be ticket or pr, not 'issue'/);
+});
+
+/** Ticket #7's try 2, waiting in agent/7: its working comment, with implement failed. */
+const tryTwo = () =>
+  world.gh.comment(
+    7,
+    BOT_LOGIN,
+    workingBody("Something went wrong: I'm trying again…", "8001", {
+      task: "implement",
+      checklist: {
+        steps: [
+          { task: "plan", key: "7" },
+          { task: "implement", key: "7", end: "failed" },
+        ],
+        done: 1,
+      },
+      tries: 2,
+    }),
+  );
+
+test("a rejected trigger that replaced a waiting try still routes its queue: a visitor's comment doesn't lose try 2", async () => {
+  world.gh.roles.set("visitor", "read");
+  world.gh.addSubject(7, "ticket").labels.push("agent", "agent:working");
+  const trying = tryTwo();
+  const comment = world.gh.comment(7, "visitor", "Is this done yet?");
+
+  // Try 2 waited in agent/7, and the visitor's comment took its place.
+  const exit = await world.route({ number: 7, actor: "visitor", comment_id: comment.id }, "agent/7");
+
+  assert.match(exit.output, /Ignored: visitor doesn't direct the factory/);
+  assert.deepEqual(
+    [exit.routed?.step?.task, exit.routed?.step?.subject.key, exit.routed?.resumes?.commentId],
+    ["implement", "7", trying.id],
+  );
+  assert.equal(exit.routed?.resumes?.tries, 2);
+});
+
+test("a rejected trigger that replaced a waiting hand-off still routes its queue: the hand-off's task runs", async () => {
+  world.gh.roles.set("visitor", "read");
+  const ticket = world.gh.addSubject(7, "ticket");
+  ticket.labels.push("agent", "agent:implement");
+  world.gh.comment(7, BOT_LOGIN, `Planned.\n\n<!-- factory-reply 8001-1 ${world.gh.now()} task=plan -->`);
+  pr("agent");
+  world.gh.review(8, BOT_LOGIN, "Looks right.").commit = world.gh.subject(8).headOid;
+
+  // A review on #8 handed off to implement on #7, whose run waited in agent/7 through the warm
+  // window; a visitor's comment on #8 took its place.
+  const comment = world.gh.comment(8, "visitor", "Nice.");
+  const exit = await world.route({ number: 8, actor: "visitor", comment_id: comment.id }, "agent/7");
+
+  assert.match(exit.output, /Ignored: visitor doesn't direct the factory/);
+  assert.deepEqual([exit.routed?.subject?.key, exit.routed?.step?.task], ["7", "implement"]);
+});
+
+test("a person's PR from agent/<key> that replaced a waiting try leaves the try its queue's work, rejected or requeued", async () => {
+  world.gh.addSubject(7, "ticket").labels.push("agent", "agent:working");
+  tryTwo();
+  const theirs = world.gh.addSubject(9, "pr", "agent/7");
+  theirs.author = "ruben";
+
+  // Without agent the PR is rejected; with it, it's requeued to its own queue, pr-9.
+  const rejected = await world.route({ number: 9, event: "pull_request", action: "opened" }, "agent/7");
+  theirs.labels.push("agent");
+  const requeued = await world.route({ number: 9, event: "pull_request", action: "opened" }, "agent/7");
+
+  assert.match(rejected.output, /isn't a factory ticket or PR/);
+  assert.deepEqual([rejected.routed?.subject?.key, rejected.routed?.step?.task], ["7", "implement"]);
+  assert.equal(requeued.routed?.requeue, "pr-9");
+  assert.deepEqual([requeued.routed.subject?.key, requeued.routed.step?.task], ["7", "implement"]);
 });

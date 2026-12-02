@@ -3,7 +3,7 @@
 // (lib/jira-webhook.ts, `parseTrigger`), or `resume`, when the factory itself starts a run: a
 // retry, or a hand-off to another subject. A trigger only names the subject to look at, and who
 // caused it: what the run does comes from the subject's state (lib/router.ts).
-import { isKey, parseRepo, type Kind, type SubjectRef } from "./subject.ts";
+import { isKey, parseRepo, repoPath, type Kind, type SubjectRef } from "./subject.ts";
 
 export type Trigger = {
   subject: SubjectRef;
@@ -74,6 +74,25 @@ export function parseTrigger(json: string): Trigger {
     label: optional("label"),
     commentId: payload.comment_id == null ? null : id("comment_id"),
   };
+}
+
+/**
+ * A trigger as the JSON `parseTrigger` reads, for a run started on it in another queue: that run
+ * checks it, and who caused it, as this one did. A resume, which names no kind, has none: the run
+ * started without one resumes as well.
+ */
+export function triggerJson(trigger: Trigger): string | undefined {
+  if (trigger.event === "resume" || !trigger.kind) return undefined;
+  return JSON.stringify({
+    repo: repoPath(trigger.subject.repo),
+    number: /^\d+$/.test(trigger.subject.key) ? Number(trigger.subject.key) : trigger.subject.key,
+    kind: trigger.kind,
+    event: trigger.event,
+    action: trigger.action,
+    actor: trigger.actor,
+    label: trigger.label,
+    comment_id: trigger.commentId,
+  });
 }
 
 /** The part of a GitHub webhook payload a trigger is made from. */
