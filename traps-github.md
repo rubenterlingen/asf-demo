@@ -18,3 +18,8 @@ Learned on 2026-11-20:
 - **Implement still times out on wide changes.** #134 timed out at 27 min (14:56) and again on try 2 (15:22), with 45 min after #154. Now `needs-human`.
 - **Empty bundle = failure.** Run 46910558201 (#159, a review comment): `bundle create` refused an empty bundle ("Refusing to create empty bundle") when the agent's checkout already had the pushed branch, and the dispatch that followed got 422 "No ref found for: refs/pull/159/merge".
 - **Flaky test:** "beside implement, a plan answers a person's new entries on the ticket and its PR…" failed CI on main `1827d50` and on #167's PR, then passed on `dff9233` and `bd0a7c4`.
+
+## Daily check 2026-12-03 (17:18 UTC)
+
+- **Actions stopped by billing.** Since 2026-12-02 17:38 UTC jobs are not started: "recent account payments have failed or your spending limit needs to be increased". Hit #160's try 3 and the 30-minute sweep (2026-12-03 09:53); only 8 runs in 24 h. The run's logs read back as `BlobNotFound`, as the job never ran: read the check run's annotations instead (`check-runs/{job_id}/annotations`).
+- #160 (slow tests) ended `needs-human` after 3 implement tries; #134 likewise. Both are wide test changes.
