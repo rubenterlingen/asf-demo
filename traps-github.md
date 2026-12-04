@@ -23,3 +23,7 @@ Learned on 2026-11-20:
 
 - **Actions stopped by billing.** Since 2026-12-02 17:38 UTC jobs are not started: "recent account payments have failed or your spending limit needs to be increased". Hit #160's try 3 and the 30-minute sweep (2026-12-03 09:53); only 8 runs in 24 h. The run's logs read back as `BlobNotFound`, as the job never ran: read the check run's annotations instead (`check-runs/{job_id}/annotations`).
 - #160 (slow tests) ended `needs-human` after 3 implement tries; #134 likewise. Both are wide test changes.
+
+## Daily check 2026-12-04 (17:17 UTC)
+
+- Billing block still on: the sweep failed at 07:04 and 16:17 with the same "payments have failed or spending limit" notice; only 2 runs in 24 h. Nothing else changed since 2026-12-03.
