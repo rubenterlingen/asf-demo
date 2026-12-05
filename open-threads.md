@@ -122,3 +122,9 @@ What's in flight or waiting. Older entries: [open-threads-archive](open-threads-
 - asf-demo#175 merged: the factory runs on Claude Code by default, with per-agent model ids.
 - asf-demo and todo-demo were made **public** to get around the billing block (a run is billed to the caller; a public repo can't call a private one's workflow). Make both private again once billing is fixed.
 - Rehearse Sunday: tickets 0–2 merged, 3 as the fallback; note the run times.
+
+## 2026-12-05: #134 split
+
+- #134 (remove working comment) split into #176 (👀 and `agent:working` before checkout) and #177 (remove the working comment; no retry notes in refs). #177 after #176.
+- Factory bugs seen on #134, filed: #178 (plan started implement without a go), #179 (`agent:implement` label didn't start a run), #180 (plan beside can't see its task's progress), #181 (timeouts retried as is; failure reply gives no reason).
+- Ruben closes #134 himself (no comments from his account on agent tickets).
