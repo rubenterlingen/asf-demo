@@ -69,8 +69,10 @@ export type JobOptions = {
   runId?: string;
   /** The run's GITHUB_RUN_ATTEMPT: 1, or more for a re-run of `runId`. */
   attempt?: number;
-  /** The agent the run uses, as `vars.FACTORY_AGENT` picks it (the tests default to claude). */
-  agent?: AgentName;
+  /** The agent the run uses, as `vars.FACTORY_AGENT` picks it (the tests default to claude); "" for unset. */
+  agent?: AgentName | "";
+  /** The models, as `vars.FACTORY_MODEL_HIGH` and `_MEDIUM` set them: `model-high` and `model-medium` by default. */
+  models?: { high: string; medium: string };
   /** The agent's effort, as `vars.FACTORY_EFFORT` sets it: unset by default, which a workflow passes as empty. */
   effort?: string;
   /** Run from a checkout of asf-demo without node_modules, as the action's Begin and end can. */
@@ -498,8 +500,8 @@ export class Job {
       FACTORY_QUEUE: this.options.queue ?? "",
       FACTORY_APP_CLIENT_ID: CLIENT_ID,
       FACTORY_APP_PRIVATE_KEY: APP_KEYS.privateKey,
-      FACTORY_MODEL_HIGH: "model-high",
-      FACTORY_MODEL_MEDIUM: "model-medium",
+      FACTORY_MODEL_HIGH: this.options.models?.high ?? "model-high",
+      FACTORY_MODEL_MEDIUM: this.options.models?.medium ?? "model-medium",
       FACTORY_AGENT_MINUTES: this.options.agentMinutes === undefined ? "" : String(this.options.agentMinutes),
       FACTORY_POLL_MS: this.options.pollMs === undefined ? "" : String(this.options.pollMs),
       FACTORY_POLL_STEPS: this.options.pollSteps ?? "30s",

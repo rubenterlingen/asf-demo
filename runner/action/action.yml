@@ -30,14 +30,14 @@ inputs:
     description: The factory's own repo, owner/name, where a retro files the factory's tickets.
     required: true
   model-high:
-    description: The model for plan, a plan beside a task and retro.
-    default: claude-opus-5.5
+    description: The model for plan, a plan beside a task and retro, from `vars.FACTORY_MODEL_HIGH`; empty for the agent's default (lib/env.ts).
+    default: ""
   model-medium:
-    description: The model for implement and review.
-    default: claude-sonnet-5.5
+    description: The model for implement and review, from `vars.FACTORY_MODEL_MEDIUM`; empty for the agent's default (lib/env.ts).
+    default: ""
   agent:
     description: "`claude` or `copilot`: the CLI the tasks run on."
-    default: copilot
+    default: claude
   effort:
     description: How hard the agent thinks, from `vars.FACTORY_EFFORT`; see the README.
     default: ""
