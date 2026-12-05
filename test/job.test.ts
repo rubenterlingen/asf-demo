@@ -1792,3 +1792,25 @@ test("a push whose commits hold a secret is refused, and fails the run, which tr
   assert.deepEqual(world.gh.replies(7), []);
   assert.deepEqual(routed(), ["#7 try 2"]);
 });
+
+test("a run puts agent:working on and 👀 on its input before the checkout: the body for a label, the comment for a comment", async () => {
+  const subject = world.gh.addSubject(7, "ticket");
+  subject.labels = ["agent:plan"];
+  const labeled = world.job({
+    number: 7,
+    event: { event: "issues", action: "labeled", actor: "ruben", label: "agent:plan" },
+    claude: { reply: "Planned." },
+  });
+  await labeled.begin();
+  assert.ok(world.gh.subjectReactions.some((r) => r.number === 7 && r.content === "eyes"));
+  assert.ok(subject.labels.includes("agent:working"));
+
+  const asked = world.gh.comment(7, "ruben", "Make the page blue.");
+  const commented = world.job({
+    number: 7,
+    event: { event: "issue_comment", action: "created", actor: "ruben", comment_id: asked.id },
+    claude: { reply: "Done." },
+  });
+  await commented.begin();
+  assert.ok(world.gh.reactions.some((r) => r.id === asked.id && r.content === "eyes"));
+});
