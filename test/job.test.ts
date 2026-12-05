@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import type { AgentName } from "../lib/agent.ts";
 import { readTag } from "../lib/reply.ts";
 import { BOT_ID, BOT_LOGIN } from "./support/fake-github.ts";
 import { World } from "./support/world.ts";
@@ -937,6 +938,29 @@ test("plan and retro run on the high model, implement and review on the medium o
 
   assert.equal(await modelOf("implement"), "model-medium");
   assert.equal(await modelOf("plan"), "model-high");
+});
+
+test("with no FACTORY_AGENT or models set, a task runs on Claude Code, on Opus and Sonnet as it spells their ids; Copilot gets its own spelling", async () => {
+  world.gh.addSubject(7, "ticket");
+  const modelOf = async (task: string, agent: AgentName | "") => {
+    const log = `${world.dir}/model-${task}-${agent}.txt`;
+    const job = world.job({
+      number: 7,
+      task,
+      agent,
+      models: { high: "", medium: "" },
+      claude: { argsLog: log, reply: "Done." },
+    });
+    await job.begin();
+    const run = await job.run();
+    assert.equal(run.code, 0, run.output);
+    return /--model (\S+)/.exec(readFileSync(log, "utf8"))?.[1];
+  };
+
+  assert.equal(await modelOf("plan", ""), "claude-opus-5-5");
+  assert.equal(await modelOf("implement", ""), "claude-sonnet-5-5");
+  assert.equal(await modelOf("plan", "copilot"), "claude-opus-5.5");
+  assert.equal(await modelOf("implement", "copilot"), "claude-sonnet-5.5");
 });
 
 test("FACTORY_EFFORT sets the agent's effort, on Claude Code and on Copilot; medium when it's unset or invalid", async () => {

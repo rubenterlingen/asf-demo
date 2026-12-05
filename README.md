@@ -100,10 +100,12 @@ how long it took.
 
 asf-demo's Actions variables choose how every task runs:
 
-- `FACTORY_AGENT`: `copilot` (the default) or `claude`, the CLI the agent runs on.
-- `FACTORY_MODEL_HIGH` and `FACTORY_MODEL_MEDIUM`: the Copilot model ids, defaulting to
-  `claude-opus-5.5` and `claude-sonnet-5.5`, so `factory.yml` needn't set them. High is Opus, for plan, a plan beside a task and retro; medium is Sonnet, for
-  implement and review.
+- `FACTORY_AGENT`: `claude` (the default) or `copilot`, the CLI the agent runs on. Claude Code needs the
+  secret `CLAUDE_CODE_OAUTH_TOKEN`, Copilot CLI `COPILOT_GITHUB_TOKEN`.
+- `FACTORY_MODEL_HIGH` and `FACTORY_MODEL_MEDIUM`: the model ids, as the agent's CLI spells them. Unset,
+  they're Opus and Sonnet in that spelling: `claude-opus-5-5` and `claude-sonnet-5-5` on Claude Code,
+  `claude-opus-5.5` and `claude-sonnet-5.5` on Copilot. High is for plan, a plan beside a task and
+  retro; medium is for implement and review.
 - `FACTORY_EFFORT`: how hard the agent thinks, on either CLI: `low`, `medium` or `high`. Unset,
   empty or anything else means `medium`.
 - `FACTORY_POLL_STEPS`: how often a working run reads its subjects, as steps of an interval and how

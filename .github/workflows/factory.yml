@@ -213,7 +213,9 @@ jobs:
           jira-email: ${{ vars.JIRA_EMAIL }}
           jira-api-token: ${{ secrets.JIRA_API_TOKEN }}
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          agent: ${{ vars.FACTORY_AGENT || vars.ASF_AGENT || 'copilot' }}
+          agent: ${{ vars.FACTORY_AGENT || vars.ASF_AGENT || 'claude' }}
+          model-high: ${{ vars.FACTORY_MODEL_HIGH || vars.ASF_MODEL_HIGH }}
+          model-medium: ${{ vars.FACTORY_MODEL_MEDIUM || vars.ASF_MODEL_MEDIUM }}
           effort: ${{ vars.FACTORY_EFFORT || vars.ASF_EFFORT }}
           poll-steps: ${{ vars.FACTORY_POLL_STEPS || vars.ASF_POLL_STEPS }}
           copilot-github-token: ${{ secrets.COPILOT_GITHUB_TOKEN }}

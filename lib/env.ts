@@ -156,23 +156,32 @@ export const agentHome = (): string => (agentUser() ? join(agentDir(), "home") :
 
 const isEffort = (level: string): level is Effort => ["low", "medium", "high"].includes(level);
 
+/** Each CLI's default models, as it spells their ids: Opus for high, Sonnet for medium. */
+const DEFAULT_MODELS: Readonly<Record<AgentName, Models>> = {
+  claude: { high: "claude-opus-5-5", medium: "claude-sonnet-5-5" },
+  copilot: { high: "claude-opus-5.5", medium: "claude-sonnet-5.5" },
+};
+
 /**
- * The agent the run uses (FACTORY_AGENT, Copilot by default), its models (FACTORY_MODEL_HIGH for plan
- * and retro, FACTORY_MODEL_MEDIUM for the rest: lib/tasks.ts modelOf) and its effort (FACTORY_EFFORT:
- * medium when it's unset or not one of low, medium and high), the same for every task.
+ * The agent the run uses (FACTORY_AGENT, Claude Code by default), its models (FACTORY_MODEL_HIGH for
+ * plan and retro, FACTORY_MODEL_MEDIUM for the rest: lib/tasks.ts modelOf; the agent's
+ * DEFAULT_MODELS when unset) and its effort (FACTORY_EFFORT: medium when it's unset or not one of
+ * low, medium and high), the same for every task.
  */
 export function readAgent(): { agent: AgentName; models: Models; effort: Effort } {
   // A workflow passes an unset variable as an empty string.
   const set = (name: string) => (process.env[name] === "" ? undefined : process.env[name]);
   const level = set("FACTORY_EFFORT") ?? "medium";
   const effort = isEffort(level) ? level : "medium";
+  const agent = set("FACTORY_AGENT") ?? "claude";
+  if (agent !== "claude" && agent !== "copilot") {
+    throw new Error(`FACTORY_AGENT must be claude or copilot, not '${agent}'.`);
+  }
   const models = {
-    high: set("FACTORY_MODEL_HIGH") ?? "claude-opus-5.5",
-    medium: set("FACTORY_MODEL_MEDIUM") ?? "claude-sonnet-5.5",
+    high: set("FACTORY_MODEL_HIGH") ?? DEFAULT_MODELS[agent].high,
+    medium: set("FACTORY_MODEL_MEDIUM") ?? DEFAULT_MODELS[agent].medium,
   };
-  const agent = set("FACTORY_AGENT") ?? "copilot";
-  if (agent === "claude" || agent === "copilot") return { agent, models, effort };
-  throw new Error(`FACTORY_AGENT must be claude or copilot, not '${agent}'.`);
+  return { agent, models, effort };
 }
 
 /**
