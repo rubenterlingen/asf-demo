@@ -27,3 +27,10 @@ Learned on 2026-11-20:
 ## Daily check 2026-12-04 (17:17 UTC)
 
 - Billing block still on: the sweep failed at 07:04 and 16:17 with the same "payments have failed or spending limit" notice; only 2 runs in 24 h. Nothing else changed since 2026-12-03.
+
+### Daily check 2026-12-05
+
+- Billing block worked around at ~14:30 UTC by making asf-demo and todo-demo public; every run since is green (6 intakes for #176–#181, #182's factory and CI). The 7 failures (sweeps, #175's CI and factory) were all before that, from the billing notice.
+- No scheduled sweep ran after 14:02 UTC; check whether the `*/30` schedule picks up again on the public repo.
+- todo-demo ticket 0 produced PR #3 (the base app).
+- Draft asf-demo#149 (stop posting thinking/building comments) overlaps #177.
