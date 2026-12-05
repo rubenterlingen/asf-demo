@@ -115,3 +115,10 @@ What's in flight or waiting. Older entries: [open-threads-archive](open-threads-
 - Process (Q241–Q245 + today): fresh builder per slice; builders READ .agents/skills/implement/SKILL.md (user-only, can't be invoked) and call tdd / writing-for-agents / codebase-design; a fresh reviewer after; my own re-run of test/typecheck/lint/web build; real-runner CI probe for anything about the agent users (fakes can't show permission bugs).
 - Waiting on Ruben (older): portfolio setup steps (now also the new caller snippet: queue/trigger inputs, run-name, sweep schedule, App Contents: write), tester token, portfolio PRs #112/#97, #87.
 - Schedules: daily check trig_014oZyDm5YgrpU2rdRBjrEdm; weekly lint trig_01DpXWk2SKM2rnkmUMVL5PUd. No PR watched now.
+
+## 2026-12-05: todo-demo for Monday's exec demo (7 Dec)
+
+- `rubenterlingen/todo-demo` is a team repo of the factory; `docs/demo.md` there holds the checklist, run of show and tickets 0–3.
+- asf-demo#175 merged: the factory runs on Claude Code by default, with per-agent model ids.
+- asf-demo and todo-demo were made **public** to get around the billing block (a run is billed to the caller; a public repo can't call a private one's workflow). Make both private again once billing is fixed.
+- Rehearse Sunday: tickets 0–2 merged, 3 as the fallback; note the run times.
