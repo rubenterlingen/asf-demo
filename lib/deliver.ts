@@ -408,6 +408,15 @@ export async function deliver(
     await gh.addLabel({ repo, number }, "agent");
     reply = `I opened ${prReference(step.subject, serverUrl, number)}.`;
   }
+  if (state.kind === "ticket") {
+    const tracker = delivery.trackers.of(step.subject);
+    const ticket = await tracker.read(step.subject);
+    const body = ticket.conversation.find((entry) => entry.kind === "ticket body")?.body ?? "";
+    const line = `Pull request: ${prReference(step.subject, serverUrl, number)}`;
+    if (!body.split("\n").includes(line)) {
+      await tracker.editBody(step.subject, `${body.trimEnd()}${body.trim() ? "\n\n" : ""}${line}`);
+    }
+  }
   if (pr.reply) await delivery.trackers.of(step.subject).comment(step.subject, `${reply}\n\n${tag}`);
   return { pushed, pr: { repo, key: String(number) } };
 }

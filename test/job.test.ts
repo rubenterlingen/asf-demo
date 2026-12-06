@@ -159,6 +159,7 @@ test("implement's end opens the PR the agent staged with open_pr, and replies wi
     ["agent/7", "main", "Add a page", "Closes #7\n\nA page.", ["agent"]],
   );
   assert.deepEqual(world.gh.replies(7), [`I opened #${String(pr.number)}.`]);
+  assert.equal(world.gh.subject(7).body, `Pull request: #${String(pr.number)}`);
   assert.deepEqual(
     world.gh.tags(7).map((tag) => [tag.task, tag.mark, tag.run]),
     [["implement", null, `${job.runId}-1`]],
@@ -191,6 +192,7 @@ test("implement's end edits the open PR's body, and replies that it updated it",
   assert.equal(end.code, 0, end.output);
   assert.deepEqual(world.filesOn("agent/7"), ["README.md", "branch.txt", "page.md"]);
   assert.equal(open.body, "Closes #7\n\nA blue page.");
+  assert.equal(world.gh.subject(7).body, "Pull request: #9");
   assert.equal(open.title, "PR 9", "only the body changes");
   assert.deepEqual(world.gh.replies(7), ["I updated #9."]);
   assert.equal([...world.gh.subjects.values()].filter((s) => s.kind === "pr").length, 1, "no new PR");
