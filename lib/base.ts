@@ -24,7 +24,7 @@ import { handMarksOn, marksOf, startRuns, type Host } from "./queue.ts";
 import { stepName, type Step } from "./runs.ts";
 import { runName, writeState, type BaseContext, type Result, type Run, type RunState } from "./state.ts";
 import { describeSubject, type SubjectRef } from "./subject.ts";
-import type { SubjectView, TicketTracker } from "./tracker.ts";
+import type { SeenEntry, SubjectView, TicketTracker } from "./tracker.ts";
 import { isTask, labelOf, TASK_LABELS, tryAgainOf, workingText, workOf } from "./tasks.ts";
 
 /** A checklist step's subject, in the run's repo. */
@@ -97,6 +97,17 @@ export async function beginRun(
     return line;
   }
   const tracker = ctx.trackers.of(run.subject);
+  // Before the checkout and setup, which can take minutes: the person sees at once that the factory heard them.
+  await tracker.addLabel(run.subject, WORKING);
+  const input = seenEntryOf(trigger);
+  if (input) {
+    await ctx.trackers
+      .of(trigger.subject)
+      .seen(trigger.subject, input)
+      .catch((error: unknown) => {
+        console.error("Reacting to the run's input failed:", error);
+      });
+  }
   const view = await tracker.read(run.subject);
   const stepView =
     step.subject.key === run.subject.key ? view : await ctx.trackers.of(step.subject).read(step.subject);
@@ -149,11 +160,31 @@ export async function beginRun(
         console.error("Taking the notes off the stopped run's note failed:", error);
       });
   }
-  await tracker.addLabel(run.subject, WORKING);
   // A ticket a person started with a task label stays the factory's once that label comes off.
   if (view.kind === "ticket" && !view.labels.includes("agent")) await tracker.addLabel(run.subject, "agent");
   await writeState(ctx.stateFile, state);
   return routed.line;
+}
+
+/**
+ * The entry a trigger is about, for its 👀: the comment or review comment, or the body of an issue
+ * or PR that was opened, edited or labeled. None for a review (GitHub has no reactions on one) or a resume.
+ */
+export function seenEntryOf(trigger: Trigger): SeenEntry | undefined {
+  if (trigger.event === "issue_comment" && trigger.commentId !== null) {
+    return { kind: "comment", id: String(trigger.commentId) };
+  }
+  if (trigger.event === "pull_request_review_comment" && trigger.commentId !== null) {
+    return { kind: "review comment", id: String(trigger.commentId) };
+  }
+  const bodyActions = ["opened", "edited", "labeled"];
+  if (
+    (trigger.event === "issues" || trigger.event === "pull_request") &&
+    bodyActions.includes(trigger.action ?? "")
+  ) {
+    return { kind: "body" };
+  }
+  return undefined;
 }
 
 /**
