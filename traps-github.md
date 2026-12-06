@@ -34,3 +34,9 @@ Learned on 2026-11-20:
 - No scheduled sweep ran after 14:02 UTC; check whether the `*/30` schedule picks up again on the public repo.
 - todo-demo ticket 0 produced PR #3 (the base app).
 - Draft asf-demo#149 (stop posting thinking/building comments) overlaps #177.
+
+### Daily check 2026-12-06
+
+- No failures in 24 h. The sweep runs again on both public repos, but GitHub throttles the `*/30` schedule: 3 runs a day each, not 48.
+- todo-demo #1 (setup) and #3 (base app, ticket 0) merged. No runs for tickets 1–3 yet, the day before the demo.
+- asf-demo PRs and `needs-human` unchanged from 2026-12-05.
