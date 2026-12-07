@@ -13,3 +13,5 @@ Grilled with Ruben on 2026-11-22; plan in asf-demo#39, measuring the agent in #4
 
 ## 2026-11-30
 Superseded by [decision-kit-pivot](decision-kit-pivot.md) once #119 ships: no receiver, no Redis.
+
+2026-12-06: #182 (merged, closes #176) puts `agent:working` and a 👀 on the run's input right after routing, before the checkout. Supersedes "no 👀" above for the input that starts a run.

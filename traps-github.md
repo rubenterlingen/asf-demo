@@ -40,3 +40,5 @@ Learned on 2026-11-20:
 - No failures in 24 h. The sweep runs again on both public repos, but GitHub throttles the `*/30` schedule: 3 runs a day each, not 48.
 - todo-demo #1 (setup) and #3 (base app, ticket 0) merged. No runs for tickets 1–3 yet, the day before the demo.
 - asf-demo PRs and `needs-human` unchanged from 2026-12-05.
+
+2026-12-07 (wiki lint): the 2026-12-06 line "no runs for tickets 1–3" is overtaken. Ruben ran other tickets on todo-demo instead of `docs/demo.md`'s 1–3: mobile friendly (#4, #6 closed), hide completed (#8 closed), dark mode (#5 open), a phone theme-colour bug (#7 open) with a test ticket (#9) and a retro (#10).

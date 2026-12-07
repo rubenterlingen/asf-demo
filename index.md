@@ -32,11 +32,11 @@ Memory of the chief-of-staff session for ASF (`rubenterlingen/asf-demo`). Every 
 - [decision-agree-box](decision-agree-box.md): answering a round with one click.
 - [decision-pr-comment-kinds](decision-pr-comment-kinds.md): answer, small change, implement or plan.
 - [decision-layout](decision-layout.md): `lib/`, `runner/`, `web/`.
-- [decision-copilot](decision-copilot.md): Copilot CLI as the agent.
+- [decision-copilot](decision-copilot.md): Copilot CLI as the agent; since #175 (2026-12-05) Claude Code is the default again, Copilot optional.
 - [decision-status-comment](decision-status-comment.md): the agent's voice, at the bottom, no run link. Superseded by [decision-intro-comment](decision-intro-comment.md).
 - [decision-intro-comment](decision-intro-comment.md): intro comment, 👀 while working, a reply per run.
 - [decision-retro-per-pr](decision-retro-per-pr.md): retro per closed PR (#7), no demos in ASF (#8 closed).
-- [decision-speed-routing](decision-speed-routing.md): route in the receiver, Redis lock, no 👀 (#39, #40).
+- [decision-speed-routing](decision-speed-routing.md): route in the receiver, Redis lock, no 👀 (#39, #40); 👀 on the run's input back with #182 (2026-12-06).
 - [decision-dogfood](decision-dogfood.md): asf-demo as target, canary (#46), guardrails later (#45).
 - [decision-live-test](decision-live-test.md): scripted live test with asf-tester (#61).
 
