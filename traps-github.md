@@ -42,3 +42,9 @@ Learned on 2026-11-20:
 - asf-demo PRs and `needs-human` unchanged from 2026-12-05.
 
 2026-12-07 (wiki lint): the 2026-12-06 line "no runs for tickets 1–3" is overtaken. Ruben ran other tickets on todo-demo instead of `docs/demo.md`'s 1–3: mobile friendly (#4, #6 closed), hide completed (#8 closed), dark mode (#5 open), a phone theme-colour bug (#7 open) with a test ticket (#9) and a retro (#10).
+
+### Daily check 2026-12-07 (demo day)
+
+- asf-demo: the scheduled Live test failed at 16:55 UTC: "FACTORY_TESTER_TOKEN is not set." (run 47872495426). Not a code failure: the secret is missing or not reaching the job.
+- todo-demo: 33 green runs. 2 failures on #13 (10:47 UTC) after the ticket was deleted (the API answers 410); the run's log blob couldn't be read ("Egress is over the account limit"). 8 cancelled runs on #4, #6, #7, #12, #17: runs replaced in their queue, not errors.
+- Factory PRs on todo-demo waiting: #18 (search/filter), retros #16 and #10.
