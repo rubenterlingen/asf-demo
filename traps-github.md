@@ -48,3 +48,8 @@ Learned on 2026-11-20:
 - asf-demo: the scheduled Live test failed at 16:55 UTC: "FACTORY_TESTER_TOKEN is not set." (run 47872495426). Not a code failure: the secret is missing or not reaching the job.
 - todo-demo: 33 green runs. 2 failures on #13 (10:47 UTC) after the ticket was deleted (the API answers 410); the run's log blob couldn't be read ("Egress is over the account limit"). 8 cancelled runs on #4, #6, #7, #12, #17: runs replaced in their queue, not errors.
 - Factory PRs on todo-demo waiting: #18 (search/filter), retros #16 and #10.
+
+### Daily check 2026-12-08
+
+- Quiet: 4 runs in 24 h (2 on asf-demo, 2 on todo-demo), all green, all sweeps. No scheduled Live test ran, so the missing `FACTORY_TESTER_TOKEN` of 2026-12-07 is unconfirmed either way.
+- PRs and `needs-human` unchanged from 2026-12-07.
