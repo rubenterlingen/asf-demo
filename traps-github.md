@@ -61,3 +61,7 @@ Learned on 2026-11-20:
 ### Daily check 2026-12-10
 
 - Quiet: 4 sweeps, all green; PRs and `needs-human` unchanged since 2026-12-07. The first reads got 503 "Couldn't read or renew your saved GitHub sign-in" from the session proxy; a retry right after worked.
+
+### Daily check 2026-12-11
+
+- Quiet: 2 sweeps (1 per repo), green. PRs and `needs-human` unchanged since 2026-12-07; no factory task has run since then.
