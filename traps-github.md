@@ -77,3 +77,7 @@ Learned on 2026-11-20:
 ### Daily check 2026-12-14
 
 - Quiet: 4 sweeps, green. PRs and `needs-human` unchanged since 2026-12-07.
+
+### Daily check 2026-12-15
+
+- The weekly Live test failed again (2026-12-14 22:29 UTC, run 49409058197): "FACTORY_TESTER_TOKEN is not set." Same as 2026-12-07; the secret is still missing in asf-demo. Otherwise 2 sweeps, green; PRs and `needs-human` unchanged since 2026-12-07.
