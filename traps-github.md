@@ -85,3 +85,7 @@ Learned on 2026-11-20:
 ### Daily check 2026-12-16
 - Last 24 h: asf-demo 2 sweeps green, todo-demo 2 sweeps green, portfolio no runs. No failures.
 - PRs waiting and `needs-human` unchanged since 2026-12-07.
+
+### Daily check 2026-12-17
+- Last 24 h: asf-demo 4 sweeps green, todo-demo 4 sweeps green, portfolio no runs. No failures.
+- PRs waiting and `needs-human` unchanged since 2026-12-07.
