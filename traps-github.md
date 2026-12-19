@@ -93,3 +93,7 @@ Learned on 2026-11-20:
 ### Daily check 2026-12-18
 - Last 24 h: asf-demo 4 sweeps green; portfolio no runs. todo-demo 4 sweeps green, plus Ruben's comment on #17 at 10:17 UTC ("I want the search box at the top"): the comment response ran green and asked a grilling question back (where at the top). 5 runs skipped right after it, which is the factory's own events being dropped, not failures. No failures.
 - PRs waiting and `needs-human` unchanged since 2026-12-07; todo-demo #17 now waits on Ruben's answer.
+
+### Daily check 2026-12-19
+- Last 24 h: asf-demo 5 sweeps green, todo-demo 5 sweeps green, portfolio no runs. No failures.
+- Unchanged: PRs waiting, `needs-human`, and todo-demo #17 still waits on Ruben's answer (factory's question of 2026-12-18 10:18 UTC).
