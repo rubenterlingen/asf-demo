@@ -97,3 +97,8 @@ Learned on 2026-11-20:
 ### Daily check 2026-12-19
 - Last 24 h: asf-demo 5 sweeps green, todo-demo 5 sweeps green, portfolio no runs. No failures.
 - Unchanged: PRs waiting, `needs-human`, and todo-demo #17 still waits on Ruben's answer (factory's question of 2026-12-18 10:18 UTC).
+
+### Daily check 2026-12-20
+- Last 24 h: asf-demo 6 sweeps green, todo-demo 5 sweeps green, portfolio no runs. No failures.
+- Unchanged: PRs waiting, `needs-human`, and todo-demo #17 still waits on Ruben's answer.
+- The session got a fresh container today: `/home/user/asf-wiki` was gone and was re-added with `git worktree add /home/user/asf-wiki -B chief-of-staff origin/chief-of-staff` from the asf-demo checkout.
