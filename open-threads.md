@@ -2,6 +2,13 @@
 
 What's in flight or waiting. Older entries: [open-threads-archive](open-threads-archive.md) (up to 2026-11-26). Add new entries dated, newest last; move closed ones to the archive.
 
+## Current state (2026-12-21; supersedes the 2026-11-30 one below)
+- asf-demo main unchanged since 2026-12-06 (#182, #174). Daily checks 2026-12-07 to 2026-12-20: sweeps green; only the weekly live test fails (`FACTORY_TESTER_TOKEN` missing).
+- Open factory tickets: #177–#181 (not started). #134 still open (`agent`, `needs-human`, `planned`), not yet closed by Ruben.
+- asf-demo and todo-demo still public; portfolio private.
+- Waiting on Ruben: tester token; close #134; private again after billing; PRs asf-demo #170/#158/#147/#139 (drafts #169/#149), portfolio #112/#97, todo-demo #18/#16/#10; `needs-human` asf-demo #160/#134, portfolio #87; todo-demo #17 (factory's question of 2026-12-18 on the search box's place).
+- Grill open since 2026-12-16: fit of agent-skills' new `plan`/`build` skills and `build`/`pr-sweep` agents with our way of working. Q1 grill here, use plan's steps 3–5; Q2 the dev branch stands in for the ticket branch; Q3 keep Q243 (review here, not in the builder); Q4 plan into the ticket body only without the `agent` label, else wiki + brief + PR; Q5 a wiki `workspace.md` + agent-skills PR fixing `agents/build.md`'s `~/.agents` path. All recommended yes; no answer yet.
+
 ## Current state (2026-11-30)
 - Direction: the kit on the customer's CI, platform mode first; spec asf-demo #119; decisions in [decision-kit-pivot](decision-kit-pivot.md). Hosted route parked (#80, #116, branch archive/sandbox-route).
 - Merged since the pivot: #120 (tool token reads Contents), #121 (rename ASF → factory, tags too; ASF_* settings as fallback).
@@ -122,6 +129,7 @@ What's in flight or waiting. Older entries: [open-threads-archive](open-threads-
 - asf-demo#175 merged: the factory runs on Claude Code by default, with per-agent model ids.
 - asf-demo and todo-demo were made **public** to get around the billing block (a run is billed to the caller; a public repo can't call a private one's workflow). Make both private again once billing is fixed.
 - Rehearse Sunday: tickets 0–2 merged, 3 as the fallback; note the run times.
+- 2026-12-21: the demo date has passed; outcome not recorded here. todo-demo #17 (search) has PR #18 open.
 
 ## 2026-12-05: #134 split
 
