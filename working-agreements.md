@@ -38,3 +38,6 @@ Measured: the big builders dominate (#79: 386 steps, 163M tokens re-read, 661k m
 - Q243: builders skip /implement's code-review step; I run a fresh reviewer on the diff + spec + standards (both axes) after the report.
 - Q244: builders on Sonnet by default; Opus only for design-heavy slices (run loop, classifier, security boundary); I name the model at launch.
 - Q245: compact after every finished round and whenever context passes ~200k; schedules stay in this session.
+
+## Schedules stopped (Ruben, 2026-12-26)
+All recurring scheduled tasks are disabled, not deleted: the daily ASF check (`trig_014oZyDm5YgrpU2rdRBjrEdm`), the weekly wiki lint (`trig_01DpXWk2SKM2rnkmUMVL5PUd`) and the morning usage-window ping (`trig_015ni6SVqn6e8WHFCrws2u3R`). Re-enable with update_trigger `enabled: true` only when Ruben asks.
